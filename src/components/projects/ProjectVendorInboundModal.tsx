@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   PackageCheck,
@@ -14,7 +15,8 @@ import {
   FileText
 } from 'lucide-react';
 import { Project, InboundReceipt } from '../../types/erp';
-import { getProjectPartnerBillingSummary } from '../../db/sqlite';
+import { useAuth } from '../../context/AuthContext';
+import { getAppConfigMap, getProjectPartnerBillingSummary } from '../../db/sqlite';
 
 interface ProjectVendorInboundModalProps {
   isOpen: boolean;
@@ -24,6 +26,7 @@ interface ProjectVendorInboundModalProps {
   workScope?: string;
   estimatedAmount?: number;
   onClose: () => void;
+  zIndexClass?: string;
 }
 
 export const ProjectVendorInboundModal: React.FC<ProjectVendorInboundModalProps> = ({
@@ -33,8 +36,25 @@ export const ProjectVendorInboundModal: React.FC<ProjectVendorInboundModalProps>
   partnerName,
   workScope = '',
   estimatedAmount = 0,
-  onClose
+  onClose,
+  zIndexClass = 'z-50'
 }) => {
+  const { isSuperadmin, isBoss, can } = useAuth();
+  const canViewProjectFinancials =
+    isSuperadmin ||
+    isBoss ||
+    can('FINANCE_AP', 'read') ||
+    can('FINANCE_AR', 'read') ||
+    can('QUOTATIONS', 'read');
+  const canViewInboundMoney = useMemo(() => {
+    if (isSuperadmin || isBoss || can('FINANCE_AP', 'read')) return true;
+    try {
+      return getAppConfigMap().APP_ENG_VIEW_INBOUND_AMOUNT === 'true';
+    } catch {
+      return false;
+    }
+  }, [isSuperadmin, isBoss, can]);
+
   const [expandedReceiptId, setExpandedReceiptId] = useState<string | null>(null);
 
   // 調取本案場 + 本廠商專屬進料與計價統計 (只讀取，不修改任何單據)
@@ -49,9 +69,15 @@ export const ProjectVendorInboundModal: React.FC<ProjectVendorInboundModalProps>
     setExpandedReceiptId(prev => prev === id ? null : id);
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-xs p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-150">
+  return createPortal(
+    <div
+      onClick={onClose}
+      className={`fixed inset-0 ${zIndexClass} flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 overflow-y-auto`}
+    >
+      <div
+        onClick={e => e.stopPropagation()}
+        className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-150"
+      >
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
           <div className="flex items-center gap-3">
@@ -91,112 +117,111 @@ export const ProjectVendorInboundModal: React.FC<ProjectVendorInboundModalProps>
 
         {/* 內容區塊 */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6 text-xs">
-          {/* 四大 KPI 彙總卡片 (預估發包、已進貨、已請款、待請款差額) */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            {/* 1. 案場預估發包金額 */}
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-              <div className="text-[11px] text-slate-500 flex items-center gap-1">
-                <DollarSign className="w-3.5 h-3.5 text-slate-400" />
-                <span>案場預估發包額度</span>
-              </div>
-              <div className="text-base font-bold text-slate-800 font-mono mt-1">
-                NT$ {summary.estimatedAmount.toLocaleString()}
-              </div>
-              <div className="text-[10px] text-slate-400 mt-1">
-                本案場初始預算編列
-              </div>
-            </div>
+          {/* 四大 KPI 彙總卡片（僅財務或業務權限可見完整對帳付款額） */}
+          {canViewProjectFinancials && (
+            <>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                  <div className="text-[11px] text-slate-500 flex items-center gap-1">
+                    <DollarSign className="w-3.5 h-3.5 text-slate-400" />
+                    <span>案場預估發包額度</span>
+                  </div>
+                  <div className="text-base font-bold text-slate-800 font-mono mt-1">
+                    NT$ {summary.estimatedAmount.toLocaleString()}
+                  </div>
+                  <div className="text-[10px] text-slate-400 mt-1">
+                    本案場初始預算編列
+                  </div>
+                </div>
 
-            {/* 2. 累計已進貨簽收金額 */}
-            <div className="bg-blue-50/50 border border-blue-200 rounded-xl p-3.5">
-              <div className="text-[11px] text-blue-700 font-semibold flex items-center gap-1">
-                <PackageCheck className="w-3.5 h-3.5 text-blue-600" />
-                <span>累計已進料簽收 (進貨端)</span>
-              </div>
-              <div className="text-base font-bold text-blue-700 font-mono mt-1">
-                NT$ {summary.totalInboundAmount.toLocaleString()}
-              </div>
-              <div className="text-[10px] text-blue-600/80 mt-1">
-                共 {summary.receiptCount} 筆簽收單據
-              </div>
-            </div>
+                <div className="bg-blue-50/50 border border-blue-200 rounded-xl p-3.5">
+                  <div className="text-[11px] text-blue-700 font-semibold flex items-center gap-1">
+                    <PackageCheck className="w-3.5 h-3.5 text-blue-600" />
+                    <span>累計已進料簽收 (進貨端)</span>
+                  </div>
+                  <div className="text-base font-bold text-blue-700 font-mono mt-1">
+                    NT$ {summary.totalInboundAmount.toLocaleString()}
+                  </div>
+                  <div className="text-[10px] text-blue-600/80 mt-1">
+                    共 {summary.receiptCount} 筆簽收單據
+                  </div>
+                </div>
 
-            {/* 3. 累計已計價請款金額 */}
-            <div className="bg-purple-50/50 border border-purple-200 rounded-xl p-3.5">
-              <div className="text-[11px] text-purple-700 font-semibold flex items-center gap-1">
-                <Receipt className="w-3.5 h-3.5 text-purple-600" />
-                <span>累計已計價請款</span>
-              </div>
-              <div className="text-base font-bold text-purple-700 font-mono mt-1">
-                NT$ {summary.billedInboundAmount.toLocaleString()}
-              </div>
-              <div className="text-[10px] text-purple-600/80 mt-1">
-                廠商已送請款/對帳總額
-              </div>
-            </div>
+                <div className="bg-purple-50/50 border border-purple-200 rounded-xl p-3.5">
+                  <div className="text-[11px] text-purple-700 font-semibold flex items-center gap-1">
+                    <Receipt className="w-3.5 h-3.5 text-purple-600" />
+                    <span>累計已計價請款</span>
+                  </div>
+                  <div className="text-base font-bold text-purple-700 font-mono mt-1">
+                    NT$ {summary.billedInboundAmount.toLocaleString()}
+                  </div>
+                  <div className="text-[10px] text-purple-600/80 mt-1">
+                    廠商已送請款/對帳總額
+                  </div>
+                </div>
 
-            {/* 4. 待請款金額 (已進貨 - 已請款) 解決忘記請款問題！ */}
-            <div className={`rounded-xl p-3.5 border ${
-              summary.pendingBillingAmount > 0
-                ? 'bg-rose-50 border-rose-300'
-                : 'bg-emerald-50 border-emerald-200'
-            }`}>
-              <div className="text-[11px] font-semibold flex items-center gap-1">
-                {summary.pendingBillingAmount > 0 ? (
-                  <>
-                    <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
-                    <span className="text-rose-800">⚠️ 尚有進貨未請款 (待請款)</span>
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                    <span className="text-emerald-800">進貨已全數請款</span>
-                  </>
-                )}
+                <div className={`rounded-xl p-3.5 border ${
+                  summary.pendingBillingAmount > 0
+                    ? 'bg-rose-50 border-rose-300'
+                    : 'bg-emerald-50 border-emerald-200'
+                }`}>
+                  <div className="text-[11px] font-semibold flex items-center gap-1">
+                    {summary.pendingBillingAmount > 0 ? (
+                      <>
+                        <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
+                        <span className="text-rose-800">⚠️ 尚有進貨未請款 (待請款)</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        <span className="text-emerald-800">進貨已全數請款</span>
+                      </>
+                    )}
+                  </div>
+                  <div className={`text-base font-bold font-mono mt-1 ${
+                    summary.pendingBillingAmount > 0 ? 'text-rose-700' : 'text-emerald-700'
+                  }`}>
+                    NT$ {summary.pendingBillingAmount.toLocaleString()}
+                  </div>
+                  <div className="text-[10px] mt-1 font-medium">
+                    {summary.pendingBillingAmount > 0 ? (
+                      <span className="text-rose-600">
+                        尚有 {summary.pendingReceiptCount} 筆進貨簽收單未轉請款
+                      </span>
+                    ) : (
+                      <span className="text-emerald-600">進貨簽收單無遺漏</span>
+                    )}
+                  </div>
+                </div>
               </div>
-              <div className={`text-base font-bold font-mono mt-1 ${
-                summary.pendingBillingAmount > 0 ? 'text-rose-700' : 'text-emerald-700'
-              }`}>
-                NT$ {summary.pendingBillingAmount.toLocaleString()}
-              </div>
-              <div className="text-[10px] mt-1 font-medium">
-                {summary.pendingBillingAmount > 0 ? (
-                  <span className="text-rose-600">
-                    尚有 {summary.pendingReceiptCount} 筆進貨簽收單未轉請款
+
+              <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="text-slate-500 font-medium">即時請款勾稽狀態：</span>
+                  <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                    summary.statusLabel === 'PENDING_BILLING'
+                      ? 'bg-rose-100 text-rose-700 border border-rose-300'
+                      : summary.statusLabel === 'PENDING_PAYMENT'
+                      ? 'bg-amber-100 text-amber-700 border border-amber-300'
+                      : summary.statusLabel === 'FULLY_SETTLED'
+                      ? 'bg-emerald-100 text-emerald-700 border border-emerald-300'
+                      : 'bg-slate-100 text-slate-600 border border-slate-300'
+                  }`}>
+                    {summary.statusText}
                   </span>
-                ) : (
-                  <span className="text-emerald-600">進貨簽收單無遺漏</span>
-                )}
+                </div>
+
+                <div className="text-[11px] text-slate-500">
+                  已撥款支付：<span className="font-mono font-bold text-slate-800">NT$ {summary.totalPaidAmount.toLocaleString()}</span>
+                  {summary.unpaidBalance > 0 && (
+                    <span className="ml-2 text-amber-600 font-medium">
+                      (待放行: NT$ {summary.unpaidBalance.toLocaleString()})
+                    </span>
+                  )}
+                </div>
               </div>
-            </div>
-          </div>
-
-          {/* 狀態說明橫幅 */}
-          <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="text-slate-500 font-medium">即時請款勾稽狀態：</span>
-              <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
-                summary.statusLabel === 'PENDING_BILLING'
-                  ? 'bg-rose-100 text-rose-700 border border-rose-300'
-                  : summary.statusLabel === 'PENDING_PAYMENT'
-                  ? 'bg-amber-100 text-amber-700 border border-amber-300'
-                  : summary.statusLabel === 'FULLY_SETTLED'
-                  ? 'bg-emerald-100 text-emerald-700 border border-emerald-300'
-                  : 'bg-slate-100 text-slate-600 border border-slate-300'
-              }`}>
-                {summary.statusText}
-              </span>
-            </div>
-
-            <div className="text-[11px] text-slate-500">
-              已撥款支付：<span className="font-mono font-bold text-slate-800">NT$ {summary.totalPaidAmount.toLocaleString()}</span>
-              {summary.unpaidBalance > 0 && (
-                <span className="ml-2 text-amber-600 font-medium">
-                  (待放行: NT$ {summary.unpaidBalance.toLocaleString()})
-                </span>
-              )}
-            </div>
-          </div>
+            </>
+          )}
 
           {/* 本案場進貨明細清單 (嚴格僅顯示本案場，徹底隔離其他案場) */}
           <div className="space-y-3">
@@ -277,14 +302,18 @@ export const ProjectVendorInboundModal: React.FC<ProjectVendorInboundModalProps>
                           </div>
                         </div>
 
-                        <div className="text-right">
-                          <div className="font-mono font-bold text-slate-900 text-sm">
-                            NT$ {receipt.totalAmount.toLocaleString()}
+                        {canViewInboundMoney && (
+                          <div className="text-right">
+                            <div className="font-mono font-bold text-slate-900 text-sm">
+                              NT$ {receipt.totalAmount.toLocaleString()}
+                            </div>
+                            {canViewProjectFinancials && (
+                              <div className="text-[10px] text-slate-400 mt-0.5">
+                                {isBilled ? '已完成對帳審核' : '未轉請款單'}
+                              </div>
+                            )}
                           </div>
-                          <div className="text-[10px] text-slate-400 mt-0.5">
-                            {isBilled ? '已完成對帳審核' : '未轉請款單'}
-                          </div>
-                        </div>
+                        )}
                       </div>
 
                       {/* 展開之材料明細表 */}
@@ -303,8 +332,12 @@ export const ProjectVendorInboundModal: React.FC<ProjectVendorInboundModalProps>
                                   <th className="py-1.5 px-3">規格尺寸</th>
                                   <th className="py-1.5 px-3 text-right">數量</th>
                                   <th className="py-1.5 px-3 text-center">單位</th>
-                                  <th className="py-1.5 px-3 text-right">單價 (NT$)</th>
-                                  <th className="py-1.5 px-3 text-right">小計複價 (NT$)</th>
+                                  {canViewInboundMoney && (
+                                    <>
+                                      <th className="py-1.5 px-3 text-right">單價 (NT$)</th>
+                                      <th className="py-1.5 px-3 text-right">小計複價 (NT$)</th>
+                                    </>
+                                  )}
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-100 text-[11px]">
@@ -322,12 +355,16 @@ export const ProjectVendorInboundModal: React.FC<ProjectVendorInboundModalProps>
                                     <td className="py-1.5 px-3 text-center text-slate-500">
                                       {item.unit}
                                     </td>
-                                    <td className="py-1.5 px-3 text-right font-mono text-slate-600">
-                                      {item.unitPrice?.toLocaleString()}
-                                    </td>
-                                    <td className="py-1.5 px-3 text-right font-mono font-bold text-slate-900">
-                                      {item.lineTotal?.toLocaleString()}
-                                    </td>
+                                    {canViewInboundMoney && (
+                                      <>
+                                        <td className="py-1.5 px-3 text-right font-mono text-slate-600">
+                                          {item.unitPrice?.toLocaleString()}
+                                        </td>
+                                        <td className="py-1.5 px-3 text-right font-mono font-bold text-slate-900">
+                                          {item.lineTotal?.toLocaleString()}
+                                        </td>
+                                      </>
+                                    )}
                                   </tr>
                                 ))}
                               </tbody>
@@ -357,6 +394,7 @@ export const ProjectVendorInboundModal: React.FC<ProjectVendorInboundModalProps>
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

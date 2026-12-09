@@ -231,7 +231,13 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
         const bankName = (cols[11] || '').trim();
         const bankAccount = (cols[12] || '').trim();
         const bankAccountName = (cols[13] || '').trim() || name;
-        const paymentTermsDays = Number(cols[14]) || 30;
+        const rawTerms = (cols[14] || '').trim();
+        const paymentTermsDays =
+          rawTerms === '未指定'
+            ? -1
+            : rawTerms !== '' && Number.isFinite(Number(rawTerms))
+            ? Number(rawTerms)
+            : 30;
 
         // 驗證檢查
         let isValid = true;

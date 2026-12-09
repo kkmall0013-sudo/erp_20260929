@@ -1,4 +1,5 @@
 import { BusinessPartner, Project } from '../../types/erp';
+import { formatTaiwanPhoneInput, stripTaiwanPhoneForStorage } from '../phoneFormat';
 import {
   isRecordCompanyModuleAllowed,
   SearchDatasetSchema
@@ -37,11 +38,21 @@ export const PARTNERS_SEARCH_SCHEMA: SearchDatasetSchema<BusinessPartner> = {
   fields: [
     {
       key: 'nameOrCode',
-      label: '夥伴名稱 / 代號',
+      label: '夥伴名稱 / 代號 / 同體系關聯',
       dataType: 'TEXT',
       sensitivity: 'PUBLIC',
-      placeholder: '如：台泥、富鼎、宏達、BP-...',
-      extract: (r: BusinessPartner) => [r.name, r.bpCode, r.representative || '']
+      placeholder: '如：新頂、頂響、富鼎、BP-...',
+      extract: (r: BusinessPartner, lookup) => {
+        const base = [r.name, r.bpCode, r.representative || '', r.partnerGroupName || ''];
+        if (r.partnerGroupId) {
+          for (const p of lookup.partnersById.values()) {
+            if (p.id !== r.id && !p.isDeleted && p.partnerGroupId === r.partnerGroupId) {
+              base.push(p.name, p.bpCode, p.representative || '');
+            }
+          }
+        }
+        return base;
+      }
     },
     {
       key: 'taxId',
@@ -49,7 +60,17 @@ export const PARTNERS_SEARCH_SCHEMA: SearchDatasetSchema<BusinessPartner> = {
       dataType: 'TEXT',
       sensitivity: 'PUBLIC',
       placeholder: '輸入 8 碼統編或部分號碼',
-      extract: (r: BusinessPartner) => [r.taxId || '', r.ownerIdNumber || '']
+      extract: (r: BusinessPartner, lookup) => {
+        const base = [r.taxId || '', r.ownerIdNumber || ''];
+        if (r.partnerGroupId) {
+          for (const p of lookup.partnersById.values()) {
+            if (p.id !== r.id && !p.isDeleted && p.partnerGroupId === r.partnerGroupId && p.taxId) {
+              base.push(p.taxId);
+            }
+          }
+        }
+        return base;
+      }
     },
     {
       key: 'roleType',
@@ -81,23 +102,29 @@ export const PARTNERS_SEARCH_SCHEMA: SearchDatasetSchema<BusinessPartner> = {
     },
     {
       key: 'region',
-      label: '所在縣市／鄉鎮（含舊名別名）',
+      label: '所在縣市／鄉鎮／廠區據點',
       dataType: 'REGION',
       sensitivity: 'PUBLIC',
-      placeholder: '如：新北市、台北縣、台灣市、斗南鎮',
+      placeholder: '如：新北市、斗南鎮、加工廠、南科',
       extract: (r: BusinessPartner) => {
         const pool: string[] = [];
         if (r.address) pool.push(r.address);
         for (const a of r.addresses || []) {
           if (!a.isHistorical) {
-            pool.push(`${a.postalCode || ''} ${a.city || ''}${a.district || ''}${a.streetAddress || ''} ${a.fullAddress || ''}`);
+            pool.push(
+              `${a.label || ''} ${a.postalCode || ''} ${a.city || ''}${a.district || ''}${a.streetAddress || ''} ${a.fullAddress || ''} ${a.contactPerson || ''} ${a.notes || ''}`
+            );
           }
         }
         return pool;
       },
       formatDisplay: (r: BusinessPartner) => {
-        const primary = r.addresses?.find(a => !a.isHistorical);
-        if (primary) return `${primary.postalCode ? `[${primary.postalCode}] ` : ''}${primary.city || ''}${primary.district || ''}`;
+        const actives = (r.addresses || []).filter(a => !a.isHistorical);
+        const primary = actives[0];
+        if (primary) {
+          const base = `${primary.postalCode ? `[${primary.postalCode}] ` : ''}${primary.city || ''}${primary.district || ''}`;
+          return actives.length > 1 ? `${base} (共${actives.length}據點)` : base;
+        }
         return r.address || '未填寫';
       }
     },
@@ -120,17 +147,32 @@ export const PARTNERS_SEARCH_SCHEMA: SearchDatasetSchema<BusinessPartner> = {
     },
     {
       key: 'contactInfo',
-      label: '聯絡窗口 / 電話 / 名片',
+      label: '聯絡窗口 / 電話 / 傳真 / 廠區窗口',
       dataType: 'TEXT',
       sensitivity: 'PUBLIC',
-      placeholder: '姓名、職稱、電話或名片備註',
-      extract: (r: BusinessPartner) => [
-        r.contactPerson || '',
-        r.phone || '',
-        r.email || '',
-        ...(r.contacts || []).map(c => `${c.name} ${c.title || ''} ${c.phone || ''} ${c.mobile || ''} ${c.email || ''}`),
-        ...(r.businessCards || []).map(bc => `${bc.name} ${bc.title || ''} ${bc.phone || ''} ${bc.mobile || ''} ${bc.notes || ''}`)
-      ]
+      placeholder: '姓名、職稱、電話、傳真或廠區',
+      extract: (r: BusinessPartner) => {
+        const phoneVariants = (raw?: string) => {
+          if (!raw) return '';
+          return `${raw} ${stripTaiwanPhoneForStorage(raw)} ${formatTaiwanPhoneInput(raw)}`;
+        };
+        return [
+          r.contactPerson || '',
+          phoneVariants(r.phone),
+          phoneVariants(r.fax),
+          r.email || '',
+          ...(r.addresses || []).map(
+            a => `${a.label || ''} ${a.contactPerson || ''} ${phoneVariants(a.phone)} ${phoneVariants(a.fax)}`
+          ),
+          ...(r.contacts || []).map(
+            c =>
+              `${c.name} ${c.title || ''} ${c.branchLabel || ''} ${c.notes || ''} ${phoneVariants(c.phone)} ${phoneVariants(c.mobile)} ${c.email || ''}`
+          ),
+          ...(r.businessCards || []).map(
+            bc => `${bc.name} ${bc.title || ''} ${phoneVariants(bc.phone)} ${phoneVariants(bc.mobile)} ${bc.notes || ''}`
+          )
+        ];
+      }
     },
     {
       key: 'status',
@@ -161,8 +203,8 @@ export const PARTNERS_SEARCH_SCHEMA: SearchDatasetSchema<BusinessPartner> = {
       sensitivity: 'COMMERCIAL_AMOUNT',
       allowFn: ctx => ctx.canSeeCommercialAmounts,
       blockedReason: '需具備採購／報價或財務讀取權限才可搜尋付款條件天數',
-      extract: (r: BusinessPartner) => Number(r.paymentTermsDays || 0),
-      formatDisplay: (r: BusinessPartner) => `${r.paymentTermsDays || 30} 天`
+      extract: (r: BusinessPartner) => (r.paymentTermsDays === -1 ? null : Number(r.paymentTermsDays ?? 30)),
+      formatDisplay: (r: BusinessPartner) => (r.paymentTermsDays === -1 ? '未指定' : `${r.paymentTermsDays ?? 30} 天`)
     },
     {
       key: 'bankAccount',
@@ -181,22 +223,47 @@ export const PARTNERS_SEARCH_SCHEMA: SearchDatasetSchema<BusinessPartner> = {
       extract: (r: BusinessPartner) => [
         r.bankCode || '',
         r.bankName || '',
+        r.branchCode || '',
+        r.branchName || '',
+        r.bankCode && r.branchCode ? `${r.bankCode}${r.branchCode}` : '',
         r.bankAccount || '',
         r.bankAccountName || '',
-        ...(r.bankAccounts || []).map(b => `${b.bankCode} ${b.bankName} ${b.accountNumber} ${b.accountName}`)
+        ...(r.bankAccounts || []).map(
+          b =>
+            `${b.bankCode} ${b.bankName} ${b.branchCode || ''} ${b.branchName || ''} ${b.bankCode && b.branchCode ? `${b.bankCode}${b.branchCode}` : ''} ${b.accountNumber} ${b.accountName}`
+        )
       ],
-      formatDisplay: (r: BusinessPartner) =>
-        r.bankAccount ? `${r.bankCode || ''} ${r.bankName || ''} (${r.bankAccount})` : '未建檔'
+      formatDisplay: (r: BusinessPartner) => {
+        const primary = r.bankAccounts?.[0];
+        const bankCode = primary?.bankCode || r.bankCode || '';
+        const branchCode = primary?.branchCode || r.branchCode || '';
+        const bankName = primary?.bankName || r.bankName || '';
+        const branchName = primary?.branchName || r.branchName || '';
+        const account = primary?.accountNumber || r.bankAccount || '';
+        if (!account && !branchCode) return '未建檔';
+        const codeStr = branchCode ? `${bankCode}-${branchCode}` : bankCode;
+        return `${codeStr} ${bankName}${branchName ? ` ${branchName}` : ''}${account ? ` (${account})` : ''}`;
+      }
     },
     {
       key: 'hasInvoice',
-      label: '是否開立三聯式發票（401 稅籍）',
-      dataType: 'BOOLEAN',
+      label: '發票開立屬性（401 稅籍）',
+      dataType: 'SELECT',
       sensitivity: 'TAX_401',
       allowFn: ctx => ctx.canSee401TaxData,
       blockedReason: '需具備會計 / 401 稅務檢視權限才可依發票開立屬性篩選',
-      extract: (r: BusinessPartner) => r.hasInvoice !== false,
-      formatDisplay: (r: BusinessPartner) => (r.hasInvoice !== false ? '可開立統一發票' : '免用發票／個人領據')
+      options: [
+        { value: 'INVOICE', label: '開立統一發票' },
+        { value: 'EXEMPT', label: '免用統一發票' }
+      ],
+      extract: (r: BusinessPartner) =>
+        r.isVendor ? (r.hasInvoice === false ? 'EXEMPT' : 'INVOICE') : '',
+      formatDisplay: (r: BusinessPartner) =>
+        r.isVendor
+          ? r.hasInvoice === false
+            ? '免用統一發票'
+            : '開立統一發票'
+          : '業主（不適用）'
     }
   ]
 };

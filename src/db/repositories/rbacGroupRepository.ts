@@ -61,6 +61,7 @@ export function resolveGroupNamesCn(groupIds?: string[]): string {
     'GRP-ACC': '財務會計組',
     'GRP-PURE-ACC': '專職會計組（僅管帳）',
     'GRP-CASHIER': '專職出納組（僅管錢）',
+    'GRP-AUDIT-READ': '廠長／管理查帳組（財務唯讀）',
     'GRP-PROC': '採購發包組',
     'GRP-SALES': '專案業務組',
   };

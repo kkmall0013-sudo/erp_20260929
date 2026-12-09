@@ -19,33 +19,56 @@ export function getAllBankChecks(): BankCheck[] {
   const dbInstance = getDbInstance();
   if (!dbInstance) return [];
   try {
+    ensureArTablesAndColumns(dbInstance);
     try { dbInstance.run(`ALTER TABLE bank_checks ADD COLUMN replacesCheckNumber TEXT;`); } catch (_) {}
     try { dbInstance.run(`ALTER TABLE bank_checks ADD COLUMN reconciledApId TEXT;`); } catch (_) {}
-    try { dbInstance.run(`ALTER TABLE bank_checks ADD COLUMN reconciledArId TEXT;`); } catch (_) {}
 
-    const res = dbInstance.exec(`SELECT id, checkNumber, type, companyId, counterpartyName, amount, issueDate, dueDate, bankName, drawerBank, paymentId, expectedClearanceDate, actualClearanceDate, status, voidReason, notes, replacesCheckNumber, reconciledApId, reconciledArId FROM bank_checks ORDER BY dueDate;`);
+    const res = dbInstance.exec(`
+      SELECT id, checkNumber, type, companyId, counterpartyName, amount,
+             issueDate, dueDate, bankName, drawerBank, paymentId,
+             expectedClearanceDate, actualClearanceDate, status, voidReason, notes,
+             replacesCheckNumber, reconciledApId, reconciledArId,
+             bankCode, branchName, accountNumber, payeeName, isCrossed, isNonNegotiable, chequeFiles
+      FROM bank_checks ORDER BY dueDate;
+    `);
     if (!res.length) return [];
-    return res[0].values.map(v => ({
-      id: String(v[0]),
-      checkNumber: String(v[1]),
-      type: v[2] as BankCheck['type'],
-      companyId: String(v[3]),
-      counterpartyName: String(v[4]),
-      amount: Number(v[5] || 0),
-      issueDate: String(v[6]),
-      dueDate: String(v[7]),
-      bankName: String(v[8]),
-      drawerBank: v[9] ? String(v[9]) : undefined,
-      paymentId: v[10] ? String(v[10]) : undefined,
-      expectedClearanceDate: v[11] ? String(v[11]) : String(v[7]),
-      actualClearanceDate: v[12] ? String(v[12]) : undefined,
-      status: v[13] as BankCheck['status'],
-      voidReason: v[14] ? String(v[14]) : undefined,
-      notes: v[15] ? String(v[15]) : undefined,
-      replacesCheckNumber: v[16] ? String(v[16]) : undefined,
-      reconciledApId: v[17] ? String(v[17]) : undefined,
-      reconciledArId: v[18] ? String(v[18]) : undefined,
-    }));
+    return res[0].values.map(v => {
+      let parsedFiles: BankCheck['chequeFiles'];
+      if (v[25]) {
+        try {
+          const arr = JSON.parse(String(v[25]));
+          if (Array.isArray(arr)) parsedFiles = arr;
+        } catch (_) {}
+      }
+      return {
+        id: String(v[0]),
+        checkNumber: String(v[1]),
+        type: v[2] as BankCheck['type'],
+        companyId: String(v[3]),
+        counterpartyName: String(v[4]),
+        amount: Number(v[5] || 0),
+        issueDate: String(v[6]),
+        dueDate: String(v[7]),
+        bankName: String(v[8]),
+        drawerBank: v[9] ? String(v[9]) : undefined,
+        paymentId: v[10] ? String(v[10]) : undefined,
+        expectedClearanceDate: v[11] ? String(v[11]) : String(v[7]),
+        actualClearanceDate: v[12] ? String(v[12]) : undefined,
+        status: v[13] as BankCheck['status'],
+        voidReason: v[14] ? String(v[14]) : undefined,
+        notes: v[15] ? String(v[15]) : undefined,
+        replacesCheckNumber: v[16] ? String(v[16]) : undefined,
+        reconciledApId: v[17] ? String(v[17]) : undefined,
+        reconciledArId: v[18] ? String(v[18]) : undefined,
+        bankCode: v[19] ? String(v[19]) : undefined,
+        branchName: v[20] ? String(v[20]) : undefined,
+        accountNumber: v[21] ? String(v[21]) : undefined,
+        payeeName: v[22] ? String(v[22]) : undefined,
+        isCrossed: v[23] === null || v[23] === undefined ? true : Boolean(Number(v[23])),
+        isNonNegotiable: v[24] === null || v[24] === undefined ? true : Boolean(Number(v[24])),
+        chequeFiles: parsedFiles,
+      };
+    });
   } catch (e) {
     const fallbackRes = dbInstance.exec(`SELECT * FROM bank_checks ORDER BY dueDate;`);
     if (!fallbackRes.length) return [];
@@ -85,26 +108,33 @@ export function getAllPaymentRecords(): PaymentRecord[] {
     if (!res.length) return [];
     return res[0].values.map(v => {
       const pId = String(v[0]);
-      // 載入明細
-      const itemsRes = dbInstance.exec(`SELECT * FROM fin_payment_line_items WHERE paymentId = '${pId}';`);
+      // 載入明細（動態對照欄位索引以相容增量 splitId 欄位）
+      const itemsRes = dbInstance.exec(`SELECT * FROM fin_payment_line_items WHERE paymentId = ?;`, [pId]);
       const lineItems: PaymentLineItem[] = (itemsRes && itemsRes.length && itemsRes[0].values)
-        ? itemsRes[0].values.map(iv => ({
-            id: String(iv[0]),
-            paymentId: String(iv[1]),
-            sourceType: iv[2] as PaymentLineItem['sourceType'],
-            sourceId: String(iv[3]),
-            sourceNumber: iv[4] ? String(iv[4]) : undefined,
-            itemType: (iv[5] || 'STANDARD') as PaymentLineItem['itemType'],
-            appliedAmount: Number(iv[6] || 0),
-            feeAmount: Number(iv[7] || 0),
-            isFeeAbsorbedByCompany: Boolean(iv[8]),
-            discountAmount: Number(iv[9] || 0),
-            offsetExpenseId: iv[10] ? String(iv[10]) : undefined,
-            withholdingTaxAmt: Number(iv[11] || 0),
-            nhiAmt: Number(iv[12] || 0),
-            projectId: iv[13] ? String(iv[13]) : undefined,
-            notes: iv[14] ? String(iv[14]) : undefined,
-          }))
+        ? (() => {
+            const cols = itemsRes[0].columns;
+            const cIdx = (n: string) => cols.indexOf(n);
+            const notesIdx = cIdx('notes');
+            const splitIdx = cIdx('splitId');
+            return itemsRes[0].values.map(iv => ({
+              id: String(iv[0]),
+              paymentId: String(iv[1]),
+              sourceType: iv[2] as PaymentLineItem['sourceType'],
+              sourceId: String(iv[3]),
+              sourceNumber: iv[4] ? String(iv[4]) : undefined,
+              itemType: (iv[5] || 'STANDARD') as PaymentLineItem['itemType'],
+              appliedAmount: Number(iv[6] || 0),
+              feeAmount: Number(iv[7] || 0),
+              isFeeAbsorbedByCompany: Boolean(iv[8]),
+              discountAmount: Number(iv[9] || 0),
+              offsetExpenseId: iv[10] ? String(iv[10]) : undefined,
+              withholdingTaxAmt: Number(iv[11] || 0),
+              nhiAmt: Number(iv[12] || 0),
+              projectId: iv[13] ? String(iv[13]) : undefined,
+              notes: notesIdx !== -1 && iv[notesIdx] ? String(iv[notesIdx]) : undefined,
+              splitId: splitIdx !== -1 && iv[splitIdx] ? String(iv[splitIdx]) : undefined,
+            }));
+          })()
         : [];
 
       return {
@@ -146,8 +176,16 @@ export function createPaymentRecord(
   data: Omit<PaymentRecord, 'id' | 'createdAt' | 'updatedAt' | 'version'> & {
     id?: string;
     checkNumber?: string;
+    checkIssueDate?: string;
     checkDueDate?: string;
     drawerBank?: string;
+    branchName?: string;
+    bankCode?: string;
+    checkAccountNumber?: string;
+    payeeName?: string;
+    isCrossed?: boolean;
+    isNonNegotiable?: boolean;
+    chequeFiles?: BankCheck['chequeFiles'];
     replacesCheckNumber?: string;
     reconciledApId?: string;
   },
@@ -155,15 +193,17 @@ export function createPaymentRecord(
 ): PaymentRecord {
   const dbInstance = getDbInstance();
   if (!dbInstance) throw new Error('資料庫尚未初始化');
+  ensureArTablesAndColumns(dbInstance);
 
-  // 防止同一張應付對帳單重複放款（雙擊或舊視窗殘留送出）
+  // 防止同一張應付對帳單或同一拆帳發票列重複放款（雙擊或舊視窗殘留送出）
+  try { dbInstance.run(`ALTER TABLE fin_payment_line_items ADD COLUMN splitId TEXT;`); } catch (_) {}
   if (data.lineItems && data.lineItems.length > 0 && data.status === 'POSTED') {
     for (const item of data.lineItems) {
       if (item.sourceType === 'AP' && item.sourceId) {
-        const apCheck = dbInstance.exec(`
-          SELECT reconciliationNumber, status FROM ap_reconciliations
-          WHERE id = '${item.sourceId.replace(/'/g, "''")}' AND isDeleted = 0;
-        `);
+        const apCheck = dbInstance.exec(
+          `SELECT reconciliationNumber, status FROM ap_reconciliations WHERE id = ? AND isDeleted = 0;`,
+          [item.sourceId]
+        );
         if (apCheck.length && apCheck[0].values.length) {
           const apStatus = String(apCheck[0].values[0][1] || '');
           const apNo = String(apCheck[0].values[0][0] || item.sourceId);
@@ -172,6 +212,23 @@ export function createPaymentRecord(
           }
           if (apStatus !== 'APPROVED') {
             throw new Error(`應付對帳單【${apNo}】目前狀態為 ${apStatus}，須先由會計核准立帳才能放款！`);
+          }
+          if (item.splitId) {
+            const spCheck = dbInstance.exec(
+              `SELECT seqIndex, status FROM ap_reconciliation_splits WHERE id = ? AND reconciliationId = ?;`,
+              [item.splitId, item.sourceId]
+            );
+            if (!spCheck.length || !spCheck[0].values.length) {
+              throw new Error(`找不到對帳單【${apNo}】對應之拆帳憑證列`);
+            }
+            const seqIdx = Number(spCheck[0].values[0][0] || 1);
+            const spStatus = String(spCheck[0].values[0][1] || '');
+            if (spStatus === 'PAID') {
+              throw new Error(`對帳單【${apNo}】第 ${seqIdx} 筆拆帳憑證已完成出金，禁止重複放款！`);
+            }
+            if (spStatus !== 'APPROVED') {
+              throw new Error(`對帳單【${apNo}】第 ${seqIdx} 筆拆帳憑證狀態為 ${spStatus}，無法放款！`);
+            }
           }
         }
       }
@@ -212,37 +269,87 @@ export function createPaymentRecord(
   if (data.lineItems && data.lineItems.length > 0) {
     for (const item of data.lineItems) {
       const itemId = item.id || `PLI-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-      dbInstance.run(`
-        INSERT INTO fin_payment_line_items (
-          id, paymentId, sourceType, sourceId, sourceNumber, itemType,
+      dbInstance.run(
+        `INSERT INTO fin_payment_line_items (
+          id, paymentId, sourceType, sourceId, splitId, sourceNumber, itemType,
           appliedAmount, feeAmount, isFeeAbsorbedByCompany, discountAmount,
           offsetExpenseId, withholdingTaxAmt, nhiAmt, projectId, notes
-        ) VALUES (
-          '${itemId}', '${id}', '${item.sourceType}', '${item.sourceId}',
-          '${(item.sourceNumber || '').replace(/'/g, "''")}', '${item.itemType || 'STANDARD'}',
-          ${item.appliedAmount}, ${item.feeAmount || 0}, ${item.isFeeAbsorbedByCompany ? 1 : 0},
-          ${item.discountAmount || 0}, ${item.offsetExpenseId ? `'${item.offsetExpenseId}'` : 'NULL'},
-          ${item.withholdingTaxAmt || 0}, ${item.nhiAmt || 0},
-          ${item.projectId ? `'${item.projectId}'` : 'NULL'},
-          '${(item.notes || '').replace(/'/g, "''")}'
-        );
-      `);
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        [
+          itemId,
+          id,
+          item.sourceType,
+          item.sourceId,
+          item.splitId || null,
+          item.sourceNumber || '',
+          item.itemType || 'STANDARD',
+          item.appliedAmount,
+          item.feeAmount || 0,
+          item.isFeeAbsorbedByCompany ? 1 : 0,
+          item.discountAmount || 0,
+          item.offsetExpenseId || null,
+          item.withholdingTaxAmt || 0,
+          item.nhiAmt || 0,
+          item.projectId || null,
+          item.notes || '',
+        ]
+      );
 
-      // 若沖抵來源為 AP 對帳單，更新對帳單為 PAID
+      // 若沖抵來源為 AP 對帳單（支援整單或按發票拆帳列分批放款）
       if (item.sourceType === 'AP' && data.status === 'POSTED') {
         if (!primaryApId) primaryApId = item.sourceId;
-        dbInstance.run(`
-          UPDATE ap_reconciliations
-          SET status = 'PAID', disbursedAt = '${data.postingDate}', updatedAt = '${now}'
-          WHERE id = '${item.sourceId}';
-        `);
-        try {
-          dbInstance.run(`
-            UPDATE accounts_payable
-            SET status = 'PAID', remainingAmount = 0, appliedAmount = originalAmount
-            WHERE sourceId = '${item.sourceId}';
-          `);
-        } catch (_) {}
+
+        if (item.splitId) {
+          dbInstance.run(
+            `UPDATE ap_reconciliation_splits
+             SET status = 'PAID', paymentId = ?, disbursedAt = ?, updatedAt = ?
+             WHERE id = ? AND reconciliationId = ?;`,
+            [id, data.postingDate, now, item.splitId, item.sourceId]
+          );
+        } else {
+          dbInstance.run(
+            `UPDATE ap_reconciliation_splits
+             SET status = 'PAID', paymentId = ?, disbursedAt = ?, updatedAt = ?
+             WHERE reconciliationId = ? AND status != 'VOIDED';`,
+            [id, data.postingDate, now, item.sourceId]
+          );
+        }
+
+        const spStateRes = dbInstance.exec(
+          `SELECT status, totalAmount FROM ap_reconciliation_splits WHERE reconciliationId = ? AND status != 'VOIDED';`,
+          [item.sourceId]
+        );
+        const activeSplits = spStateRes.length && spStateRes[0].values.length ? spStateRes[0].values : [];
+        const allPaid = activeSplits.length === 0 || activeSplits.every(r => String(r[0]) === 'PAID');
+
+        if (allPaid) {
+          dbInstance.run(
+            `UPDATE ap_reconciliations SET status = 'PAID', disbursedAt = ?, updatedAt = ? WHERE id = ?;`,
+            [data.postingDate, now, item.sourceId]
+          );
+          try {
+            dbInstance.run(
+              `UPDATE accounts_payable SET status = 'PAID', remainingAmount = 0, appliedAmount = originalAmount WHERE sourceId = ?;`,
+              [item.sourceId]
+            );
+          } catch (_) {}
+        } else {
+          const paidSum = activeSplits
+            .filter(r => String(r[0]) === 'PAID')
+            .reduce((s, r) => s + Number(r[1] || 0), 0);
+          const totalSum = activeSplits.reduce((s, r) => s + Number(r[1] || 0), 0);
+          const remAmt = Math.max(0, totalSum - paidSum);
+          dbInstance.run(
+            `UPDATE ap_reconciliations SET updatedAt = ? WHERE id = ?;`,
+            [now, item.sourceId]
+          );
+          try {
+            dbInstance.run(
+              `UPDATE accounts_payable SET status = ?, appliedAmount = ?, remainingAmount = ? WHERE sourceId = ?;`,
+              [paidSum > 0 ? 'PARTIAL' : 'OPEN', paidSum, remAmt, item.sourceId]
+            );
+          } catch (_) {}
+        }
       }
     }
   }
@@ -250,27 +357,38 @@ export function createPaymentRecord(
   // 若支付方式為支票，自動在 bank_checks 產生黃燈支票 (ISSUED，不扣實體存款)
   if (data.paymentMethod === 'CHECK' && data.checkNumber) {
     const chkId = `CHK-P-${Date.now()}`;
+    const chkIssueDate = data.checkIssueDate || data.documentDate;
     const chkDueDate = data.checkDueDate || data.postingDate;
     const replacesSql = data.replacesCheckNumber ? `'${data.replacesCheckNumber.replace(/'/g, "''")}'` : 'NULL';
     const apIdSql = primaryApId ? `'${primaryApId.replace(/'/g, "''")}'` : 'NULL';
     const noteText = data.replacesCheckNumber
       ? `換補退票 [${data.replacesCheckNumber}] 自動關聯新期票 (黃燈未兌現)`
       : '付款單自動關聯期票 (黃燈未兌現)';
+    const payeeVal = data.payeeName || data.partnerName || data.customVendorName || '廠商';
+    const crossedVal = data.isCrossed === false ? 0 : 1;
+    const nonNegVal = data.isNonNegotiable === false ? 0 : 1;
+    const filesJson = data.chequeFiles && data.chequeFiles.length > 0 ? `'${JSON.stringify(data.chequeFiles).replace(/'/g, "''")}'` : 'NULL';
 
     dbInstance.run(`
       INSERT OR REPLACE INTO bank_checks (
         id, checkNumber, type, companyId, counterpartyName, amount,
         issueDate, dueDate, bankName, drawerBank, paymentId,
         expectedClearanceDate, actualClearanceDate, status, voidReason, notes,
-        replacesCheckNumber, reconciledApId
+        replacesCheckNumber, reconciledApId,
+        bankCode, branchName, accountNumber, payeeName, isCrossed, isNonNegotiable, chequeFiles
       ) VALUES (
         '${chkId}', '${data.checkNumber.replace(/'/g, "''")}', 'PAYABLE', '${data.companyId}',
         '${(data.partnerName || data.customVendorName || '廠商').replace(/'/g, "''")}',
-        ${data.totalAmount}, '${data.documentDate}', '${chkDueDate}',
+        ${data.totalAmount}, '${chkIssueDate}', '${chkDueDate}',
         '${(data.bankAccountName || '公司帳戶').replace(/'/g, "''")}',
         '${(data.drawerBank || data.bankAccountName || '公司帳戶').replace(/'/g, "''")}',
         '${id}', '${chkDueDate}', NULL, 'ISSUED', NULL, '${noteText}',
-        ${replacesSql}, ${apIdSql}
+        ${replacesSql}, ${apIdSql},
+        ${data.bankCode ? `'${data.bankCode.replace(/'/g, "''")}'` : 'NULL'},
+        ${data.branchName ? `'${data.branchName.replace(/'/g, "''")}'` : 'NULL'},
+        ${data.checkAccountNumber ? `'${data.checkAccountNumber.replace(/'/g, "''")}'` : 'NULL'},
+        '${payeeVal.replace(/'/g, "''")}',
+        ${crossedVal}, ${nonNegVal}, ${filesJson}
       );
     `);
 
@@ -477,50 +595,99 @@ export function updateBankCheckStatus(
       } catch (_) {}
     } else {
       const affectedApIds = new Set<string>();
+      const revertedSplitIds = new Set<string>();
       if (directApId) affectedApIds.add(directApId);
 
       if (paymentId) {
-        const pliRes = dbInstance.exec(`SELECT sourceId, sourceType FROM fin_payment_line_items WHERE paymentId = '${paymentId}';`);
+        const pliRes = dbInstance.exec(
+          `SELECT sourceId, sourceType, splitId FROM fin_payment_line_items WHERE paymentId = ?;`,
+          [paymentId]
+        );
         if (pliRes.length && pliRes[0].values.length) {
           for (const pli of pliRes[0].values) {
             const sId = String(pli[0]);
             const sType = String(pli[1]);
-            if (sType === 'AP') affectedApIds.add(sId);
+            const spId = pli[2] ? String(pli[2]) : null;
+            if (sType === 'AP') {
+              affectedApIds.add(sId);
+              if (spId) revertedSplitIds.add(spId);
+            }
           }
         }
 
         // 將該付款單標記為 VOIDED
         const voidNote = newStatus === 'BOUNCED'
-          ? `支票【${checkNumber}】退票 (${rollbackMode === 'REBILL' ? '整筆退回重新請款' : '退回重新付款'}): ${voidReason || '退票'}`
+          ? `支票【${checkNumber}】退票 (${rollbackMode === 'REBILL' ? '退回重新請款' : '退回重新付款'}): ${voidReason || '退票'}`
           : `支票【${checkNumber}】作廢: ${voidReason || '作廢'}`;
 
-        dbInstance.run(`
-          UPDATE fin_payment_records
-          SET status = 'VOIDED', voidReason = '${voidNote.replace(/'/g, "''")}', updatedAt = '${now}'
-          WHERE id = '${paymentId}';
-        `);
+        dbInstance.run(
+          `UPDATE fin_payment_records SET status = 'VOIDED', voidReason = ?, updatedAt = ? WHERE id = ?;`,
+          [voidNote, now, paymentId]
+        );
+      }
+
+      for (const spId of revertedSplitIds) {
+        try {
+          dbInstance.run(
+            `UPDATE ap_reconciliation_splits
+             SET status = 'APPROVED', paymentId = NULL, disbursedAt = NULL, updatedAt = ?
+             WHERE id = ?;`,
+            [now, spId]
+          );
+        } catch (_) {}
       }
 
       for (const apId of affectedApIds) {
-        if (newStatus === 'BOUNCED' && rollbackMode === 'REBILL') {
-          // 整筆交易退回重來：作廢對帳單並將所有進貨簽收單釋放回待對帳水池
+        if (revertedSplitIds.size === 0 && paymentId) {
+          try {
+            dbInstance.run(
+              `UPDATE ap_reconciliation_splits
+               SET status = 'APPROVED', paymentId = NULL, disbursedAt = NULL, updatedAt = ?
+               WHERE reconciliationId = ? AND (paymentId = ? OR status = 'PAID');`,
+              [now, apId, paymentId]
+            );
+          } catch (_) {}
+        }
+
+        const spStateRes = dbInstance.exec(
+          `SELECT status, totalAmount FROM ap_reconciliation_splits WHERE reconciliationId = ? AND status != 'VOIDED';`,
+          [apId]
+        );
+        const activeSplits = spStateRes.length && spStateRes[0].values.length ? spStateRes[0].values : [];
+        const paidSplits = activeSplits.filter(r => String(r[0]) === 'PAID');
+
+        if (newStatus === 'BOUNCED' && rollbackMode === 'REBILL' && paidSplits.length === 0) {
+          // 整筆交易退回重來（無其他已付拆帳列時）：作廢對帳單並將所有進貨簽收單釋放回待對帳水池
           try {
             voidApReconciliation(apId, `支票【${checkNumber}】退票退回重新請款: ${voidReason || ''}`, operatorName);
           } catch (_) {}
         } else {
-          // 退回重新付款：對帳單退回 APPROVED，保留退票紀錄警訊
-          dbInstance.run(`
-            UPDATE ap_reconciliations
-            SET status = 'APPROVED',
-                disbursedAt = NULL,
-                bouncedCheckNumber = '${checkNumber.replace(/'/g, "''")}',
-                bouncedReason = ${reasonVal},
-                bouncedAt = '${now}',
-                updatedAt = '${now}'
-            WHERE id = '${apId}';
-          `);
+          // 退回重新付款（或仍有其他已付拆帳列）：對帳單退回/維持 APPROVED，保留退票紀錄警訊並重算應付餘額
+          dbInstance.run(
+            `UPDATE ap_reconciliations
+             SET status = 'APPROVED',
+                 disbursedAt = NULL,
+                 bouncedCheckNumber = ?,
+                 bouncedReason = ?,
+                 bouncedAt = ?,
+                 updatedAt = ?
+             WHERE id = ?;`,
+            [checkNumber, voidReason || null, now, now, apId]
+          );
+          const paidSum = paidSplits.reduce((s, r) => s + Number(r[1] || 0), 0);
+          const totalSum = activeSplits.reduce((s, r) => s + Number(r[1] || 0), 0);
           try {
-            dbInstance.run(`UPDATE accounts_payable SET status = 'OPEN', remainingAmount = originalAmount, appliedAmount = 0 WHERE sourceId = '${apId}';`);
+            if (activeSplits.length > 0 && paidSplits.length > 0) {
+              dbInstance.run(
+                `UPDATE accounts_payable SET status = 'PARTIAL', appliedAmount = ?, remainingAmount = ? WHERE sourceId = ?;`,
+                [paidSum, Math.max(0, totalSum - paidSum), apId]
+              );
+            } else {
+              dbInstance.run(
+                `UPDATE accounts_payable SET status = 'OPEN', remainingAmount = originalAmount, appliedAmount = 0 WHERE sourceId = ?;`,
+                [apId]
+              );
+            }
           } catch (_) {}
         }
       }

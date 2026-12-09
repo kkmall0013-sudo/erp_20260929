@@ -1,16 +1,319 @@
-import { BusinessPartner, PartnerAddress } from '../../types/erp';
+import { BusinessPartner, PartnerAddress, Project } from '../../types/erp';
 import { exportCsvFile } from '../../utils/csvExport';
+import { stripTaiwanPhoneForStorage } from '../../utils/phoneFormat';
 import { parseTaiwanAddress, normalizeTaiwanCity, matchesTaiwanRegion } from '../../utils/taiwanPostalCodes';
 import { MappedCategoryItem } from './tabs/PartnerBasicInfoTab';
 
+export type PartnerTabKey = 'ACTIVE_CLIENTS' | 'CLIENTS' | 'VENDORS';
+export type VendorSortMode = 'CATEGORY' | 'CODE';
+
+export interface CategoryPastelTheme {
+  rowClass: string;
+  cardClass: string;
+  badgeClass: string;
+  selectedBadgeClass: string;
+}
+
+export const CATEGORY_PASTEL_THEMES: CategoryPastelTheme[] = [
+  {
+    rowClass: 'bg-sky-50/70 hover:bg-sky-100/55 border-l-4 border-l-sky-300',
+    cardClass: 'bg-sky-50/60 border-sky-200/90 hover:border-sky-300',
+    badgeClass: 'bg-sky-100/90 hover:bg-sky-200/80 text-sky-900 border border-sky-200',
+    selectedBadgeClass: 'bg-sky-700 text-white border border-sky-700'
+  },
+  {
+    rowClass: 'bg-amber-50/65 hover:bg-amber-100/50 border-l-4 border-l-amber-300',
+    cardClass: 'bg-amber-50/55 border-amber-200/90 hover:border-amber-300',
+    badgeClass: 'bg-amber-100/90 hover:bg-amber-200/80 text-amber-900 border border-amber-200',
+    selectedBadgeClass: 'bg-amber-700 text-white border border-amber-700'
+  },
+  {
+    rowClass: 'bg-emerald-50/65 hover:bg-emerald-100/45 border-l-4 border-l-emerald-300',
+    cardClass: 'bg-emerald-50/55 border-emerald-200/90 hover:border-emerald-300',
+    badgeClass: 'bg-emerald-100/90 hover:bg-emerald-200/80 text-emerald-900 border border-emerald-200',
+    selectedBadgeClass: 'bg-emerald-700 text-white border border-emerald-700'
+  },
+  {
+    rowClass: 'bg-violet-50/60 hover:bg-violet-100/45 border-l-4 border-l-violet-300',
+    cardClass: 'bg-violet-50/50 border-violet-200/90 hover:border-violet-300',
+    badgeClass: 'bg-violet-100/90 hover:bg-violet-200/80 text-violet-900 border border-violet-200',
+    selectedBadgeClass: 'bg-violet-700 text-white border border-violet-700'
+  },
+  {
+    rowClass: 'bg-orange-50/65 hover:bg-orange-100/45 border-l-4 border-l-orange-300',
+    cardClass: 'bg-orange-50/55 border-orange-200/90 hover:border-orange-300',
+    badgeClass: 'bg-orange-100/90 hover:bg-orange-200/80 text-orange-900 border border-orange-200',
+    selectedBadgeClass: 'bg-orange-700 text-white border border-orange-700'
+  },
+  {
+    rowClass: 'bg-teal-50/65 hover:bg-teal-100/45 border-l-4 border-l-teal-300',
+    cardClass: 'bg-teal-50/55 border-teal-200/90 hover:border-teal-300',
+    badgeClass: 'bg-teal-100/90 hover:bg-teal-200/80 text-teal-900 border border-teal-200',
+    selectedBadgeClass: 'bg-teal-700 text-white border border-teal-700'
+  },
+  {
+    rowClass: 'bg-indigo-50/60 hover:bg-indigo-100/45 border-l-4 border-l-indigo-300',
+    cardClass: 'bg-indigo-50/50 border-indigo-200/90 hover:border-indigo-300',
+    badgeClass: 'bg-indigo-100/90 hover:bg-indigo-200/80 text-indigo-900 border border-indigo-200',
+    selectedBadgeClass: 'bg-indigo-700 text-white border border-indigo-700'
+  },
+  {
+    rowClass: 'bg-slate-100/75 hover:bg-slate-200/55 border-l-4 border-l-slate-300',
+    cardClass: 'bg-slate-100/65 border-slate-300/80 hover:border-slate-400',
+    badgeClass: 'bg-slate-200/85 hover:bg-slate-300/80 text-slate-800 border border-slate-300',
+    selectedBadgeClass: 'bg-slate-700 text-white border border-slate-700'
+  }
+];
+
+export const UNIFORM_TAG_BADGE_CLASS =
+  'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200';
+export const UNIFORM_TAG_SELECTED_CLASS =
+  'bg-slate-800 text-white border border-slate-800';
+
+export function getPartnerPrimaryCategory(p: BusinessPartner): string {
+  return (
+    p.categoryTags?.[0]?.trim() ||
+    p.categoryMain?.trim() ||
+    p.serviceCategoryMain?.trim() ||
+    '未分類'
+  );
+}
+
+export function sortPartnersForDisplay(
+  list: BusinessPartner[],
+  sortMode: VendorSortMode,
+  categoryTree: MappedCategoryItem[]
+): BusinessPartner[] {
+  if (sortMode === 'CODE') {
+    return [...list].sort((a, b) => a.bpCode.localeCompare(b.bpCode, 'zh-Hant'));
+  }
+
+  const categoryOrderMap = new Map<string, number>();
+  categoryTree.forEach((cat, idx) => {
+    categoryOrderMap.set(cat.mainCategory, idx);
+  });
+
+  // 計算各主要業務分類內的同體系群組錨點（確保同一體系多行號緊鄰排在一起）
+  const groupAnchorByCat = new Map<string, string>();
+  for (const p of list) {
+    if (!p.partnerGroupId) continue;
+    const cat = getPartnerPrimaryCategory(p);
+    const key = `${cat}::${p.partnerGroupId}`;
+    const curMin = groupAnchorByCat.get(key);
+    if (!curMin || p.bpCode.localeCompare(curMin) < 0) {
+      groupAnchorByCat.set(key, p.bpCode);
+    }
+  }
+
+  return [...list].sort((a, b) => {
+    const catA = getPartnerPrimaryCategory(a);
+    const catB = getPartnerPrimaryCategory(b);
+    if (catA !== catB) {
+      if (catA === '未分類') return 1;
+      if (catB === '未分類') return -1;
+      const ordA = categoryOrderMap.get(catA);
+      const ordB = categoryOrderMap.get(catB);
+      if (ordA !== undefined && ordB !== undefined) return ordA - ordB;
+      if (ordA !== undefined) return -1;
+      if (ordB !== undefined) return 1;
+      return catA.localeCompare(catB, 'zh-Hant');
+    }
+
+    const anchorA = a.partnerGroupId
+      ? groupAnchorByCat.get(`${catA}::${a.partnerGroupId}`) || a.bpCode
+      : a.bpCode;
+    const anchorB = b.partnerGroupId
+      ? groupAnchorByCat.get(`${catB}::${b.partnerGroupId}`) || b.bpCode
+      : b.bpCode;
+
+    if (anchorA !== anchorB) {
+      return anchorA.localeCompare(anchorB);
+    }
+    const gA = a.partnerGroupId || '';
+    const gB = b.partnerGroupId || '';
+    if (gA !== gB) return gA.localeCompare(gB);
+    return a.bpCode.localeCompare(b.bpCode);
+  });
+}
+
+export function buildCategoryColorMap(
+  sortedPartners: BusinessPartner[]
+): Map<string, CategoryPastelTheme> {
+  const map = new Map<string, CategoryPastelTheme>();
+  let visualIndex = 0;
+  for (const p of sortedPartners) {
+    const cat = getPartnerPrimaryCategory(p);
+    if (!map.has(cat)) {
+      map.set(cat, CATEGORY_PASTEL_THEMES[visualIndex % CATEGORY_PASTEL_THEMES.length]);
+      visualIndex += 1;
+    }
+  }
+  return map;
+}
+
+export interface PartnerProjectSummary {
+  ongoingProjects: Project[];
+  closedProjects: Project[];
+}
+
+export function getProjectStatusMeta(status: Project['status']): {
+  label: string;
+  badgeClass: string;
+} {
+  switch (status) {
+    case 'ACTIVE':
+      return { label: '施工中', badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+    case 'PLANNING':
+      return { label: '規劃中', badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200' };
+    case 'COMPLETED':
+      return { label: '已完工待結算', badgeClass: 'bg-amber-50 text-amber-800 border-amber-200' };
+    case 'LOCKED':
+    default:
+      return { label: '已結算', badgeClass: 'bg-slate-100 text-slate-600 border-slate-200' };
+  }
+}
+
+export function getPartnerGroupMembers(
+  partner: BusinessPartner | null | undefined,
+  allPartners: BusinessPartner[]
+): BusinessPartner[] {
+  if (!partner) return [];
+  if (!partner.partnerGroupId) return [partner];
+  const members = allPartners.filter(
+    p => !p.isDeleted && p.partnerGroupId === partner.partnerGroupId
+  );
+  if (members.length === 0) return [partner];
+  return members.sort((a, b) => {
+    if (a.id === partner.id) return -1;
+    if (b.id === partner.id) return 1;
+    return a.bpCode.localeCompare(b.bpCode);
+  });
+}
+
+export function buildSisterPartnerCloneDraft(
+  source: BusinessPartner,
+  groupId: string,
+  groupName: string
+): BusinessPartner {
+  const ts = Date.now().toString().slice(-6);
+  const newId = `BP-${ts}`;
+  const isCustOnly = Boolean(source.isCustomer && !source.isVendor);
+  const newCode = isCustOnly
+    ? `CUST-${ts.slice(-4)}`
+    : `VEND-${ts.slice(-4)}`;
+
+  return {
+    ...source,
+    id: newId,
+    bpCode: newCode,
+    name: '',
+    taxId: '',
+    entityType: 'CORPORATION',
+    isIndividual: false,
+    partnerGroupId: groupId,
+    partnerGroupName: groupName,
+    bankName: source.bankName || '臺灣銀行',
+    bankCode: source.bankCode || '004',
+    branchCode: source.branchCode || '',
+    branchName: source.branchName || '',
+    bankAccount: '',
+    bankAccountName: '',
+    addresses: (source.addresses || [])
+      .filter(a => !a.isDeleted && !a.isHistorical)
+      .map((a, idx) => ({
+        ...a,
+        id: `PADDR-${ts}-${idx + 1}`,
+        partnerId: newId
+      })),
+    contacts: (source.contacts || [])
+      .filter(c => !c.isDeleted)
+      .map((c, idx) => ({
+        ...c,
+        id: `PCON-${ts}-${idx + 1}`,
+        partnerId: newId
+      })),
+    bankAccounts: [
+      {
+        id: `BACC-${ts}-1`,
+        bpId: newId,
+        bankCode: source.bankCode || '004',
+        bankName: source.bankName || '臺灣銀行',
+        branchCode: source.branchCode || '',
+        branchName: source.branchName || '',
+        accountNumber: '',
+        accountName: '',
+        isPrimary: true,
+        passbookFiles: [],
+        isDeleted: false
+      }
+    ],
+    chequeRecords: [],
+    businessCards: [],
+    version: 1,
+    createdAt: undefined,
+    updatedAt: undefined
+  };
+}
+
+export function buildPartnerProjectMap(
+  partners: BusinessPartner[],
+  projects: Project[]
+): Map<string, PartnerProjectSummary> {
+  const map = new Map<string, PartnerProjectSummary>();
+  for (const p of partners) {
+    map.set(p.id, { ongoingProjects: [], closedProjects: [] });
+  }
+
+  const taxIdLookup = new Map<string, BusinessPartner>();
+  const nameLookup = new Map<string, BusinessPartner>();
+
+  // 優先對應具備業主身分者
+  const sortedPartners = [...partners].sort((a, b) => Number(Boolean(b.isCustomer)) - Number(Boolean(a.isCustomer)));
+  for (const partner of sortedPartners) {
+    const cleanTax = partner.taxId?.trim();
+    if (cleanTax && !taxIdLookup.has(cleanTax)) {
+      taxIdLookup.set(cleanTax, partner);
+    }
+    const cleanName = partner.name?.trim().toLowerCase();
+    if (cleanName && !nameLookup.has(cleanName)) {
+      nameLookup.set(cleanName, partner);
+    }
+  }
+
+  for (const proj of projects) {
+    if (proj.isDeleted || proj.id === 'PRJ-INTERNAL' || proj.projectCode === 'PRJ-INTERNAL') {
+      continue;
+    }
+    const cleanProjTax = proj.ownerTaxId?.trim();
+    const cleanProjName = proj.ownerName?.trim().toLowerCase();
+    const matched =
+      (cleanProjTax ? taxIdLookup.get(cleanProjTax) : undefined) ||
+      (cleanProjName ? nameLookup.get(cleanProjName) : undefined);
+
+    if (!matched) continue;
+    const entry = map.get(matched.id);
+    if (!entry) continue;
+
+    // 未結算 (PLANNING / ACTIVE / COMPLETED) 皆視為進行中尚未結案，唯有 LOCKED 才算結案
+    if (proj.status === 'LOCKED') {
+      entry.closedProjects.push(proj);
+    } else {
+      entry.ongoingProjects.push(proj);
+    }
+  }
+
+  return map;
+}
+
 export interface PartnerFilterCriteria {
-  activeTab: 'CLIENTS' | 'VENDORS';
+  activeTab: PartnerTabKey;
   selectedMainCategory: string;
   selectedSubCategory: string;
   selectedCity: string;
   selectedDistrict: string;
   hasChequeFilter: 'ALL' | 'HAS' | 'NONE';
   searchTerm: string;
+  partnerProjectMap?: Map<string, PartnerProjectSummary>;
 }
 
 export function filterBusinessPartners(
@@ -24,10 +327,15 @@ export function filterBusinessPartners(
     selectedCity,
     selectedDistrict,
     hasChequeFilter,
-    searchTerm
+    searchTerm,
+    partnerProjectMap
   } = criteria;
 
   return partners.filter(p => {
+    if (activeTab === 'ACTIVE_CLIENTS') {
+      const ongoingCount = partnerProjectMap?.get(p.id)?.ongoingProjects.length || 0;
+      if (ongoingCount === 0) return false;
+    }
     if (activeTab === 'CLIENTS' && !p.isCustomer) return false;
     if (activeTab === 'VENDORS' && !p.isVendor) return false;
 
@@ -79,24 +387,57 @@ export function filterBusinessPartners(
 
     if (searchTerm.trim()) {
       const q = searchTerm.trim().toLowerCase();
+      const qDigits = stripTaiwanPhoneForStorage(searchTerm.trim());
+      const hitPhone = (raw?: string) => {
+        if (!raw) return false;
+        if (raw.toLowerCase().includes(q)) return true;
+        return Boolean(qDigits && stripTaiwanPhoneForStorage(raw).includes(qDigits));
+      };
       const hit =
         p.bpCode.toLowerCase().includes(q) ||
         p.name.toLowerCase().includes(q) ||
         p.taxId.toLowerCase().includes(q) ||
         p.contactPerson.toLowerCase().includes(q) ||
-        p.phone.toLowerCase().includes(q) ||
+        hitPhone(p.phone) ||
+        hitPhone(p.fax) ||
         p.address.toLowerCase().includes(q) ||
         matchesTaiwanRegion(p.address, q) ||
         (p.addresses || []).some(
           a =>
+            (a.label || '').toLowerCase().includes(q) ||
+            (a.contactPerson || '').toLowerCase().includes(q) ||
+            (a.notes || '').toLowerCase().includes(q) ||
+            hitPhone(a.phone) ||
+            hitPhone(a.fax) ||
             (a.fullAddress || '').toLowerCase().includes(q) ||
             (a.postalCode || '').toLowerCase().includes(q) ||
             matchesTaiwanRegion(a.fullAddress, q) ||
             matchesTaiwanRegion(a.city, q) ||
             matchesTaiwanRegion(a.district, q)
         ) ||
+        (p.contacts || []).some(
+          c =>
+            c.name.toLowerCase().includes(q) ||
+            (c.branchLabel || '').toLowerCase().includes(q) ||
+            (c.notes || '').toLowerCase().includes(q) ||
+            hitPhone(c.phone) ||
+            hitPhone(c.mobile)
+        ) ||
         (p.representative || '').toLowerCase().includes(q) ||
+        (p.bankCode || '').toLowerCase().includes(q) ||
         (p.bankName || '').toLowerCase().includes(q) ||
+        (p.branchCode || '').toLowerCase().includes(q) ||
+        (p.branchName || '').toLowerCase().includes(q) ||
+        `${p.bankCode || ''}${p.branchCode || ''}`.toLowerCase().includes(q) ||
+        (p.bankAccounts || []).some(
+          b =>
+            (b.bankCode || '').toLowerCase().includes(q) ||
+            (b.bankName || '').toLowerCase().includes(q) ||
+            (b.branchCode || '').toLowerCase().includes(q) ||
+            (b.branchName || '').toLowerCase().includes(q) ||
+            `${b.bankCode || ''}${b.branchCode || ''}`.toLowerCase().includes(q) ||
+            (b.accountNumber || '').toLowerCase().includes(q)
+        ) ||
         (p.categoryTags || []).some(t => t.toLowerCase().includes(q)) ||
         (p.categoryMain || '').toLowerCase().includes(q) ||
         (p.serviceCategoryMain || '').toLowerCase().includes(q) ||
@@ -125,12 +466,12 @@ export function filterBusinessPartners(
 }
 
 export function buildNewPartnerDraft(
-  activeTab: 'CLIENTS' | 'VENDORS',
+  activeTab: PartnerTabKey,
   clientsCount: number,
   vendorsCount: number,
   categoryTree: MappedCategoryItem[]
 ): BusinessPartner {
-  const isClientMode = activeTab === 'CLIENTS';
+  const isClientMode = activeTab === 'ACTIVE_CLIENTS' || activeTab === 'CLIENTS';
   const newId = `BP-${Date.now().toString().slice(-6)}`;
   const newCode = isClientMode
     ? `CUST-${(clientsCount + 1).toString().padStart(4, '0')}`
@@ -157,12 +498,16 @@ export function buildNewPartnerDraft(
     representative: '',
     contactPerson: '',
     phone: '',
+    fax: '',
     email: '',
     address: '',
     bankName: '臺灣銀行',
     bankCode: '004',
+    branchCode: '',
+    branchName: '',
     bankAccount: '',
     bankAccountName: '',
+    preferredPaymentMethod: 'TRANSFER',
     bankFeePayer: 'COMPANY',
     hasInvoice: true,
     paymentTermsDays: 30,
@@ -207,6 +552,8 @@ export function buildNewPartnerDraft(
         bpId: newId,
         bankCode: '004',
         bankName: '臺灣銀行',
+        branchCode: '',
+        branchName: '',
         accountNumber: '',
         accountName: '',
         isPrimary: true,
@@ -256,9 +603,14 @@ export function normalizePartnerForEditor(p: BusinessPartner): BusinessPartner {
     ? parseTaiwanAddress(p.address)
     : {};
   const fallbackCity = fallbackParsed.city ? normalizeTaiwanCity(fallbackParsed.city) : '';
+  const primaryBank = p.bankAccounts?.[0];
 
   return {
     ...p,
+    fax: p.fax || '',
+    branchCode: p.branchCode || primaryBank?.branchCode || '',
+    branchName: p.branchName || primaryBank?.branchName || '',
+    preferredPaymentMethod: p.preferredPaymentMethod || 'TRANSFER',
     serviceCategories: p.serviceCategories || [
       {
         id: `CAT-${Date.now()}-1`,
@@ -314,6 +666,8 @@ export function normalizePartnerForEditor(p: BusinessPartner): BusinessPartner {
               bpId: p.id,
               bankCode: p.bankCode || '004',
               bankName: p.bankName || '臺灣銀行',
+              branchCode: p.branchCode || '',
+              branchName: p.branchName || '',
               accountNumber: p.bankAccount || '',
               accountName: p.bankAccountName || p.name,
               isPrimary: true,
@@ -328,7 +682,7 @@ export function normalizePartnerForEditor(p: BusinessPartner): BusinessPartner {
 
 export function exportPartnersToCsv(
   partnersList: BusinessPartner[],
-  activeTab: 'CLIENTS' | 'VENDORS'
+  activeTab: PartnerTabKey
 ): void {
   const headers = [
     '夥伴代碼',
@@ -343,8 +697,11 @@ export function exportPartnersToCsv(
     '通訊地址',
     '第一階工料大類',
     '第二階細部工項',
-    '金融機構代碼',
+    '銀行代碼(3碼)',
     '金融機構名稱',
+    '分行代碼(4碼)',
+    '分行名稱',
+    '匯款7碼代號',
     '銀行帳號',
     '帳戶戶名',
     '付款天數',
@@ -364,6 +721,12 @@ export function exportPartnersToCsv(
       '';
     const primaryContact = p.contacts?.[0]?.name || p.contactPerson || '';
     const primaryPhone = p.contacts?.[0]?.phone || p.contacts?.[0]?.mobile || p.phone || '';
+    const primaryBank = p.bankAccounts?.[0];
+    const bankCode = primaryBank?.bankCode || p.bankCode || '';
+    const bankName = primaryBank?.bankName || p.bankName || '';
+    const branchCode = primaryBank?.branchCode || p.branchCode || '';
+    const branchName = primaryBank?.branchName || p.branchName || '';
+    const sevenDigitCode = bankCode && branchCode ? `\t${bankCode}${branchCode}` : '';
 
     return [
       p.bpCode,
@@ -378,17 +741,25 @@ export function exportPartnersToCsv(
       primaryAddr,
       p.categoryMain || p.serviceCategoryMain || '',
       p.categorySub || p.serviceCategorySub || '',
-      p.bankCode || '',
-      p.bankName || '',
+      bankCode ? `\t${bankCode}` : '',
+      bankName,
+      branchCode ? `\t${branchCode}` : '',
+      branchName,
+      sevenDigitCode,
       p.bankAccount ? `\t${p.bankAccount}` : '',
       p.bankAccountName || p.name,
-      p.paymentTermsDays || 30,
+      p.paymentTermsDays === -1 ? '未指定' : (p.paymentTermsDays ?? 30),
       p.isHighRisk ? '是' : '否',
       p.riskReason || ''
     ];
   });
 
-  const tabName = activeTab === 'CLIENTS' ? '業主客戶名冊' : '合作廠商工班名冊';
+  const tabName =
+    activeTab === 'ACTIVE_CLIENTS'
+      ? '進行中案場業主名冊'
+      : activeTab === 'CLIENTS'
+      ? '業主客戶名冊'
+      : '合作廠商工班名冊';
   exportCsvFile({
     filename: `${tabName}_匯出_${new Date().toISOString().slice(0, 10)}.csv`,
     headers,

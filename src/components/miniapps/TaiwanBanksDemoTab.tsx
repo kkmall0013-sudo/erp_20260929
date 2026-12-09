@@ -17,9 +17,16 @@ export const TaiwanBanksDemoTab: React.FC<TaiwanBanksDemoTabProps> = ({
   copiedCodeKey,
   onCopyCode
 }) => {
-  const [demoBank, setDemoBank] = useState<{ bankCode: string; bankName: string }>({
-    bankCode: '004',
-    bankName: '臺灣銀行'
+  const [demoBank, setDemoBank] = useState<{
+    bankCode: string;
+    bankName: string;
+    branchCode?: string;
+    branchName?: string;
+  }>({
+    bankCode: '005',
+    bankName: '臺灣土地銀行',
+    branchCode: '0027',
+    branchName: '基隆分行'
   });
   const [bankDirSearch, setBankDirSearch] = useState<string>('');
   const [bankDirCategory, setBankDirCategory] = useState<'ALL' | BankCategory>('ALL');
@@ -34,10 +41,10 @@ export const TaiwanBanksDemoTab: React.FC<TaiwanBanksDemoTabProps> = ({
             </div>
             <div>
               <h3 className="text-sm font-bold text-slate-900">
-                小程式：全國金融機構與農漁會速查選取元件（財金公司 FISC 官方資料庫）
+                小程式：全國金融機構與分行 7 碼速查選取元件（財金公司 FISC 官方資料庫）
               </h3>
               <p className="text-xs text-slate-500">
-                同步財金資訊股份有限公司 (twd.txt) 官方清冊：完整涵蓋全國銀行、郵局、信合社及全臺 311 家農漁會信用部（如 616 雲林縣斗南鎮農會）
+                支援「3 碼銀行 + 4 碼分行 = 7 碼通匯代碼」兩階層查詢及「土地 基隆 ↔ 0050027」雙向檢索
               </p>
             </div>
           </div>
@@ -45,43 +52,75 @@ export const TaiwanBanksDemoTab: React.FC<TaiwanBanksDemoTabProps> = ({
 
         <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
           <div className="flex items-center justify-between flex-wrap gap-2">
-            <span className="text-xs font-bold text-slate-700">互動選取測試（支援左側輸入 3 碼/7 碼代號或右側搜尋篩選）</span>
-            <div className="flex items-center gap-1.5 text-[11px]">
+            <span className="text-xs font-bold text-slate-700">互動選取測試（支援 7 碼反查與兩階層選取）</span>
+            <div className="flex items-center gap-1.5 text-[11px] flex-wrap">
               <span className="text-slate-400">快速測試：</span>
               <button
                 type="button"
-                onClick={() => setDemoBank({ bankCode: '616', bankName: '雲林縣斗南鎮農會' })}
+                onClick={() =>
+                  setDemoBank({
+                    bankCode: '005',
+                    bankName: '臺灣土地銀行',
+                    branchCode: '0027',
+                    branchName: '基隆分行'
+                  })
+                }
+                className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono font-bold hover:bg-emerald-100"
+              >
+                0050027 土銀基隆
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setDemoBank({
+                    bankCode: '616',
+                    bankName: '雲林縣斗南鎮農會',
+                    branchCode: '0056',
+                    branchName: '斗南鎮農會'
+                  })
+                }
                 className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-mono font-bold hover:bg-indigo-100"
               >
                 616 斗南鎮農會
               </button>
               <button
                 type="button"
-                onClick={() => setDemoBank({ bankCode: '004', bankName: '臺灣銀行' })}
+                onClick={() =>
+                  setDemoBank({
+                    bankCode: '004',
+                    bankName: '臺灣銀行',
+                    branchCode: '0037',
+                    branchName: '營業部'
+                  })
+                }
                 className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 font-mono font-bold hover:bg-slate-200"
               >
                 004 臺灣銀行
-              </button>
-              <button
-                type="button"
-                onClick={() => setDemoBank({ bankCode: '700', bankName: '中華郵政股份有限公司' })}
-                className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 font-mono font-bold hover:bg-slate-200"
-              >
-                700 中華郵政
               </button>
             </div>
           </div>
           <TaiwanBankPickerWidget
             bankCode={demoBank.bankCode}
             bankName={demoBank.bankName}
-            onChange={b => setDemoBank({ bankCode: b.bankCode, bankName: b.bankName })}
-            label="匯款/支票付款銀行"
+            branchCode={demoBank.branchCode}
+            branchName={demoBank.branchName}
+            onChange={b =>
+              setDemoBank({
+                bankCode: b.bankCode,
+                bankName: b.bankName,
+                branchCode: b.branchCode,
+                branchName: b.branchName
+              })
+            }
+            label="匯款/支票付款銀行與分行"
             required
           />
-          <div className="pt-2 text-xs text-slate-600 flex items-center gap-2">
+          <div className="pt-2 text-xs text-slate-600 flex items-center gap-2 flex-wrap">
             <span>當前選定代碼：</span>
             <span className="font-mono font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200">
-              [{demoBank.bankCode}] {demoBank.bankName}
+              [{demoBank.bankCode}
+              {demoBank.branchCode ? `-${demoBank.branchCode}` : ''}] {demoBank.bankName}{' '}
+              {demoBank.branchName || ''}
             </span>
           </div>
         </div>

@@ -192,7 +192,8 @@ export function seedUserPermissionData(db: Database): void {
       ('GRP-ENG', 'SITE_ENG', '工務組', '案場施工日誌填報、工區料件點收、估驗草稿編製、施工進度維護', 1, 0, 0, '2026-01-01', '2026-01-01'),
       ('GRP-ACC', 'FIN_ACC', '財務會計組', '應收應付憑單拆單、支票開立/兌現、發票稅額勾稽、資金水池預測', 1, 10000000, 1, '2026-01-01', '2026-01-01'),
       ('GRP-PROC', 'PROC_SRC', '採購發包組', '材料供應商管理、採購單 PO 開立、原物料詢價與預付款沖銷', 1, 3000000, 1, '2026-01-01', '2026-01-01'),
-      ('GRP-SALES', 'PROJ_SALES', '專案業務組', '業主報價單 REV-A/B 維護、工程 WBS 預算節點控管、合約里程碑請款', 1, 5000000, 1, '2026-01-01', '2026-01-01');
+      ('GRP-SALES', 'PROJ_SALES', '專案業務組', '業主報價單 REV-A/B 維護、工程 WBS 預算節點控管、合約里程碑請款', 1, 5000000, 1, '2026-01-01', '2026-01-01'),
+      ('GRP-AUDIT-READ', 'FIN_AUDIT_READ', '廠長／管理查帳組（財務唯讀）', '工廠管理層與查帳專員：可唯讀檢視商業夥伴資金往來與財務收支帳務以利稽核查帳，嚴禁新增、修改或出納異動', 1, 0, 1, '2026-01-01', '2026-01-01');
   `);
 
   const groupPermMap: Record<string, Record<ModuleKey, { r: number; w: number; a: number; e: number }>> = {
@@ -256,6 +257,21 @@ export function seedUserPermissionData(db: Database): void {
       SYSTEM_CONFIGS: { r: 0, w: 0, a: 0, e: 0 },
       AUDIT_LOGS: { r: 0, w: 0, a: 0, e: 0 },
     },
+    'GRP-AUDIT-READ': {
+      COMPANIES: { r: 1, w: 0, a: 0, e: 0 },
+      PROJECTS: { r: 1, w: 1, a: 0, e: 0 },
+      PARTNERS: { r: 1, w: 0, a: 0, e: 0 },
+      QUOTATIONS: { r: 1, w: 0, a: 0, e: 0 },
+      INBOUND_RECEIPTS: { r: 1, w: 0, a: 0, e: 1 },
+      PURCHASE_ORDERS: { r: 1, w: 0, a: 0, e: 0 },
+      SUBCONTRACTS: { r: 1, w: 0, a: 0, e: 0 },
+      VALUATIONS: { r: 1, w: 0, a: 0, e: 0 },
+      FINANCE_AP: { r: 1, w: 0, a: 0, e: 1 },
+      FINANCE_AR: { r: 1, w: 0, a: 0, e: 1 },
+      BANK_CHECKS: { r: 1, w: 0, a: 0, e: 1 },
+      SYSTEM_CONFIGS: { r: 0, w: 0, a: 0, e: 0 },
+      AUDIT_LOGS: { r: 1, w: 0, a: 0, e: 0 },
+    },
   };
 
   for (const [groupId, pMap] of Object.entries(groupPermMap)) {
@@ -282,6 +298,7 @@ export function seedUserPermissionData(db: Database): void {
       ('USR-007', 'matrix_zhao', '趙專員', 'zhao.matrix@mega-build.com.tw', 'USER', 0, 0, 0, 0, 'GRP-ACC', '["GRP-ACC","GRP-PROC"]', '[{"companyId":"COMP-01","groupIds":["GRP-ACC"]},{"companyId":"COMP-02","groupIds":["GRP-PROC"]}]', 'ACTIVE', '跨法人調度專員 (大巨財務 / 宏達採購)', '["COMP-01","COMP-02"]', 'COMP-01', '888888', 0, '2026-01-01', '2026-01-01'),
       ('USR-ACC-A', 'acc_a', 'A會計', 'acc.a@mega-build.com.tw', 'USER', 0, 0, 0, 0, 'GRP-PURE-ACC', '["GRP-PURE-ACC"]', '[]', 'ACTIVE', '專職會計（僅管帳：對帳／發票／退回重算）', '["COMP-01","COMP-02"]', 'COMP-01', '888888', 0, '2026-01-01', '2026-01-01'),
       ('USR-CASHIER-B', 'cashier_b', 'B出納', 'cashier.b@mega-build.com.tw', 'USER', 0, 0, 0, 0, 'GRP-CASHIER', '["GRP-CASHIER"]', '[]', 'ACTIVE', '專職出納（僅管錢：放款／支票／退回重算）', '["COMP-01","COMP-02"]', 'COMP-01', '888888', 0, '2026-01-01', '2026-01-01'),
-      ('USR-FIN-C', 'fin_c', 'C會計出納', 'fin.c@mega-build.com.tw', 'USER', 0, 0, 0, 0, 'GRP-ACC', '["GRP-ACC"]', '[]', 'ACTIVE', '會計兼出納（一人兼任全流程：對帳＋立即放款）', '["COMP-01","COMP-02"]', 'COMP-01', '888888', 0, '2026-01-01', '2026-01-01');
+      ('USR-FIN-C', 'fin_c', 'C會計出納', 'fin.c@mega-build.com.tw', 'USER', 0, 0, 0, 0, 'GRP-ACC', '["GRP-ACC"]', '[]', 'ACTIVE', '會計兼出納（一人兼任全流程：對帳＋立即放款）', '["COMP-01","COMP-02"]', 'COMP-01', '888888', 0, '2026-01-01', '2026-01-01'),
+      ('USR-PLANT-MGR', 'plant_mgr', '王廠長（查帳唯讀）', 'plant.mgr@mega-build.com.tw', 'USER', 0, 0, 0, 0, 'GRP-AUDIT-READ', '["GRP-AUDIT-READ"]', '[]', 'ACTIVE', '廠長／管理查帳人員（僅唯讀查閱資金往來，無財務異動權限）', '["COMP-01","COMP-02"]', 'COMP-01', '888888', 0, '2026-01-01', '2026-01-01');
   `);
 }

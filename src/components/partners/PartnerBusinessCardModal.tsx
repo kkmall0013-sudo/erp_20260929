@@ -2,6 +2,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { Contact, X, Upload, FileText, Save } from 'lucide-react';
 import { BusinessPartner, PartnerBusinessCard, StoredMediaFile } from '../../types/erp';
+import { formatTaiwanPhoneInput, stripTaiwanPhoneForStorage } from '../../utils/phoneFormat';
 
 interface PartnerBusinessCardModalProps {
   isOpen: boolean;
@@ -34,9 +35,9 @@ export const PartnerBusinessCardModal: React.FC<PartnerBusinessCardModalProps> =
             </div>
             <div>
               <h3 className="text-sm font-bold text-white">
-                交換/上傳商業名片 ({cardTargetPartner.name})
+                {editingCard.id ? '編輯商業名片' : '交換/上傳商業名片'} ({cardTargetPartner.name})
               </h3>
-              <p className="text-[11px] text-slate-400">建檔拜訪名片聯絡人資訊與名片圖檔/PDF</p>
+              <p className="text-[11px] text-slate-400">建檔拜訪名片聯絡人資訊與名片正反面圖檔/PDF</p>
             </div>
           </div>
           <button
@@ -79,9 +80,14 @@ export const PartnerBusinessCardModal: React.FC<PartnerBusinessCardModalProps> =
               <label className="block text-xs font-bold text-slate-700 mb-1">手機號碼</label>
               <input
                 type="text"
-                value={editingCard.mobile || ''}
-                onChange={e => setEditingCard({ ...editingCard, mobile: e.target.value })}
-                placeholder="09xx-xxx-xxx"
+                value={formatTaiwanPhoneInput(editingCard.mobile || '')}
+                onChange={e =>
+                  setEditingCard({
+                    ...editingCard,
+                    mobile: stripTaiwanPhoneForStorage(e.target.value, true)
+                  })
+                }
+                placeholder="0953-513597"
                 className="w-full text-xs p-2 font-mono bg-white border border-slate-300 rounded-lg"
               />
             </div>
@@ -89,9 +95,14 @@ export const PartnerBusinessCardModal: React.FC<PartnerBusinessCardModalProps> =
               <label className="block text-xs font-bold text-slate-700 mb-1">總機/公司電話</label>
               <input
                 type="text"
-                value={editingCard.phone || ''}
-                onChange={e => setEditingCard({ ...editingCard, phone: e.target.value })}
-                placeholder="02-xxxx-xxxx"
+                value={formatTaiwanPhoneInput(editingCard.phone || '')}
+                onChange={e =>
+                  setEditingCard({
+                    ...editingCard,
+                    phone: stripTaiwanPhoneForStorage(e.target.value, true)
+                  })
+                }
+                placeholder="06-2664306 / 02-23456789"
                 className="w-full text-xs p-2 font-mono bg-white border border-slate-300 rounded-lg"
               />
             </div>
@@ -108,58 +119,117 @@ export const PartnerBusinessCardModal: React.FC<PartnerBusinessCardModalProps> =
             />
           </div>
 
-          <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-800">名片正面圖檔 / PDF 掃描檔</span>
-              <label className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded cursor-pointer flex items-center gap-1 shadow-2xs">
-                <Upload className="w-3 h-3" />
-                <span>選取圖檔/PDF</span>
-                <input
-                  type="file"
-                  accept="image/*,application/pdf"
-                  className="hidden"
-                  onChange={e =>
-                    onProcessFiles(e.target.files, files => {
-                      if (files[0]) {
-                        setEditingCard({
-                          ...editingCard,
-                          cardFrontUrl: files[0].dataUrl,
-                          cardFileType: files[0].fileType
-                        });
-                      }
-                    })
-                  }
-                />
-              </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {/* 正面 */}
+            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-800">名片正面 (圖檔/PDF)</span>
+                <label className="px-2 py-1 bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold rounded cursor-pointer flex items-center gap-1 shadow-2xs shrink-0">
+                  <Upload className="w-3 h-3" />
+                  <span>選取正面</span>
+                  <input
+                    type="file"
+                    accept="image/*,application/pdf"
+                    className="hidden"
+                    onChange={e =>
+                      onProcessFiles(e.target.files, files => {
+                        if (files[0]) {
+                          setEditingCard(prev => ({
+                            ...prev,
+                            cardFrontUrl: files[0].dataUrl,
+                            cardFileType: files[0].fileType
+                          }));
+                        }
+                      })
+                    }
+                  />
+                </label>
+              </div>
+
+              {editingCard.cardFrontUrl ? (
+                <div className="relative aspect-16/9 bg-slate-200 rounded-lg overflow-hidden flex items-center justify-center">
+                  {editingCard.cardFrontUrl.startsWith('data:application/pdf') || editingCard.cardFileType === 'PDF' ? (
+                    <div className="text-red-600 flex flex-col items-center">
+                      <FileText className="w-8 h-8" />
+                      <span className="text-[11px] font-bold">PDF 正面掃描</span>
+                    </div>
+                  ) : (
+                    <img
+                      src={editingCard.cardFrontUrl}
+                      alt="名片正面"
+                      className="w-full h-full object-cover"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setEditingCard(prev => ({ ...prev, cardFrontUrl: undefined }))}
+                    className="absolute top-1.5 right-1.5 p-1 bg-red-600 text-white rounded-full hover:bg-red-700 cursor-pointer"
+                    title="移除正面圖檔"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ) : (
+                <div className="text-[11px] text-slate-400 italic text-center py-5">
+                  尚未選取名片正面
+                </div>
+              )}
             </div>
 
-            {editingCard.cardFrontUrl ? (
-              <div className="relative aspect-16/9 bg-slate-200 rounded-lg overflow-hidden flex items-center justify-center">
-                {editingCard.cardFileType === 'PDF' ? (
-                  <div className="text-red-600 flex flex-col items-center">
-                    <FileText className="w-10 h-10" />
-                    <span className="text-xs font-bold">PDF 名片掃描文件</span>
-                  </div>
-                ) : (
-                  <img
-                    src={editingCard.cardFrontUrl}
-                    alt="名片正面"
-                    className="w-full h-full object-cover"
+            {/* 背面 */}
+            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-800">名片背面 (選填)</span>
+                <label className="px-2 py-1 bg-slate-700 hover:bg-slate-800 text-white text-[11px] font-bold rounded cursor-pointer flex items-center gap-1 shadow-2xs shrink-0">
+                  <Upload className="w-3 h-3" />
+                  <span>選取背面</span>
+                  <input
+                    type="file"
+                    accept="image/*,application/pdf"
+                    className="hidden"
+                    onChange={e =>
+                      onProcessFiles(e.target.files, files => {
+                        if (files[0]) {
+                          setEditingCard(prev => ({
+                            ...prev,
+                            cardBackUrl: files[0].dataUrl
+                          }));
+                        }
+                      })
+                    }
                   />
-                )}
-                <button
-                  type="button"
-                  onClick={() => setEditingCard({ ...editingCard, cardFrontUrl: undefined })}
-                  className="absolute top-2 right-2 p-1 bg-red-600 text-white rounded-full hover:bg-red-700 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+                </label>
               </div>
-            ) : (
-              <div className="text-[11px] text-slate-400 italic text-center py-4">
-                尚未選取名片圖檔 (拍照上傳或選取 PDF)
-              </div>
-            )}
+
+              {editingCard.cardBackUrl ? (
+                <div className="relative aspect-16/9 bg-slate-200 rounded-lg overflow-hidden flex items-center justify-center">
+                  {editingCard.cardBackUrl.startsWith('data:application/pdf') ? (
+                    <div className="text-red-600 flex flex-col items-center">
+                      <FileText className="w-8 h-8" />
+                      <span className="text-[11px] font-bold">PDF 背面掃描</span>
+                    </div>
+                  ) : (
+                    <img
+                      src={editingCard.cardBackUrl}
+                      alt="名片背面"
+                      className="w-full h-full object-cover"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setEditingCard(prev => ({ ...prev, cardBackUrl: undefined }))}
+                    className="absolute top-1.5 right-1.5 p-1 bg-red-600 text-white rounded-full hover:bg-red-700 cursor-pointer"
+                    title="移除背面圖檔"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ) : (
+                <div className="text-[11px] text-slate-400 italic text-center py-5">
+                  可上傳名片背面補充資訊
+                </div>
+              )}
+            </div>
           </div>
 
           <div>

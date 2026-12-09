@@ -381,24 +381,24 @@
 
 ### UserGroup｜業務權限群組主檔 (`user_groups`)
 
-> **審核增補說明**：取代舊版單層 `Role` 表，除原有四大核心群組（工務組 `GRP-ENG`、財務會計兼出納組 `GRP-ACC`、採購發包組 `GRP-PROC`、專案業務組 `GRP-SALES`）外，另內建 **「專職會計組 (`GRP-PURE-ACC`)」** 與 **「專職出納組 (`GRP-CASHIER`)」** 兩大系統受保護分權群組，支援組織從「一人會計兼出納」無縫過渡至「會計只管帳、出納只管錢」之兩人分權架構。
-> **標準財務測試帳號種子 (`users`)**：`USR-ACC-A` (`acc_a` / `A會計` / `GRP-PURE-ACC`)、`USR-CASHIER-B` (`cashier_b` / `B出納` / `GRP-CASHIER`)、`USR-FIN-C` (`fin_c` / `C會計出納` / `GRP-ACC`)，預設密碼皆為 `888888` 並動態授予所有啟用中法人存取權。
+> **審核增補說明**：取代舊版單層 `Role` 表，除原有四大核心群組（工務組 `GRP-ENG`、財務會計兼出納組 `GRP-ACC`、採購發包組 `GRP-PROC`、專案業務組 `GRP-SALES`）外，另內建 **「專職會計組 (`GRP-PURE-ACC`)」**、**「專職出納組 (`GRP-CASHIER`)」** 與 **「廠長／管理查帳組（財務唯讀 `GRP-AUDIT-READ`）」** 三大系統受保護分權群組；除支援「一人會計兼出納 ⇄ 會計只管帳／出納只管錢」雙軌切換外，亦讓廠長或查帳主管可於財務收支及聯絡明細「資金往來」中僅做唯讀查閱而嚴禁異動。
+> **標準財務與查帳測試帳號種子 (`users`)**：`USR-ACC-A` (`acc_a` / `A會計` / `GRP-PURE-ACC`)、`USR-CASHIER-B` (`cashier_b` / `B出納` / `GRP-CASHIER`)、`USR-FIN-C` (`fin_c` / `C會計出納` / `GRP-ACC`)、`USR-PLANT-MGR` (`plant_mgr` / `王廠長（查帳唯讀）` / `GRP-AUDIT-READ`)，預設密碼皆為 `888888` 並動態授予所有啟用中法人存取權。
 
 | 欄位 | 用途 |
 |---|---|
-| `id` | 權限群組識別碼（如 `GRP-ENG`、`GRP-ACC`、`GRP-PURE-ACC`、`GRP-CASHIER`）。 |
-| `groupCode` | 群組唯一業務代碼（如 `SITE_ENG`、`FIN_ACC`、`FIN_ACC_ONLY`、`FIN_CASHIER`）。 |
-| `groupName` | 群組中文名稱（如 `工務組`、`財務會計組`、`專職會計組（僅管帳：對帳／發票）`、`專職出納組（僅管錢：放款／支票）`）。 |
+| `id` | 權限群組識別碼（如 `GRP-ENG`、`GRP-ACC`、`GRP-PURE-ACC`、`GRP-CASHIER`、`GRP-AUDIT-READ`）。 |
+| `groupCode` | 群組唯一業務代碼（如 `SITE_ENG`、`FIN_ACC`、`FIN_ACC_ONLY`、`FIN_CASHIER`、`FIN_AUDIT_READ`）。 |
+| `groupName` | 群組中文名稱（如 `工務組`、`財務會計組`、`專職會計組（僅管帳：對帳／發票）`、`專職出納組（僅管錢：放款／支票）`、`廠長／管理查帳組（財務唯讀）`）。 |
 | `description` | 群組職責範圍與權限說明。 |
 | `isSystem` | 是否為系統內建核心群組標記（`1` 為系統內建，受憲法保護禁止刪除；`0` 為自訂群組）。 |
-| `approvalLimit` | 該群組同仁之單筆簽核金額上限（新台幣元；`-1` 或 `>= 999999999` 代表無限額；多群組同仁取最大值）。 |
+| `approvalLimit` | 該群組同仁之單筆簽核金額上限（新台幣元；`-1` 或 `>= 999999999` 代表無限額；多群組同仁取最大值；查帳組為 `0`）。 |
 | `canExport` | 群組層級預設匯出報表總開關（`0` 或 `1`，作為新模組預設值與群組層級快速識別）。 |
 | `version` | 樂觀鎖版本號（預設 `1`）。 |
 | `createdAt`、`updatedAt` | 建立及最近更新時間。 |
 
 ### GroupModulePermission｜群組 13 大模組 PBAC 權限矩陣 (`group_module_permissions`)
 
-> **審核增補說明**：將原本濃縮在 `Role.permissions` JSON 字串中的權限拆解為結構化關聯表，針對全系統 13 大業務模組（含進貨簽收 `INBOUND_RECEIPTS`）個別控管「讀 (`canRead`)、寫 (`canWrite`)、審 (`canApprove`)、出 (`canExport`)」四維權限，並內建讀寫連動防呆（開啟寫/審/出自動開啟讀；關閉讀自動關閉寫/審/出）。其中專職會計 (`GRP-PURE-ACC`) 僅開 `FINANCE_AP`/`FINANCE_AR`/`INBOUND_RECEIPTS(r,e)` 而關閉 `BANK_CHECKS`；專職出納 (`GRP-CASHIER`) 僅開 `BANK_CHECKS` 而關閉 `FINANCE_AP`/`FINANCE_AR`。
+> **審核增補說明**：將原本濃縮在 `Role.permissions` JSON 字串中的權限拆解為結構化關聯表，針對全系統 13 大業務模組（含進貨簽收 `INBOUND_RECEIPTS`）個別控管「讀 (`canRead`)、寫 (`canWrite`)、審 (`canApprove`)、出 (`canExport`)」四維權限，並內建讀寫連動防呆（開啟寫/審/出自動開啟讀；關閉讀自動關閉寫/審/出）。其中專職會計 (`GRP-PURE-ACC`) 僅開 `FINANCE_AP`/`FINANCE_AR`/`INBOUND_RECEIPTS(r,e)` 而關閉 `BANK_CHECKS`；專職出納 (`GRP-CASHIER`) 僅開 `BANK_CHECKS` 而關閉 `FINANCE_AP`/`FINANCE_AR`；查帳唯讀 (`GRP-AUDIT-READ`) 開啟 `FINANCE_AP`/`FINANCE_AR`/`BANK_CHECKS` 之 `canRead=1, canExport=1` 但關閉所有 `canWrite`/`canApprove`，藉以控管商業夥伴「資金往來」之雙層權限（無任何財務讀取權者完全隱藏、唯讀查帳者只看明細且鎖定財務跳轉入口）。
 
 | 欄位 | 用途 |
 |---|---|
@@ -519,11 +519,11 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 ### BusinessPartner｜商業夥伴與聯絡明細 (`business_partners`)
 
 > **模組重構定位**：原「廠商工班」模組全面正名為 **「聯絡明細 (Business Partners)」**。整合 CRM 業主客戶與 SRM 協力廠商名冊，提供業主名冊與合作廠商名冊雙頁籤切換檢視。
-> - **業主 vs 合作廠商版面徹底分流**：業主編輯器精簡化，自動隱藏與業主無關之「多元工種服務」、「金融帳戶與存摺」、「支票往來記錄」分頁。
-> - **個人業主身分驗證友善化**：業主可設定為「個人自然人」（自建/自住戶），**免強制填寫公司統一編號或身分證字號**，可直接留空儲存，徹底排除過往一般民眾建檔卡死之痛點。
-> - **業主轉合作廠商引導流程 (`ClientUpgradeVendorModal`)**：當既有業主需要兼任材料供應或出工發包時，點擊「兼任廠商 / 補填廠商資料」，系統引導補齊工種分類、銀行帳戶及統一編號後無痛升級為雙重身分（`type: BOTH, isCustomer: 1, isVendor: 1`），維持 SSoT 不重複建檔。
-> - **雙階專業工項字典管理 (`SUBCONTRACTOR_CATEGORY_TREE`)**：左側維護工料大類，右側嚴格呈現「已建檔合作廠商」與「叫料規格備註」，限 Admin / Boss / Superadmin 專屬維護。
-> - **批次名冊 CSV 匯入與匯出**：提供標準 CSV 範本下載、批次欄位校驗、重複統編比對預覽、原子批次寫入，匯出支援 UTF-8 BOM (`\uFEFF`) 防微軟 Excel 開啟亂碼。
+> - **業主 vs 合作廠商版面與連續存檔流**：業主編輯器自動隱藏「多元工種服務」、「金融帳戶與存摺」，而「資金往來（唯讀）」對雙邊夥伴僅在登入者具備任一財務模組讀取權限 (`FINANCE_AP` / `FINANCE_AR` / `BANK_CHECKS`) 時才顯示。點擊「儲存此夥伴主檔」時保持編輯視窗開啟（搭配時間戳與「剛儲存」提示），支援邊編邊存習慣。
+> - **同集團／關聯體系企業串聯與詳情切換 (`partnerGroupId` / `PartnerDetailModal`)**：支援多統編子公司／兄弟公司綁定同一集團 ID，詳情檢視視窗支援切換「僅看本家公司」或「合併全部體系往來」並即時跳轉體系夥伴。
+> - **合作廠商雙軌排序與柔和粉彩區塊辨識**：清單支援「主要業務分類排序（大區塊柔和低飽和粉彩色背景維持高可讀對比）」與「編號／建立順序排序（全白底避免視覺疲勞）」。
+> - **個人業主身分驗證友善化與電話儲存正規化**：自然人自建業主免強制填統編/身分證；所有電話欄位透過 `phoneFormat.ts` 在 UI 自動排版呈現（如 `0953-513597`），寫入資料庫時正規化存純數字字串以利搜尋與撥號一致。
+> - **業主轉合作廠商 (`ClientUpgradeVendorModal`) ＆ 雙階專業工項 (`SUBCONTRACTOR_CATEGORY_TREE`) ＆ 批次 CSV 匯入/UTF-8 BOM 匯出**：維持 SSoT 不重複建檔。
 
 | 欄位 | 用途 |
 |---|---|
@@ -532,35 +532,30 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 | `isCustomer`、`isVendor` | 是否具有客戶（業主）及／或供應商（廠商）身分。支援雙頁籤切換檢視。 |
 | `isIndividual` | **【個人業主專用標記】** 是否為自然人/個人自建自住戶（`1` 或 `0`）。當為個人時，統一編號/身分證字號改為選填，非強制必填。 |
 | `convertedFromVendorId` | 若此業主是由合作廠商「一鍵引薦轉換加入變業主」，記錄來源廠商 ID，維持 SSoT 不重複建檔。 |
-| `categoryMain` | **【工程案場模組對齊欄位】** 第一階主要工料/專業大類（如「鋼材」、「混凝土」、「拆圖」、「泥作裝修」），供專案案場發包預算與工班派工快速關聯。 |
-| `categorySub` | **【工程案場模組對齊欄位】** 第二階細部工種/承攬項目名稱（如「中鋼」、「東和」、「地質改良」、「抿石子」）。 |
-| `serviceCategoryMain` | 廠商服務主要大類（相容擴充）。 |
-| `serviceCategorySub` | 廠商服務次要子類（相容擴充）。 |
+| `partnerGroupId`、`partnerGroupName` | 所屬關聯企業集團／多統編體系識別碼與集團名稱，供 `PartnerDetailModal` 合併彙總體系往來與快速切換姐妹公司。 |
+| `categoryMain` | **【工程案場模組對齊欄位】** 第一階主要工料/專業大類（如「鋼材」、「混凝土」、「拆圖」、「泥作裝修」），供清單分類分群與案場發包關聯。 |
+| `categorySub` | **【工程案場模組對齊欄位】** 第二階細部工種/承攬項目名稱（專供料件／承作項目規格備註）。 |
+| `categoryTags` | 多工項分類標籤 JSON 陣列 (`[]`)，支援一廠商跨足多專業類別篩選。 |
+| `serviceCategoryMain`、`serviceCategorySub`、`serviceCategories` | 廠商服務主大類、次子類及多元工種服務 JSON 陣列（相容擴充）。 |
 | `internalCompanyId` | 集團內部夥伴對應的子公司法人 ID。 |
-| `name` | 夥伴名稱；規格要求唯一，廠區可用名稱後綴區分。個人業主為自然人姓名。 |
+| `name` | 夥伴名稱；規格要求唯一，廠區可用名稱後綴或 `partner_addresses` 分區管理。個人業主為自然人姓名。 |
 | `taxId` | 統一編號（公司 8 碼）或身分證字號（自然人 10 碼）；**個人業主免強制填寫，可留空**。 |
 | `entityType` | 實體組織型態：`CORPORATION`（公司法人）或 `NATURAL_PERSON`（自然人）。 |
 | `representative` | 負責人姓名 / 業主聯絡代表姓名。 |
 | `ownerIdNumber` | 負責人身分證字號；防換殼／黑名單比對。 |
-| `telephone` | 聯絡市話。 |
-| `phone` | 行動電話／主要聯絡電話。 |
-| `email` | 聯絡 Email。 |
-| `address` | 主要營業地址／通訊地址。 |
-| `bankCode`、`bankName` | 主要結算金融機構代碼與名稱。 |
+| `contactPerson`、`fax`、`phone`、`email`、`address` | 主檔聯絡代表、傳真、聯絡電話（UI 格式化・DB 純數字正規化）、Email 與主要地址。 |
+| `bankCode`、`bankName`、`branchCode`、`branchName` | 主要結算銀行 3 碼總行代碼＋名稱、4 碼分行代碼＋名稱（支援 7 碼匯款雙向反查同步寫入）。 |
 | `bankAccount`、`bankAccountName` | 主要金融存摺帳號與戶名。 |
+| `preferredPaymentMethod`、`paymentMethodNotes` | 偏好付款方式（`TRANSFER`／`CHECK`／`CASH`）與預設付款備註說明。 |
 | `paymentTermsDays` | 付款/請款條件天數（票期），如 0 天即期、30 天月結、60 天票期等。 |
 | `hasInvoice` | 是否可開立發票。 |
 | `parentBpId` | 母公司／上層商業夥伴 ID。 |
 | `bankFeePayer` | 匯費與郵費負擔方：預設為 `COMPANY`（公司吸收，工程實務請款 100 全額給付 100 不內扣）；業主時表示付款方式。 |
 | `status` | 正常、警告、停權或付款鎖定等狀態。 |
-| `isHighRisk` | 高風險關聯標記，供採購及報價警示。 |
-| `riskReason` | 高風險管制事由。 |
-| `currentScore` | 廠商評鑑分數快照。 |
-| `predecessorId` | 換法人後承接的前一商業夥伴 ID。 |
+| `isHighRisk`、`riskReason` | 高風險關聯標記與管制事由，供採購及報價警示。 |
+| `currentScore`、`predecessorId` | 廠商評鑑分數快照；換法人後承接的前一商業夥伴 ID。 |
 | `createdBy`、`updatedBy` | 建立者及最近更新者。 |
-| `isDeleted` | 軟刪除標記。 |
-| `version` | 樂觀鎖版本。 |
-| `createdAt`、`updatedAt` | 建立及最近更新時間。 |
+| `isDeleted`、`version`、`createdAt`、`updatedAt` | 憲法標準軟刪除、樂觀鎖版本與時間戳欄位。 |
 
 ### BPCompanyOverride｜法人別夥伴設定
 
@@ -572,72 +567,76 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 | `paymentTermsDays` | 此法人約定的付款天數。 |
 | `creditLimit` | 此法人給予夥伴的信用額度。 |
 
-### BPBankAccount｜夥伴銀行帳戶
+### BPBankAccount｜夥伴銀行帳戶 (`bp_bank_accounts`)
 
 | 欄位 | 用途 |
 |---|---|
 | `id` | 銀行帳戶識別碼。 |
 | `bpId` | 帳戶所屬夥伴 ID。 |
-| `bankCode` | 銀行機構代碼（3 碼，如 `004` 臺灣銀行）。 |
-| `bankName` | 銀行中文名稱（如「臺灣銀行」）。 |
-| `branchCode` | 分行代碼（4 碼，如 `0011`）。 |
-| `branchName` | 分行中文名稱（如「營業部」）。 |
+| `bankCode` | 銀行機構代碼（3 碼，如 `005` 臺灣土地銀行），與 `branchCode` 組成匯款單所需 **7 碼金融機構代號**（`TaiwanBankPickerWidget` 雙向模糊檢索自動寫入）。 |
+| `bankName` | 銀行中文名稱（如「臺灣土地銀行」）。 |
+| `branchCode` | 分行代碼（4 碼，如 `0121`），各分行獨立代號以利銀行人員跨行匯款作業。 |
+| `branchName` | 分行中文名稱（如「虎尾分行」）。 |
 | `accountNumber` | 銀行帳號；異動觸發付款鎖及雙重覆核。 |
 | `accountName` | 銀行帳戶戶名。 |
 | `isPrimary` | 是否為主要付款帳戶。 |
-| `passbookFileId` | 存摺封面照片附件 ID（關聯 `SystemFile.id`，出納放款憑據，支援縮圖與放大預覽）。 |
+| `passbookFileId`、`passbookFileData`、`passbookFiles` | 存摺封面圖片或 PDF 憑據（支援行內縮圖即時預覽、燈箱放大、補分類與歷史檔案清理遷移）。 |
+| `isDeleted` | 軟刪除標記。 |
 
-### PartnerAddress｜夥伴地址
+### PartnerAddress｜夥伴多廠區與分址主檔 (`partner_addresses`)
+
+> **操作設計規範**：新增／編輯廠區一律透過彈出式小視窗 (`PartnerAddressesContactsTab`) 輸入結構化郵遞縣市與電話傳真資料，確認後隨即以 **1～2 行高密度緊湊清單列** 呈現於上方（適應多達 10 個以上廠區情境免除大面積留白）；支援歷史舊廠址封存標記 (`isHistorical`)。
 
 | 欄位 | 用途 |
 |---|---|
-| `id` | 地址識別碼。 |
+| `id` | 地址／廠區識別碼。 |
 | `partnerId` | 所屬夥伴 ID。 |
-| `addressType` | 地址類型，預設為 `COMMUNICATION`（通訊地址），支援擴充公司登記、工廠廠區、工務所等。 |
-| `fullAddress` | 完整地址（支援公司多廠區/多地址動態增刪）。 |
+| `addressType` | 地址類型：`COMMUNICATION`（通訊地址）、`REGISTERED`（登記地址）、`FACTORY`（廠區／分公司）、`SITE`（工務所／工區）等。 |
+| `label` | 廠區／據點簡稱（如「總公司」、「雲林虎尾二廠」、「南科工務所」）。 |
+| `postalCode`、`city`、`district`、`streetAddress` | 結構化臺灣郵遞區號、縣市、行政區與街道門牌欄位（串接 `TaiwanAddressPicker`）。 |
+| `fullAddress` | 自動組裝之完整地址（作為清單高密度展示與匯出快照）。 |
+| `phone`、`fax` | 該廠區／據點專屬市話與傳真（儲存純數字、介面格式化呈現，供聯絡人新增選取廠區時自動帶入公司電話）。 |
+| `contactPerson`、`notes` | 該廠區窗口聯絡人姓名與廠區補充備註（如收貨時間、大車動線限制）。 |
+| `isHistorical`、`archivedAt`、`archiveNote` | 舊址／已遷廠歷史封存標記、封存時間與搬遷備註。 |
 | `isDeleted` | 軟刪除標記。 |
 
-### PartnerContact｜夥伴聯絡人
+### PartnerContact｜夥伴聯絡人名冊 (`partner_contacts`)
+
+> **廠區電話聯動規範**：新增聯絡人選取所屬廠區 (`addressId`) 時，系統自動預帶該廠區之公司總機電話 (`phone`)，使用者可直接手動修改或直接在 `#` 欄位填入分機號碼 (`extension`)；行動電話 (`mobile`) 依實務提供選填；`notes` 專門記錄聯絡人主要負責業務或互動注意事項。
 
 | 欄位 | 用途 |
 |---|---|
 | `id` | 聯絡人識別碼。 |
 | `partnerId` | 所屬夥伴 ID。 |
 | `contactType` | 財務、工務、業務或採購等聯絡用途。 |
+| `addressId`、`branchLabel` | 所屬廠區／分部關聯 ID（對應 `partner_addresses.id`）與廠區名稱快照；選取時自動預帶該廠區總機電話。 |
 | `name` | 聯絡人姓名。 |
-| `phone` | 聯絡電話（總機或座機）。 |
-| `mobile` | 行動電話（手機）。 |
-| `extension` | 分機號碼。 |
 | `title` | 職位職稱。 |
+| `phone`、`extension` | 聯絡公司電話（選填廠區自動帶入，可覆寫）與 `#` 分機號碼。 |
+| `mobile` | 行動電話（手機，視實務有無提供選填，UI 自動格式化、`phoneFormat.ts` 去符號存儲）。 |
 | `email` | 聯絡 Email。 |
-| `notes` | 聯絡備註。 |
+| `notes` | 聯絡人負責業務範圍與注意狀況備註（如「專責鋼材對帳與請款聯絡，下午外出工地」）。 |
 | `isDeleted` | 軟刪除標記。 |
 
-### PartnerChequeRecord｜夥伴支票往來記錄 (`partner_cheque_records`)
+### PartnerChequeRecord｜夥伴支票往來舊表與「資金往來」唯讀 SSoT 轉型 (`partner_cheque_records` · 已降級為歷史相容)
+
+> **⚠️ 架構重大演進（2026-12 定案：禁止於聯絡明細直接寫入資金或票據，全面改為財務 SSoT 唯讀聚合 ＋ 雙層 PBAC 控管）**：
+> - 原「支票往來」分頁正式正名為 **「資金往來 (唯讀總覽)」**，涵蓋與該商業夥伴間所有 **電匯 (`TT`)、支票 (`CHECK`)、現金 (`CASH`)** 之收付款紀錄，徹底取代過去在聯絡明細手動登記支票造成「帳務污染與收發方向混淆」之痛點（舊測試髒資料亦已隨升級清空 `DELETE`）。
+> - **單一事實來源 (SSoT) 鐵律**：`聯絡明細` 不再允許直接新增、修改或變更支票／資金狀態（原 `PartnerChequeModal.tsx` 已不再自聯絡明細工作台掛載）；所有收付款與支票均必須回到「財務收支 (`FinanceCashierWorkspace`)」作業，`聯絡明細` 僅透過 `partnerFundsUtils.ts` 即時唯讀聚合 `fin_payment_records`、`fin_ar_collections`、`fin_project_advances` 與 `bank_checks`（並可依體系設定彙總同集團企業往來）。
+> - **雙層 PBAC 權限門禁 (`resolvePartnerFundsAccess`)**：① 第一層檢視權（須具備 `FINANCE_AP`、`FINANCE_AR` 或 `BANK_CHECKS` 任一 `read` 權限，一般員工完全不顯示頁籤與資金統計）；② 第二層處理入口（須具備任一財務模組 `write` 或 `approve` 權限，會計／出納可點擊次要捷徑「前往財務收支處理 ↗」，而廠長／查帳組 `GRP-AUDIT-READ` 僅見唯讀明細並顯示鎖定提示）。
+> - *（註：資料表 `partner_cheque_records` 與相容型別仍暫予保留以維持既有備份包結構向後相容，新流程不再寫入。）*
 
 | 欄位 | 用途 |
 |---|---|
-| `id` | 支票紀錄識別碼。 |
+| `id` | 支票紀錄識別碼 *(舊版相容欄位；新資料改寫入 `bank_checks`)*。 |
 | `partnerId` | 所屬商業夥伴 ID。 |
 | `direction` | 支票收發方向：`RECEIPT`（收受支票）或 `PAYMENT`（開出支票）。 |
-| `bankCode` | 付款金融機構代碼 (3 碼)。 |
-| `bankName` | 付款金融機構名稱。 |
-| `branchName` | 付款分行名稱。 |
-| `accountNumber` | 支票扣款／支存帳號。 |
-| `checkNumber` | 支票號碼。 |
-| `receivedDate` | 收到支票時間（收票時）或交付時間（開票時）。 |
-| `issueDate` | 發票日期／開票日期（票面法定發票基準日）。 |
-| `dueDate` | 支票到期日／約定提示兌現日期。 |
-| `statutoryExpiryDate` | 票據法第22條第1項法定追索消滅時效日（發票日+1年，系統自動推算）。 |
-| `amount` | 支票票面金額。 |
-| `payeeName` | 受款人抬頭。 |
-| `isNonNegotiable` | 是否禁止背書轉讓（`1` 或 `0`）。 |
-| `chequeFileId` | 支票影本／PDF 掃描檔附件 ID。 |
-| `chequeFileData` | 支票縮圖或預覽 Data URL。 |
-| `chequeFiles` | 多影本或 PDF 掃描檔清單 JSON。 |
-| `status` | 支票狀態：已開立、已收受、已託收、已兌現、退票、作廢。 |
-| `notes` | 完整備註說明（款項用途、合約期數）。 |
-| `createdAt`、`updatedAt` | 建立及最近更新時間。 |
+| `bankCode`、`bankName`、`branchName` | 付款金融機構代碼、名稱及分行名稱。 |
+| `accountNumber`、`checkNumber` | 支票支存帳號與支票號碼。 |
+| `receivedDate`、`issueDate`、`dueDate`、`statutoryExpiryDate` | 收到／交付日、發票日、到期日與法定追索時效日。 |
+| `amount`、`payeeName`、`isNonNegotiable` | 票面金額、受款人抬頭與禁止背書轉讓標記。 |
+| `chequeFileId`、`chequeFileData`、`chequeFiles` | 支票影本或 PDF 掃描檔。 |
+| `status`、`notes`、`createdAt`、`updatedAt` | 支票狀態、備註及時間戳。 |
 
 ### PartnerBusinessCard｜商業夥伴名片往來 (`partner_business_cards`)
 
@@ -890,6 +889,8 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 | `attachmentFileId` | 現場簽收單拍照圖檔／PDF 掃描檔 ID（調用 Vault 附件庫，供會計遠端查核紙本筆跡）。 |
 | `attachmentFileName` | 現場簽收單拍照圖檔原始檔名快照。 |
 | `notes` | 進貨簽收備註（如「水泥防潮堆置工區 A 棟一樓」）。 |
+| `parentReceiptId`、`parentReceiptNumber` | **明細層拆單血緣欄位**：若本單由他單拆出，記錄母單 ID 與母單號（如 `INB-202612-0004`）；本單單號自動採後綴流水編碼（如 `INB-202612-0004-1`、`-2`）。 |
+| `splitGroupTag` | **極速打單預分組／拆單結算標籤**（如 `現金免票`、`甲公司帳`）；極速打單匯入或編輯填入同標籤時自動分開立單並傳承至明細拆單。 |
 | `isDeleted` | 軟刪除標記（預設 `0`）。 |
 | `version` | 樂觀鎖版本號（預設 `1`）。 |
 | `createdAt`、`updatedAt` | 建立及最近更新時間。 |
@@ -958,6 +959,25 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 | `notes` | 對帳備註說明。 |
 | `receiptIds` | 勾稽綁定之進貨簽收單 ID 清冊 JSON 陣列（例如 `["INB-01","INB-02"]`）。 |
 | `isDeleted`、`version`、`createdAt`、`updatedAt` | 憲法標準欄位。 |
+
+### ApReconciliationInvoiceSplit｜應付對帳單多發票／跨法人／混合現金拆帳明細表 (`ap_reconciliation_splits`)
+
+> **架構定位（雙層拆帳機制 — 第一層總額／多發票拆帳）**：解決單次向廠商進貨需「開立多張較小金額發票（避開單張鉅額發票查稅風險）」、「跨不同法人（甲／乙公司）各別領取發票並各自以自身公司銀行戶出金（禁止法人間代墊）」或「部分未稅現金無發票 ＋ 部分開立含稅發票」之混合請款需求。會計於對帳單核對 `SUM(netAmount) === inboundTotalAmount - discountAmount`，並由系統依各列 `buyerCompanyId` 同步寫入 `fin_invoices`；出納工作台依每列 `APPROVED` 拆帳項目獨立開票／電匯／現金放款，各法人僅能操作自己權限與銀行專戶，全數 Active 拆帳列皆 `PAID` 時母對帳單始轉為 `PAID`。
+
+| 欄位 | 用途 |
+|---|---|
+| `id` | 拆帳明細列識別碼 (`APS-...`)。 |
+| `reconciliationId` | 所屬母應付對帳單 ID (`ap_reconciliations.id`)。 |
+| `seqIndex` | 拆帳序號（`1, 2, 3...`，出納卡片顯示 `#1`、`#2`）。 |
+| `buyerCompanyId` | 本列發票買受與實際出款法人 ID（如甲公司、乙公司）。 |
+| `hasInvoice` | 是否開立發票（`1` = 開立營業稅發票；`0` = 免用發票／現金價，稅額強制為 `0`）。 |
+| `invoiceNumber`、`invoiceDate` | 本列發票字軌號碼與發票日期（無發票留空）。 |
+| `taxType` | 計稅方式（有發票為 `TAX_EXCLUSIVE` 外加稅；現金免票為 `TAX_EXEMPT`）。 |
+| `netAmount`、`taxAmount`、`totalAmount` | 本列未稅本金、發票稅額（受容差驗證）與含稅應付實額。 |
+| `isBossAdvance` | 特例標記：該有發票拆帳列是否核准由老闆私帳代墊。 |
+| `status` | 該拆帳列獨立狀態（`DRAFT` / `RETURNED` / `APPROVED` / `PAID` / `VOIDED`）。 |
+| `paymentId`、`disbursedAt` | 該拆帳列放款後綁定之付款單 ID (`fin_payment_records.id`) 與放款時間戳記。 |
+| `notes`、`createdAt`、`updatedAt` | 本列備註（如「甲公司第一張 60 萬支票」、「零星現金扣款」）及時間戳記。 |
 
 供應商預付備料不另建 `PrepaidMaterialLedger`；採購端使用財務模組的共用 `PrepaymentLedger`，以 `partnerId`、`itemId`、`unitPrice`、`remainingQty` 及 `balanceAmount` 查詢對應預付批次。
 
@@ -1163,29 +1183,33 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 | `discountAmount` | 廠商尾數折讓／抹零額。 |
 | `offsetExpenseId` | 被沖銷的專案代墊費用 ID。 |
 | `withholdingTaxAmt`、`nhiAmt` | 代扣所得稅與二代健保補充保費。 |
+| `splitId` | 若本次付款為多發票／跨法人拆帳對帳單之單一拆帳列，記錄對應之 `ap_reconciliation_splits.id`。 |
 | `projectId`、`notes` | 成本歸屬專案與明細備註。 |
 
 ### BankCheck / CheckDetail｜銀行應收付支票台帳 (`bank_checks`)
 
-> **架構定位**：支票三燈號生命週期中心：`ISSUED`（🟡 黃燈已開立未兌現，不扣實體存款但計入資金負債）➔ `CLEARED`（🟢 綠燈存摺兌現扣款） / `BOUNCED`（🔴 紅燈退票跳票，觸發付款單作廢與應付對帳單 `REPAY` 或 `REBILL` 回滾） / `VOIDED`（作廢）。支援依兌現日期搜尋、區間快選與每日現金水位加總。
+> **架構定位**：支票三燈號生命週期中心：`ISSUED`（🟡 黃燈已開立未兌現，不扣實體存款但計入資金負債）➔ `DEPOSITED`（🔵 已託收）／ `CLEARED`（🟢 綠燈存摺兌現扣款） / `BOUNCED`（🔴 紅燈退票跳票，觸發付款單作廢與應付對帳單 `REPAY` 或 `REBILL` 回滾） / `VOIDED`（作廢）。結合 `TaiwanBankChequeRow` 精簡單行票據表單（自動組合「銀行＋分行」、帳號、票號、金額、開票/到期日、是否畫線 `isCrossed`、是否禁背 `isNonNegotiable` 與系統推算方向狀態，免去手動誤選收發狀態風險）。
 
 | 欄位 | 用途 |
 |---|---|
 | `id` | 支票明細識別碼。 |
 | `checkNumber` | 支票號碼（`UNIQUE NOT NULL`）。 |
-| `type` | 票據方向：`PAYABLE`（應付開出支票）或 `RECEIVABLE`（應收收受支票）。 |
+| `type` | 票據方向（由系統依開票放款或收款沖銷作業情境自動決定）：`PAYABLE`（應付開出支票）或 `RECEIVABLE`（應收收受支票）。 |
 | `companyId` | 所屬公司法人 ID。 |
 | `counterpartyName` | 受款人／發票人對象名稱快照。 |
 | `amount` | 票面金額。 |
-| `issueDate` | 開票日期。 |
+| `issueDate` | 發票／開票日期。 |
 | `dueDate` | 約定票面到期／預計兌現日期（支票雷達主要過濾排序鍵）。 |
-| `bankName`、`drawerBank` | 承辦／開票銀行名稱與付款行名稱。 |
+| `bankCode`、`bankName`、`branchName`、`drawerBank` | 承辦／付款金融機構 3 碼代碼、銀行名稱、分行名稱與合併顯示付款行名稱（如「臺灣銀行 虎尾分行」）。 |
+| `accountNumber`、`payeeName` | 支存帳號與受款人抬頭（支援一鍵帶入公司或夥伴名稱）。 |
+| `isCrossed`、`isNonNegotiable` | 支票面額控管防呆：是否畫線（平行線限存帳戶，`DEFAULT 1`）與是否禁止背書轉讓（`DEFAULT 1`）。 |
+| `chequeFiles` | 支票正反面圖檔／PDF 掃描檔清單 JSON（供燈箱與檢視視窗預覽）。 |
 | `paymentId` | 對應付款單 ID（關聯 `fin_payment_records.id`）。 |
 | `expectedClearanceDate` | 預計兌現日期，供每日資金負載試算與現金流預測。 |
 | `actualClearanceDate` | 實際兌現日期，供存摺調節對帳。 |
-| `status` | 支票狀態：`ISSUED`（黃燈）、`DEPOSITED`（已託收）、`CLEARED`（綠燈）、`BOUNCED`（紅燈退票）、`VOIDED`（作廢）。 |
+| `status` | 支票狀態（系統依作業流轉控制）：`ISSUED`（黃燈）、`DEPOSITED`（已託收）、`CLEARED`（綠燈）、`BOUNCED`（紅燈退票）、`VOIDED`（作廢）。 |
 | `replacesCheckNumber` | 退票／作廢後補開新票時，記錄所替代之原支票號碼以維繫血緣。 |
-| `reconciledApId` | 關聯之應付對帳單 ID (`ap_reconciliations.id`)，支援出納手動重連對帳單 (`relinkCheckToAp`)。 |
+| `reconciledApId`、`reconciledArId` | 關聯之應付對帳單 ID (`ap_reconciliations.id`) 或應收帳款 ID (`accounts_receivable.id`)，支援出納手動重連與「聯絡明細 ➔ 資金往來」唯讀同步。 |
 | `voidReason`、`notes` | 退票／作廢事由與備註（含自動標記換補票提示）。 |
 
 ### SuspenseReceipt｜未知款項暫收池 (`fin_suspense_receipts`)
@@ -1230,8 +1254,10 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 | `companyId`、`collectionMethod` | 收款歸屬法人及收款方式（`TT` 電匯、`CHECK` 客票、`CASH` 現金、`ADVANCE_OFFSET` 預收沖抵）。 |
 | `bankAccountId`、`bankAccountName` | 實際入帳之公司銀行專戶或老闆私帳識別碼與名稱快照。 |
 | `amount`、`feeAmount`、`overpaymentAmount`、`netReceivedAmount` | 實收金額、內扣手續費、溢收差額與實際入庫淨額。 |
-| `checkNumber`、`checkDueDate`、`drawerBank` | 收受業主支票之票號、預計兌現日與開票行。 |
-| `receivedDate`、`suspenseId`、`status` | 實際收款日、若來自未知暫收認領則紀錄 `suspenseId`、狀態（`POSTED` / `VOIDED`）。 |
+| `checkNumber`、`checkIssueDate`、`checkDueDate` | 收受業主支票之票號、發票日與預計兌現日。 |
+| `drawerBank`、`drawerBranch`、`drawerAccountNumber` | 業主客票付款銀行、付款分行與開票支存帳號（透過 `TaiwanBankChequeRow` 單行快選寫入）。 |
+| `payeeName`、`isCrossed`、`isNonNegotiable` | 受款人抬頭、是否畫線（`DEFAULT 1`）與是否禁止背書轉讓（`DEFAULT 1`）。 |
+| `receivedDate`、`suspenseId`、`status` | 實際收款日、若來自未知暫收認領則紀錄 `suspenseId`、狀態（`POSTED` / `PENDING_CLEARANCE` / `BOUNCED` / `VOIDED`）。 |
 | `notes`、`createdBy`、`createdAt` | 備註、登錄人及建立時間。 |
 
 ### ProjectAdvance｜已知案場預收／貸款直掛帳戶 (`fin_project_advances`)

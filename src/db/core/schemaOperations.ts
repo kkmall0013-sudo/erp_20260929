@@ -120,6 +120,9 @@ export function initializeOperationsTables(db: Database): void {
       reconciliationId TEXT,
       reconciliationNumber TEXT,
       purchaseOrderId TEXT,
+      parentReceiptId TEXT,
+      parentReceiptNumber TEXT,
+      splitGroupTag TEXT,
       status TEXT DEFAULT 'DRAFT',
       attachmentFileId TEXT,
       attachmentFileName TEXT,
@@ -338,6 +341,29 @@ export function initializeOperationsTables(db: Database): void {
       returnedAt TEXT
     );
 
+    -- 🏛️ 會計應付對帳單多發票／跨法人／混合現金拆帳明細表
+    CREATE TABLE IF NOT EXISTS ap_reconciliation_splits (
+      id TEXT PRIMARY KEY,
+      reconciliationId TEXT NOT NULL,
+      seqIndex INTEGER NOT NULL DEFAULT 1,
+      buyerCompanyId TEXT NOT NULL,
+      hasInvoice INTEGER DEFAULT 1,
+      invoiceNumber TEXT,
+      invoiceDate TEXT,
+      taxType TEXT DEFAULT 'TAX_EXCLUSIVE',
+      netAmount REAL DEFAULT 0,
+      taxAmount REAL DEFAULT 0,
+      totalAmount REAL DEFAULT 0,
+      isBossAdvance INTEGER DEFAULT 0,
+      status TEXT DEFAULT 'APPROVED',
+      paymentId TEXT,
+      disbursedAt TEXT,
+      notes TEXT,
+      createdAt TEXT,
+      updatedAt TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_ap_rec_splits_rec_id ON ap_reconciliation_splits (reconciliationId);
+
     -- 🏛️ 資金收支主檔 (出金付款單)
     CREATE TABLE IF NOT EXISTS fin_payment_records (
       id TEXT PRIMARY KEY,
@@ -383,7 +409,8 @@ export function initializeOperationsTables(db: Database): void {
       withholdingTaxAmt REAL DEFAULT 0,
       nhiAmt REAL DEFAULT 0,
       projectId TEXT,
-      notes TEXT
+      notes TEXT,
+      splitId TEXT
     );
 
     -- 🏛️ 共用發票主檔 (內外帳解耦)
@@ -450,6 +477,7 @@ export function initializeOperationsTables(db: Database): void {
       companyId TEXT NOT NULL,
       bankCode TEXT NOT NULL,
       bankName TEXT NOT NULL,
+      branchCode TEXT,
       branchName TEXT,
       accountNumber TEXT NOT NULL,
       accountName TEXT NOT NULL,
@@ -479,6 +507,7 @@ export function initializeOperationsTables(db: Database): void {
   try { db.run("ALTER TABLE system_files ADD COLUMN isObsolete INTEGER DEFAULT 0;"); } catch (_) {}
   try { db.run("ALTER TABLE system_files ADD COLUMN status TEXT DEFAULT 'NORMAL';"); } catch (_) {}
   try { db.run("ALTER TABLE system_files ADD COLUMN isDeleted INTEGER DEFAULT 0;"); } catch (_) {}
+  try { db.run("ALTER TABLE system_files ADD COLUMN fileData TEXT;"); } catch (_) {}
 
   // 🛡️ 安全增量升級 Phase 4 CPQ 報價單三軌議價與影子單價欄位
   try { db.run("ALTER TABLE quotations ADD COLUMN pricingMode TEXT DEFAULT 'HEADER_DISCOUNT';"); } catch (_) {}
@@ -492,9 +521,13 @@ export function initializeOperationsTables(db: Database): void {
   try { db.run("ALTER TABLE quotation_items ADD COLUMN isAwarded INTEGER DEFAULT 1;"); } catch (_) {}
   try { db.run("ALTER TABLE quotation_items ADD COLUMN lostReason TEXT;"); } catch (_) {}
 
-  // 🛡️ 進貨簽收單專案代碼與訂貨單號安全增量欄位
+  // 🛡️ 進貨簽收單專案代碼、訂貨單號與明細拆單欄位安全增量
   try { db.run("ALTER TABLE inbound_receipts ADD COLUMN projectCodeSnapshot TEXT;"); } catch (_) {}
   try { db.run("ALTER TABLE inbound_receipts ADD COLUMN orderNumber TEXT;"); } catch (_) {}
+  try { db.run("ALTER TABLE inbound_receipts ADD COLUMN parentReceiptId TEXT;"); } catch (_) {}
+  try { db.run("ALTER TABLE inbound_receipts ADD COLUMN parentReceiptNumber TEXT;"); } catch (_) {}
+  try { db.run("ALTER TABLE inbound_receipts ADD COLUMN splitGroupTag TEXT;"); } catch (_) {}
+  try { db.run("ALTER TABLE fin_payment_line_items ADD COLUMN splitId TEXT;"); } catch (_) {}
 }
 
 // 12 大模組資料表 DDL 入口
@@ -549,7 +582,20 @@ export function ensureArTablesAndColumns(db: Database): void {
   try { db.run(`ALTER TABLE accounts_receivable ADD COLUMN createdBy TEXT;`); } catch (_) {}
   try { db.run(`ALTER TABLE accounts_receivable ADD COLUMN updatedAt TEXT;`); } catch (_) {}
   try { db.run(`ALTER TABLE fin_ar_collections ADD COLUMN overpaymentAmount REAL DEFAULT 0;`); } catch (_) {}
+  try { db.run(`ALTER TABLE fin_ar_collections ADD COLUMN checkIssueDate TEXT;`); } catch (_) {}
+  try { db.run(`ALTER TABLE fin_ar_collections ADD COLUMN drawerBranch TEXT;`); } catch (_) {}
+  try { db.run(`ALTER TABLE fin_ar_collections ADD COLUMN drawerAccountNumber TEXT;`); } catch (_) {}
+  try { db.run(`ALTER TABLE fin_ar_collections ADD COLUMN payeeName TEXT;`); } catch (_) {}
+  try { db.run(`ALTER TABLE fin_ar_collections ADD COLUMN isCrossed INTEGER DEFAULT 1;`); } catch (_) {}
+  try { db.run(`ALTER TABLE fin_ar_collections ADD COLUMN isNonNegotiable INTEGER DEFAULT 1;`); } catch (_) {}
   try { db.run(`ALTER TABLE bank_checks ADD COLUMN reconciledArId TEXT;`); } catch (_) {}
+  try { db.run(`ALTER TABLE bank_checks ADD COLUMN bankCode TEXT;`); } catch (_) {}
+  try { db.run(`ALTER TABLE bank_checks ADD COLUMN branchName TEXT;`); } catch (_) {}
+  try { db.run(`ALTER TABLE bank_checks ADD COLUMN accountNumber TEXT;`); } catch (_) {}
+  try { db.run(`ALTER TABLE bank_checks ADD COLUMN payeeName TEXT;`); } catch (_) {}
+  try { db.run(`ALTER TABLE bank_checks ADD COLUMN isCrossed INTEGER DEFAULT 1;`); } catch (_) {}
+  try { db.run(`ALTER TABLE bank_checks ADD COLUMN isNonNegotiable INTEGER DEFAULT 1;`); } catch (_) {}
+  try { db.run(`ALTER TABLE bank_checks ADD COLUMN chequeFiles TEXT;`); } catch (_) {}
   try { db.run(`ALTER TABLE fin_invoices ADD COLUMN invoiceFormat TEXT DEFAULT 'THREE_PART';`); } catch (_) {}
   try { db.run(`ALTER TABLE fin_invoices ADD COLUMN invoiceIssueMode TEXT DEFAULT 'DELIVERED';`); } catch (_) {}
   try { db.run(`ALTER TABLE fin_invoices ADD COLUMN invoiceCategory TEXT;`); } catch (_) {}

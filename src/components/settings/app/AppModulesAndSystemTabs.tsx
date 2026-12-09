@@ -277,6 +277,65 @@ export const AppModulesTab: React.FC<AppModulesTabProps> = ({
         })}
       </div>
     </div>
+
+    {/* 工務檢視廠商進料單價／金額權限控制（由 BOSS 決定） */}
+    <div className="pt-4 border-t border-slate-200 space-y-3">
+      <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-start gap-3">
+        <Shield className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+        <div>
+          <h3 className="text-xs font-bold text-amber-950">
+            「聯絡明細 ／ 案場詳情」工務檢視進料單價與金額開關 (APP_ENG_VIEW_INBOUND_AMOUNT)
+          </h3>
+          <p className="text-xs text-amber-900 mt-1 leading-relaxed">
+            由老闆 (BOSS) 決定無財務權限之工務人員，點開合作廠商或案場進料明細時是否可看到材料單價與金額；銀行帳戶、手續費、票期與支票付款狀態仍一律僅限會計／財務檢視。
+          </p>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        {[
+          {
+            id: 'false',
+            badge: '選項 A · 預設嚴謹隔離',
+            title: '隱藏進料單價與金額（工務僅看數量與品項）',
+            desc: '無 FINANCE_AP 權限者於合作廠商月報、進料明細及案場進料表均遮蔽單價與金額，僅顯示案場名稱、送貨單號、品名、規格、數量、點收日與單據狀態。',
+          },
+          {
+            id: 'true',
+            badge: '選項 B · 開放工務對點單價',
+            title: '允許工務檢視進料單價與月進貨總額',
+            desc: '工務可核對廠商當月進料單價與進貨金額小計，但對帳單、實際付款紀錄、支票往來、銀行帳號與匯款手續費仍保持嚴格隱藏。',
+          },
+        ].map(opt => {
+          const selected = (formData.APP_ENG_VIEW_INBOUND_AMOUNT || 'false') === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => onInputChange('APP_ENG_VIEW_INBOUND_AMOUNT', opt.id)}
+              className={`text-left p-4 rounded-xl border-2 transition-all cursor-pointer space-y-1.5 ${
+                selected
+                  ? 'bg-amber-50/80 border-amber-500 shadow-xs'
+                  : 'bg-white border-slate-200 hover:border-slate-300'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                    selected ? 'bg-amber-600 text-white' : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {opt.badge}
+                </span>
+                {selected && <CheckCircle2 className="w-4 h-4 text-amber-600 shrink-0" />}
+              </div>
+              <div className="text-xs font-bold text-slate-900">{opt.title}</div>
+              <div className="text-[11px] text-slate-600 leading-relaxed">{opt.desc}</div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
   </div>
 );
 

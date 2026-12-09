@@ -36,7 +36,8 @@ import {
   validateVendorName,
   buildHistoricalItemMemory,
   parseCsvRowsToGrid,
-  exportGridRowsCsv
+  exportGridRowsCsv,
+  groupExcelGridRowsForPosting
 } from './excelInboundEngine';
 import { InboundDraftDrawer } from './InboundDraftDrawer';
 import { InboundGridDropdown, ActiveDropdownState } from './InboundGridDropdown';
@@ -136,6 +137,7 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
     quantity: 1,
     unitPrice: 0,
     deliveryNoteNumber: '',
+    splitGroupTag: '',
     notes: ''
   });
 
@@ -166,6 +168,7 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
       quantity: Number(it.quantity) || 1,
       unitPrice: Number(it.unitPrice) || 0,
       deliveryNoteNumber: dr.deliveryNoteNumber || '',
+      splitGroupTag: dr.splitGroupTag || '',
       notes: it.notes || dr.notes || ''
     }));
   };
@@ -709,17 +712,10 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
       const currentDraft = drafts.find(d => d.id === activeDraftId);
       const existingDbId = currentDraft?.dbReceiptId || (activeDraftId?.startsWith('INB-') ? activeDraftId : undefined);
 
-      const groups: Record<string, ExcelGridRow[]> = {};
-      validRows.forEach(r => {
-        const key = `${r.vendorInputName.trim()}___${r.siteInputName.trim()}___${r.deliveryNoteNumber.trim()}___${r.receivedDate.trim()}`;
-        if (!groups[key]) groups[key] = [];
-        groups[key].push(r);
-      });
+      const groupedList = groupExcelGridRowsForPosting(validRows);
 
-      const groupKeys = Object.keys(groups);
-
-      if (existingDbId && groupKeys.length === 1) {
-        const rows = groups[groupKeys[0]];
+      if (existingDbId && groupedList.length === 1) {
+        const { rows, splitGroupTag } = groupedList[0];
         const firstRow = rows[0];
         const { finalProjectId, finalProjectName, finalVendorId, finalVendorName } = resolveGroupMasterIds(firstRow);
         const receiptItems = rows.map((r, idx) => ({
@@ -733,6 +729,7 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
           notes: r.notes || ''
         }));
         const groupTotal = receiptItems.reduce((acc, it) => acc + it.lineTotal, 0);
+        const noteText = [splitGroupTag ? `[${splitGroupTag}]` : '', firstRow.notes.trim()].filter(Boolean).join(' ');
 
         updateInboundReceipt(
           existingDbId,
@@ -745,9 +742,10 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
             receivedDate: firstRow.receivedDate || defaultDate,
             receivedBy: currentUserFullName,
             totalAmount: groupTotal,
+            splitGroupTag: splitGroupTag || undefined,
             status: 'POSTED',
             billingStatus: 'PENDING_BILLING',
-            notes: firstRow.notes.trim()
+            notes: noteText
           },
           receiptItems
         );
@@ -761,8 +759,7 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
             console.warn('清理原草稿記錄失敗:', e);
           }
         }
-        for (const key of groupKeys) {
-          const rows = groups[key];
+        for (const { rows, splitGroupTag } of groupedList) {
           const firstRow = rows[0];
           const { finalProjectId, finalProjectName, finalVendorId, finalVendorName } = resolveGroupMasterIds(firstRow);
           const receiptItems = rows.map((r, idx) => ({
@@ -776,6 +773,7 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
             notes: r.notes || ''
           }));
           const groupTotal = receiptItems.reduce((acc, it) => acc + it.lineTotal, 0);
+          const noteText = [splitGroupTag ? `[${splitGroupTag}]` : '', firstRow.notes.trim()].filter(Boolean).join(' ');
 
           createInboundReceipt(
             {
@@ -786,12 +784,13 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
               vendorNameSnapshot: finalVendorName,
               deliveryNoteNumber: firstRow.deliveryNoteNumber || `DN-${Date.now().toString().slice(-4)}`,
               orderNumber: firstRow.orderNumber || undefined,
+              splitGroupTag: splitGroupTag || undefined,
               receivedDate: firstRow.receivedDate || defaultDate,
               receivedBy: currentUserFullName,
               totalAmount: groupTotal,
               status: 'POSTED',
               billingStatus: 'PENDING_BILLING',
-              notes: firstRow.notes.trim()
+              notes: noteText
             },
             receiptItems
           );
@@ -1046,6 +1045,7 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
                 <th className="py-2.5 px-2 text-right w-28 font-bold">單價</th>
                 <th className="py-2.5 px-2 text-right w-32 font-bold bg-slate-900 text-emerald-400">金額 (小計)</th>
                 <th className="py-2.5 px-2 w-40 font-bold">送貨單號 / 簽收單號</th>
+                <th className="py-2.5 px-2 w-36 font-bold">結算分組 (拆單)</th>
                 <th className="py-2.5 px-2 w-44 font-bold">備註</th>
                 <th className="py-2.5 px-2 text-center w-20 font-bold">操作</th>
               </tr>
@@ -1321,6 +1321,22 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
                         onChange={e => handleCellChange(row.id, 'deliveryNoteNumber', e.target.value)}
                         className="w-full px-2 py-1 bg-transparent hover:bg-white focus:bg-white border border-transparent focus:border-indigo-500 rounded font-mono text-xs text-slate-700 outline-none transition-colors"
                       />
+                    </td>
+                    <td className="p-1">
+                      <select
+                        value={row.splitGroupTag || ''}
+                        onChange={e => handleCellChange(row.id, 'splitGroupTag', e.target.value)}
+                        className={`w-full px-1.5 py-1 rounded text-xs font-semibold outline-none border ${
+                          row.splitGroupTag
+                            ? 'bg-amber-50 text-amber-800 border-amber-300'
+                            : 'bg-transparent text-slate-600 border-transparent hover:bg-white'
+                        }`}
+                      >
+                        <option value="">標準併單</option>
+                        <option value="現金免票拆單">現金免票拆單</option>
+                        <option value="甲公司帳">甲公司帳</option>
+                        <option value="乙公司帳">乙公司帳</option>
+                      </select>
                     </td>
                     <td className="p-1">
                       <input

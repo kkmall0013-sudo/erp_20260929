@@ -39,7 +39,8 @@ export function seedInitialData(db: Database): void {
       ('APP-CFG-15', 'APP_LOGO_BG', '#4f46e5', '自訂 Logo 徽章底色色碼', 'STRING', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01'),
       ('APP-CFG-16', 'APP_SYSTEM_NAME', '田頭營造工程雲端 ERP 整合系統', '軟體系統完整中文全稱 (全域自訂品牌)', 'STRING', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01'),
       ('APP-CFG-17', 'APP_CUSTOMER_BILLING_MODE', 'FINANCE_ONLY', '對外客戶請款／對帳明細表權限流程模式 (FINANCE_ONLY 會計統一 / PROJECT_AND_FINANCE 雙軌授權 / PROJECT_FIRST_HANDOFF 工務送交會計)', 'STRING', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01'),
-      ('APP-CFG-18', 'APP_TEST_SANDBOX_PUBLIC', 'false', '對全體帳號開放左側「測試區」開關（僅 Superadmin 可切換；關閉時僅 Superadmin 可見）', 'BOOLEAN', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01');
+      ('APP-CFG-18', 'APP_TEST_SANDBOX_PUBLIC', 'false', '對全體帳號開放左側「測試區」開關（僅 Superadmin 可切換；關閉時僅 Superadmin 可見）', 'BOOLEAN', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01'),
+      ('APP-CFG-19', 'APP_ENG_VIEW_INBOUND_AMOUNT', 'false', '工務人員於聯絡明細檢視廠商進料單價／金額開關（預設 false 隱藏金額；僅 BOSS / Superadmin 可調整）', 'BOOLEAN', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01');
   `);
 
   // 1. 公司法人、集團與個人實體
@@ -115,13 +116,6 @@ export function seedInitialData(db: Database): void {
       ('PCON-05', 'BP-04', 'ENGINEERING', '周工程師', '工務處工程師', '07-616-8800', '0921-333-444', '512', 'steel@csbc.com.tw', '鋼構圖面深化審查及吊裝排程', 0),
       ('PCON-06', 'BP-05', 'PRIMARY', '張添進', '負責人', '02-2292-1234', '0912-345-678', '', 'hezhong@tunnel.tw', '連續壁開挖現場工頭指揮', 0),
       ('PCON-07', 'BP-06', 'PRIMARY', '李文發', '負責人', '03-311-2233', '0933-888-777', '', 'yixiang@mep.tw', '弱電工程統籌', 0);
-
-    INSERT INTO partner_cheque_records (id, partnerId, direction, bankCode, bankName, accountNumber, checkNumber, issueDate, dueDate, amount, payeeName, isNonNegotiable, status, notes, createdAt, updatedAt)
-    VALUES
-      ('PCHK-01', 'BP-01', 'RECEIPT', '013', '國泰世華銀行', '234567890123', 'RC-990011', '2026-02-20', '2026-03-15', 17850000, '台灣大巨營造工程股份有限公司', 1, 'CLEARED', '合約首期訂金票據（已兌現入帳）', '2026-02-20', '2026-03-15'),
-      ('PCHK-02', 'BP-03', 'PAYMENT', '822', '中國信託商業銀行', '123456789012', 'CQ-882201', '2026-03-05', '2026-04-30', 10080000, '台灣水泥股份有限公司', 1, 'CLEARED', '南港商辦案 3 月份預拌混凝土貨款（已兌現結清）', '2026-03-05', '2026-04-30'),
-      ('PCHK-03', 'BP-04', 'PAYMENT', '004', '臺灣銀行', '004001234567', 'CQ-882203', '2026-04-05', '2026-05-31', 5000000, '中鋼結構工程股份有限公司', 1, 'ISSUED', '鋼構首批吊裝到場期票（未到期）', '2026-04-05', '2026-04-05'),
-      ('PCHK-04', 'BP-05', 'PAYMENT', '822', '中國信託商業銀行', '123456789012', 'CQ-882202', '2026-04-01', '2026-05-15', 3727500, '合眾基礎連續壁深開挖工程行', 1, 'ISSUED', '第 1 期估驗尾款開立 45 天期票', '2026-04-01', '2026-04-01');
   `);
 
   // 4. 專案工程與案場 (Projects, ProjectSites, ProjectWBS)

@@ -2,8 +2,8 @@
 // 🔍 廠商待請款進貨簽收單正中央檢視彈窗
 
 import React, { useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, Info, Receipt, X } from 'lucide-react';
-import { Company } from '../../../types/erp';
+import { ChevronDown, ChevronRight, Info, Receipt, Scissors, X } from 'lucide-react';
+import { Company, InboundReceipt } from '../../../types/erp';
 import { VendorPoolGroup } from '../financeUtils';
 
 interface ApVendorPoolModalProps {
@@ -12,6 +12,7 @@ interface ApVendorPoolModalProps {
   canEditAccounting: boolean;
   onClose: () => void;
   onCreateReconciliation: (vendorId: string) => void;
+  onOpenSplitReceipt?: (receipt: InboundReceipt) => void;
 }
 
 export const ApVendorPoolModal: React.FC<ApVendorPoolModalProps> = ({
@@ -20,6 +21,7 @@ export const ApVendorPoolModal: React.FC<ApVendorPoolModalProps> = ({
   canEditAccounting,
   onClose,
   onCreateReconciliation,
+  onOpenSplitReceipt,
 }) => {
   const [expandedReceiptIds, setExpandedReceiptIds] = useState<string[]>([]);
 
@@ -55,7 +57,12 @@ export const ApVendorPoolModal: React.FC<ApVendorPoolModalProps> = ({
               </div>
               <div className="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-3">
                 <span>統一編號: <b className="font-mono text-slate-700">{vendorPool.vendorTaxId || '未載明'}</b></span>
-                <span>約定付款天期: <b className="font-mono text-slate-700">T+{vendorPool.paymentTermsDays} 天</b></span>
+                <span>
+                  約定付款天期:{' '}
+                  <b className="font-mono text-slate-700">
+                    {vendorPool.paymentTermsDays === -1 ? '未指定' : `T+${vendorPool.paymentTermsDays} 天`}
+                  </b>
+                </span>
                 <span>匯費約定: <b className="text-slate-700">{vendorPool.bankFeePayer === 'COMPANY' ? '公司外加吸收' : '廠商內扣'}</b></span>
                 {vendorPool.paymentMethodNotes && (
                   <span>慣用付款備註: <b className="text-indigo-700">{vendorPool.paymentMethodNotes}</b></span>
@@ -137,6 +144,16 @@ export const ApVendorPoolModal: React.FC<ApVendorPoolModalProps> = ({
                           <span className="text-[11px] font-sans px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold">
                             {items.length} 項品名工料
                           </span>
+                          {r.parentReceiptNumber && (
+                            <span className="text-[10px] font-sans px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-bold">
+                              拆自 {r.parentReceiptNumber}
+                            </span>
+                          )}
+                          {r.splitGroupTag && (
+                            <span className="text-[10px] font-sans px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 font-bold">
+                              {r.splitGroupTag}
+                            </span>
+                          )}
                         </div>
                         <div className="text-slate-500 font-sans text-xs mt-1 flex flex-wrap items-center gap-3">
                           <span>工區案場: <b className="text-slate-700">{r.projectNameSnapshot || '未指定案場'}</b></span>
@@ -151,10 +168,29 @@ export const ApVendorPoolModal: React.FC<ApVendorPoolModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="text-right">
-                      <div className="text-[11px] text-slate-400">進貨簽收金額 (未稅)</div>
-                      <div className="text-lg font-mono font-black text-slate-900">
-                        NT$ {r.totalAmount.toLocaleString()}
+                    <div className="flex items-center gap-3">
+                      {canEditAccounting &&
+                        onOpenSplitReceipt &&
+                        r.billingStatus === 'PENDING_BILLING' &&
+                        items.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenSplitReceipt(r);
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                            title="將本單部分品項拆出為獨立子進貨單，方便現金或跨公司單獨請款"
+                          >
+                            <Scissors className="w-3.5 h-3.5" />
+                            <span>明細拆單</span>
+                          </button>
+                        )}
+                      <div className="text-right">
+                        <div className="text-[11px] text-slate-400">進貨簽收金額 (未稅)</div>
+                        <div className="text-lg font-mono font-black text-slate-900">
+                          NT$ {r.totalAmount.toLocaleString()}
+                        </div>
                       </div>
                     </div>
                   </div>

@@ -10,7 +10,14 @@ import {
 } from '../core/dbContext';
 import { ensureDatabaseIntegrity } from '../core/dbIntegrity';
 import { recordAuditLog } from './auditRepository';
-import { syncDocumentInvoice } from './invoiceAndTaxRepository';
+import {
+  clearApInvoiceMappings,
+  getRecSplits,
+  loadSplitsByRecMap,
+  normalizeRecSplits,
+  replaceSplitsForReconciliation,
+  syncSplitsInvoices
+} from './apSplitsHelper';
 
 // 讀取應付帳款 AP
 export function getAllAccountsPayable(): AccountPayable[] {
@@ -73,44 +80,49 @@ export function getAllApReconciliations(): AccountsPayableReconciliation[] {
       ORDER BY paymentDueDate ASC, reconciliationNumber DESC;
     `);
     if (!res.length) return [];
-    return res[0].values.map(v => ({
-      id: String(v[0]),
-      reconciliationNumber: String(v[1]),
-      companyId: String(v[2]),
-      vendorId: String(v[3]),
-      vendorName: v[4] ? String(v[4]) : undefined,
-      billingPeriod: String(v[5]),
-      inboundTotalAmount: Number(v[6] || 0),
-      discountAmount: Number(v[7] || 0),
-      taxType: (v[8] || 'TAX_EXCLUSIVE') as AccountsPayableReconciliation['taxType'],
-      taxAmount: Number(v[9] || 0),
-      netPayableAmount: Number(v[10] || 0),
-      invoiceNumber: v[11] ? String(v[11]) : undefined,
-      hasInvoice: Boolean(v[12]),
-      paymentDueDate: String(v[13]),
-      status: (v[14] || 'APPROVED') as AccountsPayableReconciliation['status'],
-      reconciledBy: v[15] ? String(v[15]) : undefined,
-      approvedBy: v[16] ? String(v[16]) : undefined,
-      disbursedAt: v[17] ? String(v[17]) : undefined,
-      notes: v[18] ? String(v[18]) : undefined,
-      receiptIds: v[19] ? JSON.parse(String(v[19])) : [],
-      isDeleted: Boolean(v[20]),
-      version: Number(v[21] || 1),
-      createdAt: v[22] ? String(v[22]) : undefined,
-      updatedAt: v[23] ? String(v[23]) : undefined,
-      designatedPaymentMethod: v[24] ? (String(v[24]) as AccountsPayableReconciliation['designatedPaymentMethod']) : undefined,
-      designatedBankAccountId: v[25] ? String(v[25]) : undefined,
-      designatedBankAccountName: v[26] ? String(v[26]) : undefined,
-      paymentTermNotes: v[27] ? String(v[27]) : undefined,
-      isBossAdvance: Boolean(v[28]),
-      bouncedCheckNumber: v[29] ? String(v[29]) : undefined,
-      bouncedReason: v[30] ? String(v[30]) : undefined,
-      bouncedAt: v[31] ? String(v[31]) : undefined,
-      designatedCheckNumber: v[32] ? String(v[32]) : undefined,
-      returnedReason: v[33] ? String(v[33]) : undefined,
-      returnedBy: v[34] ? String(v[34]) : undefined,
-      returnedAt: v[35] ? String(v[35]) : undefined,
-    }));
+    const splitsByRec = loadSplitsByRecMap(dbInstance);
+    return res[0].values.map(v => {
+      const recId = String(v[0]);
+      return {
+        id: recId,
+        reconciliationNumber: String(v[1]),
+        companyId: String(v[2]),
+        vendorId: String(v[3]),
+        vendorName: v[4] ? String(v[4]) : undefined,
+        billingPeriod: String(v[5]),
+        inboundTotalAmount: Number(v[6] || 0),
+        discountAmount: Number(v[7] || 0),
+        taxType: (v[8] || 'TAX_EXCLUSIVE') as AccountsPayableReconciliation['taxType'],
+        taxAmount: Number(v[9] || 0),
+        netPayableAmount: Number(v[10] || 0),
+        invoiceNumber: v[11] ? String(v[11]) : undefined,
+        hasInvoice: Boolean(v[12]),
+        paymentDueDate: String(v[13]),
+        status: (v[14] || 'APPROVED') as AccountsPayableReconciliation['status'],
+        reconciledBy: v[15] ? String(v[15]) : undefined,
+        approvedBy: v[16] ? String(v[16]) : undefined,
+        disbursedAt: v[17] ? String(v[17]) : undefined,
+        notes: v[18] ? String(v[18]) : undefined,
+        receiptIds: v[19] ? JSON.parse(String(v[19])) : [],
+        invoiceSplits: splitsByRec.get(recId) || [],
+        isDeleted: Boolean(v[20]),
+        version: Number(v[21] || 1),
+        createdAt: v[22] ? String(v[22]) : undefined,
+        updatedAt: v[23] ? String(v[23]) : undefined,
+        designatedPaymentMethod: v[24] ? (String(v[24]) as AccountsPayableReconciliation['designatedPaymentMethod']) : undefined,
+        designatedBankAccountId: v[25] ? String(v[25]) : undefined,
+        designatedBankAccountName: v[26] ? String(v[26]) : undefined,
+        paymentTermNotes: v[27] ? String(v[27]) : undefined,
+        isBossAdvance: Boolean(v[28]),
+        bouncedCheckNumber: v[29] ? String(v[29]) : undefined,
+        bouncedReason: v[30] ? String(v[30]) : undefined,
+        bouncedAt: v[31] ? String(v[31]) : undefined,
+        designatedCheckNumber: v[32] ? String(v[32]) : undefined,
+        returnedReason: v[33] ? String(v[33]) : undefined,
+        returnedBy: v[34] ? String(v[34]) : undefined,
+        returnedAt: v[35] ? String(v[35]) : undefined,
+      };
+    });
   } catch (e) {
     console.error('getAllApReconciliations error', e);
     return [];
@@ -220,7 +232,15 @@ export function createApReconciliation(
     `);
   }
 
+  const normalizedSplits = normalizeRecSplits(id, data, now);
+  replaceSplitsForReconciliation(dbInstance, id, normalizedSplits, now);
+
   if (data.status === 'APPROVED') {
+    const invoiceSummary = normalizedSplits
+      .filter(s => s.hasInvoice && s.invoiceNumber?.trim())
+      .map(s => s.invoiceNumber!.trim())
+      .join(', ') || data.invoiceNumber || null;
+
     try {
       dbInstance.run(`
         INSERT OR REPLACE INTO accounts_payable (
@@ -231,29 +251,19 @@ export function createApReconciliation(
           'AP-${id}', '${data.reconciliationNumber}', 'INBOUND_RECONCILIATION', '${id}',
           '${data.companyId}', '${data.vendorId}', '${(data.vendorName || '').replace(/'/g, "''")}',
           ${data.netPayableAmount}, 0, ${data.netPayableAmount}, '${data.paymentDueDate}',
-          ${data.invoiceNumber ? `'${data.invoiceNumber.replace(/'/g, "''")}'` : 'NULL'},
+          ${invoiceSummary ? `'${invoiceSummary.replace(/'/g, "''")}'` : 'NULL'},
           '${data.companyId}', 'OPEN', '${now}'
         );
       `);
     } catch (_) {}
 
-    if (data.hasInvoice && data.invoiceNumber?.trim()) {
-      try {
-        syncDocumentInvoice(dbInstance, {
-          invoiceType: 'INPUT',
-          invoiceNumber: data.invoiceNumber.trim(),
-          invoiceDate: data.paymentDueDate || formatLocalDateIso(),
-          companyId: data.companyId,
-          partnerId: data.vendorId,
-          partnerName: data.vendorName || '',
-          netAmount: Math.max(0, data.netPayableAmount - data.taxAmount),
-          taxAmount: data.taxAmount,
-          totalAmount: data.netPayableAmount,
-          sourceDocumentType: 'AP',
-          sourceDocumentId: id,
-        });
-      } catch (_) {}
-    }
+    syncSplitsInvoices(dbInstance, id, {
+      vendorId: data.vendorId,
+      vendorName: data.vendorName || '',
+      defaultDate: data.paymentDueDate || formatLocalDateIso(),
+      splits: normalizedSplits,
+      now,
+    });
   }
 
   recordAuditLog(
@@ -270,9 +280,10 @@ export function createApReconciliation(
       '營業稅': `NT$ ${data.taxAmount.toLocaleString()}`,
       '應付淨額': `NT$ ${data.netPayableAmount.toLocaleString()}`,
       '勾稽進貨單筆數': `${uniqueReceiptIds.length} 筆`,
+      '發票/拆帳筆數': `${normalizedSplits.length} 筆`,
       '預計付款日': data.paymentDueDate,
-      '發票字軌': data.invoiceNumber || (data.hasInvoice ? '待補票' : '免用統一發票'),
-      '老闆私帳代墊': data.isBossAdvance ? '是 (特例)' : '否'
+      '發票字軌': normalizedSplits.filter(s => s.hasInvoice && s.invoiceNumber).map(s => s.invoiceNumber).join(' / ') || (data.hasInvoice ? '待補票' : '免用統一發票'),
+      '老闆私帳代墊': normalizedSplits.some(s => s.isBossAdvance) || data.isBossAdvance ? '是 (特例)' : '否'
     }
   );
 
@@ -282,6 +293,7 @@ export function createApReconciliation(
   return {
     ...data,
     receiptIds: uniqueReceiptIds,
+    invoiceSplits: normalizedSplits,
     id,
     createdAt: now,
     updatedAt: now,
@@ -307,11 +319,20 @@ export function voidApReconciliation(
     receiptIds = receiptIdsRaw ? JSON.parse(String(receiptIdsRaw)) : [];
   } catch (_) {}
 
+  const existingSplits = getRecSplits(dbInstance, id);
+  if (existingSplits.some(sp => sp.status === 'PAID')) {
+    throw new Error('該對帳單已有部分拆帳發票／現金完成放款，請先作廢對應付款單或退票後再作廢對帳單！');
+  }
+
   dbInstance.run(`
     UPDATE ap_reconciliations
     SET status = 'VOIDED', notes = COALESCE(notes, '') || ' [作廢原因: ${reason.replace(/'/g, "''")}]', updatedAt = '${now}'
     WHERE id = '${id}';
   `);
+  try {
+    dbInstance.run(`UPDATE ap_reconciliation_splits SET status = 'VOIDED', updatedAt = ? WHERE reconciliationId = ?;`, [now, id]);
+  } catch (_) {}
+  clearApInvoiceMappings(dbInstance, id, now);
 
   dbInstance.run(`
     UPDATE inbound_receipts
@@ -397,6 +418,11 @@ export function returnApReconciliationToAccounting(
     throw new Error('僅「待出金放款」狀態的對帳單可退回會計重算');
   }
 
+  const existingSplits = getRecSplits(dbInstance, id);
+  if (existingSplits.some(sp => sp.status === 'PAID')) {
+    throw new Error('該對帳單已有部分拆帳發票完成出金，無法整單退回重算；請先處理已開立之付款單或支票');
+  }
+
   const now = new Date().toISOString();
   const safeReason = trimmedReason.replace(/'/g, "''");
   const safeOp = operatorName.replace(/'/g, "''");
@@ -411,6 +437,13 @@ export function returnApReconciliationToAccounting(
         version = version + 1
     WHERE id = '${id}';
   `);
+  try {
+    dbInstance.run(
+      `UPDATE ap_reconciliation_splits SET status = 'RETURNED', updatedAt = ? WHERE reconciliationId = ? AND status != 'VOIDED';`,
+      [now, id]
+    );
+  } catch (_) {}
+  clearApInvoiceMappings(dbInstance, id, now);
 
   try {
     dbInstance.run(`UPDATE accounts_payable SET status = 'RETURNED' WHERE sourceId = '${id}';`);
@@ -454,6 +487,10 @@ export function updateApReconciliation(
   const existingStatus = String(row[5]);
   if (existingStatus === 'PAID' || existingStatus === 'VOIDED') {
     throw new Error('已出金結清或已作廢之對帳單不可直接重算修改');
+  }
+  const existingSplits = getRecSplits(dbInstance, id);
+  if (existingSplits.some(sp => sp.status === 'PAID')) {
+    throw new Error('該對帳單已有部分拆帳發票完成出金，請先退票或作廢該付款單後再進行重算調整');
   }
 
   const now = new Date().toISOString();
@@ -531,7 +568,30 @@ export function updateApReconciliation(
     `);
   }
 
+  const normalizedSplits = normalizeRecSplits(
+    id,
+    {
+      companyId: nextCompanyId,
+      hasInvoice,
+      invoiceNumber: data.invoiceNumber,
+      paymentDueDate,
+      taxType,
+      taxAmount: taxAmt,
+      netPayableAmount: netPayable,
+      isBossAdvance: data.isBossAdvance,
+      status: nextStatus,
+      invoiceSplits: data.invoiceSplits,
+    },
+    now
+  );
+  replaceSplitsForReconciliation(dbInstance, id, normalizedSplits, now);
+
   if (nextStatus === 'APPROVED') {
+    const invoiceSummary = normalizedSplits
+      .filter(s => s.hasInvoice && s.invoiceNumber?.trim())
+      .map(s => s.invoiceNumber!.trim())
+      .join(', ') || data.invoiceNumber || null;
+
     try {
       dbInstance.run(`
         INSERT OR REPLACE INTO accounts_payable (
@@ -542,30 +602,21 @@ export function updateApReconciliation(
           'AP-${id}', '${recNumber}', 'INBOUND_RECONCILIATION', '${id}',
           '${nextCompanyId}', '${vendorId}', '${vendorName.replace(/'/g, "''")}',
           ${netPayable}, 0, ${netPayable}, '${paymentDueDate}',
-          ${invoiceNumSql},
+          ${invoiceSummary ? `'${invoiceSummary.replace(/'/g, "''")}'` : 'NULL'},
           '${nextCompanyId}', 'OPEN', '${now}'
         );
       `);
     } catch (_) {}
 
-    if (hasInvoice && data.invoiceNumber?.trim()) {
-      try {
-        syncDocumentInvoice(dbInstance, {
-          invoiceType: 'INPUT',
-          invoiceNumber: data.invoiceNumber.trim(),
-          invoiceDate: paymentDueDate || formatLocalDateIso(),
-          companyId: nextCompanyId,
-          partnerId: vendorId,
-          partnerName: vendorName,
-          netAmount: Math.max(0, netPayable - taxAmt),
-          taxAmount: taxAmt,
-          totalAmount: netPayable,
-          sourceDocumentType: 'AP',
-          sourceDocumentId: id,
-        });
-      } catch (_) {}
-    }
+    syncSplitsInvoices(dbInstance, id, {
+      vendorId,
+      vendorName,
+      defaultDate: paymentDueDate || formatLocalDateIso(),
+      splits: normalizedSplits,
+      now,
+    });
   } else {
+    clearApInvoiceMappings(dbInstance, id, now);
     try {
       dbInstance.run(`UPDATE accounts_payable SET status = '${nextStatus}' WHERE sourceId = '${id}';`);
     } catch (_) {}

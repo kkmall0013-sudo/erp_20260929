@@ -16,6 +16,7 @@ import { InboundHierarchyView } from './inbound/InboundHierarchyView';
 import { InboundListView } from './inbound/InboundListView';
 import { InboundReceiptEditorModal } from './inbound/InboundReceiptEditorModal';
 import { InboundReceiptDetailModal } from './inbound/InboundReceiptDetailModal';
+import { InboundReceiptSplitModal } from './inbound/InboundReceiptSplitModal';
 import { InternalAsset, loadStoredInternalAssets } from '../utils/internalAssetStore';
 import {
   DateFilterMode,
@@ -123,10 +124,12 @@ export const InboundWorkspace: React.FC<InboundWorkspaceProps> = ({
   const [isNewVendorModalOpen, setIsNewVendorModalOpen] = useState<boolean>(false);
   const [showCompletedProjectsInForm, setShowCompletedProjectsInForm] = useState<boolean>(false);
 
-  // 防呆確認 Modal
+  // 防呆確認 Modal & 明細層拆單 Modal
   const [voidModalTarget, setVoidModalTarget] = useState<InboundReceipt | null>(null);
   const [voidReasonText, setVoidReasonText] = useState<string>('規格不符現場退貨重送');
   const [deleteModalTarget, setDeleteModalTarget] = useState<InboundReceipt | null>(null);
+  const [splitModalTarget, setSplitModalTarget] = useState<InboundReceipt | null>(null);
+  const companies = useMemo(() => getAllCompanies(), []);
 
   // 單筆表單資料狀態
   const [formData, setFormData] = useState<Partial<InboundReceipt>>({
@@ -704,6 +707,7 @@ export const InboundWorkspace: React.FC<InboundWorkspaceProps> = ({
           onOpenDetailModal={handleOpenDetailModal}
           onPrintReceipt={handlePrint}
           onOpenVoidModal={handleOpenVoidModal}
+          onOpenSplitModal={r => setSplitModalTarget(getInboundReceiptById(r.id) || r)}
         />
       )}
 
@@ -722,6 +726,7 @@ export const InboundWorkspace: React.FC<InboundWorkspaceProps> = ({
           onPostReceipt={handlePostReceipt}
           onOpenDeleteModal={handleOpenDeleteModal}
           onOpenVoidModal={handleOpenVoidModal}
+          onOpenSplitModal={r => setSplitModalTarget(getInboundReceiptById(r.id) || r)}
         />
       )}
 
@@ -769,6 +774,23 @@ export const InboundWorkspace: React.FC<InboundWorkspaceProps> = ({
           setIsDetailModalOpen(false);
           handlePrint(receipt);
         }}
+        onSplitFromDetail={receipt => {
+          setIsDetailModalOpen(false);
+          setSplitModalTarget(getInboundReceiptById(receipt.id) || receipt);
+        }}
+      />
+
+      <InboundReceiptSplitModal
+        isOpen={Boolean(splitModalTarget)}
+        receipt={splitModalTarget}
+        companies={companies}
+        operatorName={currentUser?.fullName || '現場人員'}
+        onClose={() => setSplitModalTarget(null)}
+        onSplitSuccess={() => {
+          loadData();
+          if (onDataChanged) onDataChanged();
+        }}
+        triggerToast={triggerToast}
       />
 
       {/* ⚠️ 作廢確認 Modal (含作廢原因輸入框) */}

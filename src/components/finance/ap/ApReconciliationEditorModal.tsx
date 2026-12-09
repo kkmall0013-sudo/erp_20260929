@@ -4,7 +4,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  Building2,
   Info,
   Lock,
   Receipt,
@@ -13,6 +12,7 @@ import {
 } from 'lucide-react';
 import {
   AccountsPayableReconciliation,
+  ApReconciliationInvoiceSplit,
   BusinessPartner,
   Company,
   InboundReceipt,
@@ -23,9 +23,18 @@ import {
 } from '../../../db/sqlite';
 import {
   computeTermsPaymentDate,
+  formatLocalYmd,
   VendorPoolGroup,
 } from '../financeUtils';
 import { ApReconciliationReceiptsSelector } from './ApReconciliationReceiptsSelector';
+import {
+  ApReconciliationCompanySection,
+  ApSingleVoucherFields,
+} from './ApReconciliationCompanySection';
+import {
+  ApInvoiceSplitsSection,
+  evaluateInvoiceSplits,
+} from './ApInvoiceSplitsSection';
 
 interface ApReconciliationEditorModalProps {
   isOpen: boolean;
@@ -40,9 +49,11 @@ interface ApReconciliationEditorModalProps {
   taxRatePct: number;
   taxTolerance: number;
   bossInvoicePolicy: 'STRICT_INVOICE_MATCH' | 'ALLOW_BOSS_ADVANCE';
+  canEditAccounting?: boolean;
   canEditCashier: boolean;
   operatorName: string;
   onClose: () => void;
+  onOpenSplitReceipt?: (receipt: InboundReceipt) => void;
   onNotify: (msg: string, type?: 'success' | 'warn' | 'error') => void;
   onSaved: (savedRec: AccountsPayableReconciliation, openPaymentAfter: boolean) => void;
 }
@@ -60,9 +71,11 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
   taxRatePct,
   taxTolerance,
   bossInvoicePolicy,
+  canEditAccounting = true,
   canEditCashier,
   operatorName,
   onClose,
+  onOpenSplitReceipt,
   onNotify,
   onSaved,
 }) => {
@@ -82,6 +95,8 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
   const [recIsBossAdvance, setRecIsBossAdvance] = useState<boolean>(false);
   const [recReceiptCompanyFilter, setRecReceiptCompanyFilter] = useState<'ALL' | 'MATCH_COMPANY'>('ALL');
   const [expandedReceiptIds, setExpandedReceiptIds] = useState<string[]>([]);
+  const [multiSplitMode, setMultiSplitMode] = useState<boolean>(false);
+  const [invoiceSplitsDraft, setInvoiceSplitsDraft] = useState<ApReconciliationInvoiceSplit[]>([]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -126,6 +141,15 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
       setRecReceiptCompanyFilter('ALL');
       setRecCompanyId(editingRec.companyId || 'COMP-01');
       setRecPaymentTermNotes(editingRec.paymentTermNotes || '');
+
+      const existingSplits = (editingRec.invoiceSplits || []).filter(s => s.status !== 'VOIDED');
+      const shouldEnableSplit =
+        existingSplits.length > 1 ||
+        (existingSplits.length === 1 &&
+          (existingSplits[0].buyerCompanyId !== editingRec.companyId ||
+            existingSplits[0].hasInvoice !== (editingRec.hasInvoice !== false)));
+      setMultiSplitMode(shouldEnableSplit);
+      setInvoiceSplitsDraft(shouldEnableSplit ? existingSplits.map(s => ({ ...s })) : []);
     } else {
       const targetVId = initialVendorId || (vendorPoolList.length > 0 ? vendorPoolList[0].vendorId : '');
       setRecTargetVendorId(targetVId);
@@ -152,6 +176,8 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
       const preferredCompanyId = receiptCompanyId || bp?.companyId || (companies.length > 0 ? companies[0].id : 'COMP-01');
       setRecCompanyId(preferredCompanyId);
       setRecPaymentTermNotes(bp?.paymentMethodNotes?.trim() || '');
+      setMultiSplitMode(false);
+      setInvoiceSplitsDraft([]);
     }
   }, [isOpen, initialVendorId, editingRec]);
 
@@ -174,6 +200,8 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
     const preferredCompanyId = receiptCompanyId || bp?.companyId || (companies.length > 0 ? companies[0].id : 'COMP-01');
     setRecCompanyId(preferredCompanyId);
     setRecPaymentTermNotes(bp?.paymentMethodNotes?.trim() || '');
+    setMultiSplitMode(false);
+    setInvoiceSplitsDraft([]);
   };
 
   const recCalculations = useMemo(() => {
@@ -225,6 +253,12 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
     };
   }, [inboundReceipts, recSelectedReceiptIds, recDiscountAmount, recTaxType, recManualTax, taxTolerance, taxRate]);
 
+  const baseNetForSplits = Math.max(0, recCalculations.inboundTotal - recCalculations.discount);
+  const splitEval = useMemo(
+    () => evaluateInvoiceSplits(invoiceSplitsDraft, baseNetForSplits, taxRate, taxTolerance),
+    [invoiceSplitsDraft, baseNetForSplits, taxRate, taxTolerance]
+  );
+
   if (!isOpen) return null;
 
   const editingRecId = editingRec?.id || null;
@@ -232,6 +266,32 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
     editingRec && editingRec.status === 'RETURNED'
       ? editingRec.returnedReason || '出納退回要求重算修正'
       : null;
+
+  const handleToggleMultiSplitMode = (next: boolean) => {
+    setMultiSplitMode(next);
+    if (next && invoiceSplitsDraft.length === 0) {
+      const hasInv = recHasInvoice && recTaxType !== 'TAX_EXEMPT';
+      const net = baseNetForSplits;
+      const tax = hasInv ? recCalculations.finalTax : 0;
+      setInvoiceSplitsDraft([
+        {
+          id: `APS-${Date.now()}-1`,
+          reconciliationId: editingRecId || '',
+          seqIndex: 1,
+          buyerCompanyId: recCompanyId || companies[0]?.id || 'COMP-01',
+          hasInvoice: hasInv,
+          invoiceNumber: hasInv ? recInvoiceNumber.trim().toUpperCase() : '',
+          invoiceDate: hasInv ? formatLocalYmd(new Date()) : undefined,
+          taxType: hasInv ? 'TAX_EXCLUSIVE' : 'TAX_EXEMPT',
+          netAmount: net,
+          taxAmount: tax,
+          totalAmount: net + tax,
+          isBossAdvance: hasInv ? recIsBossAdvance : false,
+          status: 'APPROVED',
+        },
+      ]);
+    }
+  };
 
   const handleSave = (isApproved: boolean, openPaymentAfter: boolean = false) => {
     if (isSavingRec) return;
@@ -243,7 +303,24 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
       onNotify('請至少勾選一筆進貨簽收單進行對帳', 'warn');
       return;
     }
-    if (!recCalculations.isTaxToleranceValid) {
+
+    if (multiSplitMode) {
+      if (!splitEval.isNetBalanced) {
+        onNotify(
+          `多發票拆帳未稅合計 (NT$ ${splitEval.splitsNetSum.toLocaleString()}) 與進貨應核對淨額 (NT$ ${baseNetForSplits.toLocaleString()}) 不一致，請調整至誤差為 0！`,
+          'error'
+        );
+        return;
+      }
+      if (splitEval.hasInvalidTax) {
+        onNotify(`拆帳列中有發票稅額與系統試算差異超過法定容差 ±${taxTolerance} 元！`, 'error');
+        return;
+      }
+      if (!splitEval.isAllValid) {
+        onNotify('請確認每筆拆帳列皆已指定買受公司且未稅金額大於 0！', 'error');
+        return;
+      }
+    } else if (!recCalculations.isTaxToleranceValid) {
       onNotify(
         `發票手動稅額與系統試算差異 (NT$ ${recCalculations.taxDiff}) 超過法定容差 ±${taxTolerance} 元，系統已阻斷存檔！`,
         'error'
@@ -253,29 +330,77 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
 
     const targetPartner = partners.find(p => p.id === recTargetVendorId);
     const vendorName = targetPartner?.name || '未知廠商';
-    const isNoInv = !recHasInvoice || recTaxType === 'TAX_EXEMPT';
-    const isBossAdvFlag = Boolean(bossInvoicePolicy === 'ALLOW_BOSS_ADVANCE' && !isNoInv && recIsBossAdvance);
-    const effectiveDueDate = computeTermsPaymentDate(targetPartner?.paymentTermsDays || 30);
+    const effectiveDueDate = computeTermsPaymentDate(
+      targetPartner?.paymentTermsDays !== undefined && targetPartner.paymentTermsDays >= 0
+        ? targetPartner.paymentTermsDays
+        : 30
+    );
 
-    const payload = {
-      companyId: recCompanyId,
-      vendorId: recTargetVendorId,
-      vendorName,
-      billingPeriod: recBillingPeriod,
-      inboundTotalAmount: recCalculations.inboundTotal,
-      discountAmount: recCalculations.discount,
-      taxType: recTaxType,
-      taxAmount: recCalculations.finalTax,
-      netPayableAmount: recCalculations.netPayable,
-      invoiceNumber: recInvoiceNumber.trim() || (recHasInvoice ? 'PENDING_NEXT' : 'NONE'),
-      hasInvoice: recHasInvoice,
-      paymentDueDate: effectiveDueDate,
-      status: (isApproved ? 'APPROVED' : 'DRAFT') as AccountsPayableReconciliation['status'],
-      notes: recNotes,
-      receiptIds: recSelectedReceiptIds,
-      paymentTermNotes: recPaymentTermNotes.trim() || undefined,
-      isBossAdvance: isBossAdvFlag,
-    };
+    const statusVal = (isApproved ? 'APPROVED' : 'DRAFT') as AccountsPayableReconciliation['status'];
+    let payload: Parameters<typeof createApReconciliation>[0];
+
+    if (multiSplitMode) {
+      const normalizedSplits: ApReconciliationInvoiceSplit[] = invoiceSplitsDraft.map((sp, idx) => ({
+        ...sp,
+        seqIndex: idx + 1,
+        taxAmount: sp.hasInvoice ? sp.taxAmount : 0,
+        totalAmount: Number(sp.netAmount || 0) + (sp.hasInvoice ? Number(sp.taxAmount || 0) : 0),
+        isBossAdvance: Boolean(
+          sp.hasInvoice && bossInvoicePolicy === 'ALLOW_BOSS_ADVANCE' && sp.isBossAdvance
+        ),
+        status: sp.status === 'PAID' ? 'PAID' : statusVal,
+      }));
+      const invoicedNums = normalizedSplits
+        .filter(s => s.hasInvoice)
+        .map(s => s.invoiceNumber?.trim() || 'PENDING_NEXT');
+      const anyInvoice = normalizedSplits.some(s => s.hasInvoice);
+      const anyBossAdv = normalizedSplits.some(s => s.isBossAdvance);
+
+      payload = {
+        reconciliationNumber: '',
+        companyId: normalizedSplits[0]?.buyerCompanyId || recCompanyId,
+        vendorId: recTargetVendorId,
+        vendorName,
+        billingPeriod: recBillingPeriod,
+        inboundTotalAmount: recCalculations.inboundTotal,
+        discountAmount: recCalculations.discount,
+        taxType: anyInvoice ? 'TAX_EXCLUSIVE' : 'TAX_EXEMPT',
+        taxAmount: splitEval.splitsTaxSum,
+        netPayableAmount: splitEval.splitsGrandTotal,
+        invoiceNumber: anyInvoice ? invoicedNums.join(' / ') : 'NONE',
+        hasInvoice: anyInvoice,
+        paymentDueDate: effectiveDueDate,
+        status: statusVal,
+        notes: recNotes,
+        receiptIds: recSelectedReceiptIds,
+        paymentTermNotes: recPaymentTermNotes.trim() || undefined,
+        isBossAdvance: anyBossAdv,
+        invoiceSplits: normalizedSplits,
+      };
+    } else {
+      const isNoInv = !recHasInvoice || recTaxType === 'TAX_EXEMPT';
+      const isBossAdvFlag = Boolean(bossInvoicePolicy === 'ALLOW_BOSS_ADVANCE' && !isNoInv && recIsBossAdvance);
+      payload = {
+        reconciliationNumber: '',
+        companyId: recCompanyId,
+        vendorId: recTargetVendorId,
+        vendorName,
+        billingPeriod: recBillingPeriod,
+        inboundTotalAmount: recCalculations.inboundTotal,
+        discountAmount: recCalculations.discount,
+        taxType: recTaxType,
+        taxAmount: recCalculations.finalTax,
+        netPayableAmount: recCalculations.netPayable,
+        invoiceNumber: recInvoiceNumber.trim() || (recHasInvoice ? 'PENDING_NEXT' : 'NONE'),
+        hasInvoice: recHasInvoice,
+        paymentDueDate: effectiveDueDate,
+        status: statusVal,
+        notes: recNotes,
+        receiptIds: recSelectedReceiptIds,
+        paymentTermNotes: recPaymentTermNotes.trim() || undefined,
+        isBossAdvance: isBossAdvFlag,
+      };
+    }
 
     setIsSavingRec(true);
     try {
@@ -449,89 +574,17 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
           )}
 
           {/* 立帳歸屬法人與交辦出納條件 */}
-          <div className="bg-amber-50/40 p-4 rounded-xl border border-amber-200 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/60 pb-2">
-              <div className="flex items-center gap-2">
-                <Building2 className="w-4 h-4 text-amber-700" />
-                <span className="font-bold text-slate-800 text-xs">
-                  立帳歸屬法人與交辦出納條件（付款方式、銀行帳戶、支票號碼與到期日由出納放款時選填）
-                </span>
-              </div>
-              <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-white border border-amber-200 text-amber-900">
-                {isNoInvoiceMode
-                  ? '✓ 免用發票內帳（出納可選老闆私帳／現金）'
-                  : bossInvoicePolicy === 'ALLOW_BOSS_ADVANCE'
-                  ? '做法 2：以發票買受公司為主 + 可核可老闆代墊'
-                  : '做法 1：嚴格發票對應模式（僅限本法人帳戶或現金）'}
-              </span>
-            </div>
-
-            {!isNoInvoiceMode && bossInvoicePolicy === 'ALLOW_BOSS_ADVANCE' && (
-              <div className="bg-white/90 border border-amber-300 rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-                <label className="inline-flex items-center gap-2 text-xs font-bold text-amber-950 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={recIsBossAdvance}
-                    onChange={(e) => setRecIsBossAdvance(e.target.checked)}
-                    className="rounded border-amber-400 text-amber-600"
-                  />
-                  <span>特例：核可由老闆私帳代墊（股東往來 — 出納放款時將解鎖老闆私人帳戶／私帳支票）</span>
-                </label>
-                {recIsBossAdvance && (
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
-                    已標記為老闆代墊
-                  </span>
-                )}
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  買受／立帳法人公司 (Company) <span className="text-rose-500">*</span>
-                </label>
-                <select
-                  value={recCompanyId}
-                  onChange={(e) => setRecCompanyId(e.target.value)}
-                  className="w-full bg-white border border-slate-300 rounded-lg p-2 font-bold text-slate-800 outline-none"
-                >
-                  {companies.map(c => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} {c.taxId ? `(統編: ${c.taxId})` : ''}
-                    </option>
-                  ))}
-                </select>
-                <div className="text-[10px] text-slate-500 mt-1">
-                  依發票買受人或內帳歸屬公司設定，後續出納將僅能由此公司名下帳戶付款。
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  給出納之對帳／付款條件備註 (Notes for Cashier)
-                </label>
-                <input
-                  type="text"
-                  value={recPaymentTermNotes}
-                  onChange={(e) => setRecPaymentTermNotes(e.target.value)}
-                  placeholder="例: 月結30天 / 工地完工結算 / 急件請優先安排"
-                  className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-800 outline-none font-sans"
-                />
-                <div className="flex flex-wrap items-center gap-1 mt-1">
-                  {['月結30天', '依排程日開立期票', '工地現金結算'].map(preset => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => setRecPaymentTermNotes(preset)}
-                      className="px-2 py-0.5 bg-white border border-slate-200 hover:bg-slate-50 text-[10px] rounded text-slate-600 font-medium cursor-pointer"
-                    >
-                      {preset}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
+          <ApReconciliationCompanySection
+            isNoInvoiceMode={isNoInvoiceMode}
+            bossInvoicePolicy={bossInvoicePolicy}
+            isBossAdvance={recIsBossAdvance}
+            onToggleBossAdvance={setRecIsBossAdvance}
+            companyId={recCompanyId}
+            onChangeCompanyId={setRecCompanyId}
+            companies={companies}
+            paymentTermNotes={recPaymentTermNotes}
+            onChangePaymentTermNotes={setRecPaymentTermNotes}
+          />
 
           {/* 勾稽進貨單清單 */}
           <ApReconciliationReceiptsSelector
@@ -544,6 +597,7 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
             selectedMismatchedCount={selectedMismatched.length}
             selectedBuyerCompName={selectedBuyerComp?.shortName || selectedBuyerComp?.name || ''}
             companies={companies}
+            canEditAccounting={canEditAccounting}
             onChangeFilter={setRecReceiptCompanyFilter}
             onToggleSelect={(id) =>
               setRecSelectedReceiptIds(prev =>
@@ -557,10 +611,11 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
                 prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
               )
             }
+            onOpenSplitReceipt={onOpenSplitReceipt}
           />
 
-          {/* 折讓抹零與發票輸入 (粉紅折讓防呆) */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {/* 廠商折讓抹零 (單憑證／多發票通用) */}
+          <div className={`grid grid-cols-1 ${multiSplitMode ? '' : 'md:grid-cols-3'} gap-3`}>
             <div className="bg-rose-50/50 p-3 rounded-xl border border-rose-200">
               <label className="block text-[11px] font-bold text-rose-800 mb-1">
                 廠商折讓扣款 / 尾數抹零 (粉紅減項)
@@ -581,65 +636,40 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
               </span>
             </div>
 
-            <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-[11px] font-bold text-slate-700">發票字軌號碼</label>
-                <label className="flex items-center gap-1 text-[11px] text-slate-500 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={!recHasInvoice}
-                    onChange={(e) => setRecHasInvoice(!e.target.checked)}
-                  />
-                  <span>免用發票 / 無發票</span>
-                </label>
-              </div>
-              <input
-                type="text"
-                disabled={!recHasInvoice}
-                value={recInvoiceNumber}
-                onChange={(e) => setRecInvoiceNumber(e.target.value.toUpperCase())}
-                placeholder={recHasInvoice ? '例如: TC-88992211' : '免用統一發票'}
-                className="w-full bg-white border border-slate-300 rounded-lg p-2 font-mono font-bold text-slate-800 outline-none disabled:bg-slate-100 disabled:text-slate-400"
+            {!multiSplitMode && (
+              <ApSingleVoucherFields
+                hasInvoice={recHasInvoice}
+                onChangeHasInvoice={setRecHasInvoice}
+                invoiceNumber={recInvoiceNumber}
+                onChangeInvoiceNumber={setRecInvoiceNumber}
+                taxType={recTaxType}
+                manualTax={recManualTax}
+                onChangeManualTax={setRecManualTax}
+                taxRatePct={taxRatePct}
+                taxTolerance={taxTolerance}
+                autoTax={recCalculations.autoTax}
+                finalTax={recCalculations.finalTax}
+                taxDiff={recCalculations.taxDiff}
+                isTaxToleranceValid={recCalculations.isTaxToleranceValid}
               />
-              <span className="text-[10px] text-slate-400 mt-1 block">
-                {recHasInvoice ? '台灣發票字軌 (英文2碼 + 8碼數字)' : '若當期未取具發票，標記為下期補票'}
-              </span>
-            </div>
-
-            <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-[11px] font-bold text-slate-700">
-                  發票手動稅額 (容差 ±{taxTolerance} 元)
-                </label>
-                {recManualTax.trim() !== '' && recTaxType !== 'TAX_EXEMPT' && (
-                  <button
-                    type="button"
-                    onClick={() => setRecManualTax('')}
-                    className="text-[10px] font-bold text-indigo-600 hover:underline cursor-pointer"
-                  >
-                    重設為試算稅額
-                  </button>
-                )}
-              </div>
-              <input
-                type="number"
-                disabled={recTaxType === 'TAX_EXEMPT'}
-                value={recTaxType === 'TAX_EXEMPT' ? '0' : recManualTax}
-                onChange={(e) => setRecManualTax(e.target.value)}
-                placeholder={`系統試算 (${taxRatePct}%): NT$ ${recCalculations.autoTax}`}
-                className={`w-full bg-white border rounded-lg p-2 font-mono font-bold outline-none disabled:bg-slate-100 disabled:text-slate-400 ${
-                  !recCalculations.isTaxToleranceValid ? 'border-rose-500 text-rose-600 ring-1 ring-rose-500' : 'border-slate-300 text-slate-800'
-                }`}
-              />
-              <span className={`text-[10px] mt-1 block ${!recCalculations.isTaxToleranceValid ? 'text-rose-600 font-bold' : 'text-slate-400'}`}>
-                {recTaxType === 'TAX_EXEMPT'
-                  ? '免稅 / 免用發票模式：營業稅固定為 NT$ 0'
-                  : !recCalculations.isTaxToleranceValid
-                  ? `⚠️ 差異 NT$ ${recCalculations.taxDiff} 超出全域容差 ±${taxTolerance} 元！`
-                  : `系統試算 NT$ ${recCalculations.autoTax} · 實際採用 NT$ ${recCalculations.finalTax}`}
-              </span>
-            </div>
+            )}
           </div>
+
+          {/* 多張發票／跨法人／混合現金拆帳模式 */}
+          <ApInvoiceSplitsSection
+            multiSplitMode={multiSplitMode}
+            onToggleMultiSplitMode={handleToggleMultiSplitMode}
+            splits={invoiceSplitsDraft}
+            onChangeSplits={setInvoiceSplitsDraft}
+            baseNetAmount={baseNetForSplits}
+            defaultCompanyId={recCompanyId}
+            defaultInvoiceDate={formatLocalYmd(new Date())}
+            companies={companies}
+            taxRate={taxRate}
+            taxRatePct={taxRatePct}
+            taxTolerance={taxTolerance}
+            bossInvoicePolicy={bossInvoicePolicy}
+          />
 
           {/* 對帳計算結果卡片 */}
           <div className="bg-indigo-50/60 p-4 rounded-xl border border-indigo-200 flex flex-wrap items-center justify-between gap-4">
@@ -648,7 +678,9 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
                 本期對帳結算 (送交出納之確定金額與稅額)
               </div>
               <div className="text-xs text-indigo-700 mt-0.5">
-                {recTaxType === 'TAX_EXCLUSIVE'
+                {multiSplitMode
+                  ? `多筆拆帳 (${invoiceSplitsDraft.length} 筆憑證／現金) · 未稅淨額 NT$ ${baseNetForSplits.toLocaleString()} + 營業稅合計 NT$ ${splitEval.splitsTaxSum.toLocaleString()}`
+                  : recTaxType === 'TAX_EXCLUSIVE'
                   ? `未稅進貨 NT$ ${recCalculations.inboundTotal.toLocaleString()} - 折讓 NT$ ${recCalculations.discount.toLocaleString()} + 營業稅 NT$ ${recCalculations.finalTax.toLocaleString()}`
                   : recTaxType === 'TAX_INCLUSIVE'
                   ? `未稅銷售額 NT$ ${recCalculations.netExclusiveAmount.toLocaleString()} + 營業稅 NT$ ${recCalculations.finalTax.toLocaleString()} = 含稅總額 NT$ ${recCalculations.netPayable.toLocaleString()}（原額 ${recCalculations.inboundTotal.toLocaleString()} - 折讓 ${recCalculations.discount.toLocaleString()}）`
@@ -658,10 +690,10 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
 
             <div className="text-right">
               <div className="text-[11px] text-slate-500">
-                核定營業稅：NT$ {recCalculations.finalTax.toLocaleString()} · 本期應付淨額
+                核定營業稅：NT$ {(multiSplitMode ? splitEval.splitsTaxSum : recCalculations.finalTax).toLocaleString()} · 本期應付淨額
               </div>
               <div className="text-2xl font-mono font-black text-indigo-700">
-                NT$ {recCalculations.netPayable.toLocaleString()}
+                NT$ {(multiSplitMode ? splitEval.splitsGrandTotal : recCalculations.netPayable).toLocaleString()}
               </div>
             </div>
           </div>
@@ -684,7 +716,7 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
               {isSavingRec ? '處理中...' : '存為草稿 (暫存)'}
             </button>
             <button
-              disabled={isSavingRec || !recCalculations.isTaxToleranceValid}
+              disabled={isSavingRec || (multiSplitMode ? !splitEval.isAllValid : !recCalculations.isTaxToleranceValid)}
               onClick={() => handleSave(true, false)}
               className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold transition-colors cursor-pointer text-xs shadow-2xs disabled:bg-slate-300 disabled:cursor-not-allowed"
             >
@@ -692,7 +724,7 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
             </button>
             {canEditCashier && (
               <button
-                disabled={isSavingRec || !recCalculations.isTaxToleranceValid}
+                disabled={isSavingRec || (multiSplitMode ? !splitEval.isAllValid : !recCalculations.isTaxToleranceValid)}
                 onClick={() => handleSave(true, true)}
                 className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold transition-colors cursor-pointer text-xs shadow-2xs disabled:bg-slate-300 disabled:cursor-not-allowed inline-flex items-center gap-1"
                 title="一人兼任快捷鍵：核准立帳後直接開啟出納付款單選擇付款方式"

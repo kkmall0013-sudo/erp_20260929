@@ -10,6 +10,7 @@ import {
   Paperclip,
   ChevronLeft,
   ChevronRight,
+  Scissors,
 } from 'lucide-react';
 import { InboundReceipt } from '../../types/erp';
 import { PrintDocumentModal } from '../widgets/PrintDocumentModal';
@@ -28,6 +29,7 @@ export interface InboundReceiptDetailModalProps {
   onClosePrint: () => void;
   onEditFromDetail: (receipt: InboundReceipt) => void;
   onPrintFromDetail: (receipt: InboundReceipt) => void;
+  onSplitFromDetail?: (receipt: InboundReceipt) => void;
 }
 
 export const InboundReceiptDetailModal: React.FC<InboundReceiptDetailModalProps> = ({
@@ -44,6 +46,7 @@ export const InboundReceiptDetailModal: React.FC<InboundReceiptDetailModalProps>
   onClosePrint,
   onEditFromDetail,
   onPrintFromDetail,
+  onSplitFromDetail,
 }) => {
   if (!selectedReceipt) return null;
 
@@ -62,6 +65,11 @@ export const InboundReceiptDetailModal: React.FC<InboundReceiptDetailModalProps>
                 <span className="font-mono text-xs text-indigo-300 bg-indigo-900/50 px-2 py-0.5 rounded border border-indigo-700/50">
                   {selectedReceipt.receiptNumber}
                 </span>
+                {selectedReceipt.parentReceiptNumber && (
+                  <span className="text-[11px] bg-amber-500/20 text-amber-200 px-2 py-0.5 rounded border border-amber-400/40 font-mono">
+                    拆自 {selectedReceipt.parentReceiptNumber}
+                  </span>
+                )}
               </div>
               <button
                 type="button"
@@ -225,7 +233,23 @@ export const InboundReceiptDetailModal: React.FC<InboundReceiptDetailModalProps>
               </div>
 
               <div className="flex items-center gap-2">
-                {/* 詳情內直接修改按鈕 */}
+                {/* 詳情內直接修改 / 拆單按鈕 */}
+                {canWrite &&
+                  selectedReceipt.status !== 'VOIDED' &&
+                  selectedReceipt.billingStatus === 'PENDING_BILLING' &&
+                  (selectedReceipt.items?.length || 0) > 1 &&
+                  onSplitFromDetail && (
+                    <button
+                      type="button"
+                      onClick={() => onSplitFromDetail(selectedReceipt)}
+                      className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-xs"
+                      title="將指定明細項目拆出至獨立子單"
+                    >
+                      <Scissors className="w-3.5 h-3.5" />
+                      <span>明細拆單</span>
+                    </button>
+                  )}
+
                 {canWrite && selectedReceipt.billingStatus !== 'BILLED' && (
                   <button
                     type="button"

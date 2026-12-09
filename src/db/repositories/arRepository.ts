@@ -83,7 +83,8 @@ export function getAllArCollections(): ArCollectionRecord[] {
       SELECT id, arId, arNumber, companyId, collectionMethod, bankAccountId, bankAccountName,
              amount, feeAmount, COALESCE(overpaymentAmount, 0), netReceivedAmount,
              checkNumber, checkDueDate, drawerBank,
-             receivedDate, suspenseId, status, notes, createdBy, createdAt
+             receivedDate, suspenseId, status, notes, createdBy, createdAt,
+             checkIssueDate, drawerBranch, drawerAccountNumber, payeeName, isCrossed, isNonNegotiable
       FROM fin_ar_collections
       ORDER BY receivedDate DESC, createdAt DESC;
     `);
@@ -109,6 +110,12 @@ export function getAllArCollections(): ArCollectionRecord[] {
       notes: v[17] ? String(v[17]) : undefined,
       createdBy: v[18] ? String(v[18]) : undefined,
       createdAt: String(v[19]),
+      checkIssueDate: v[20] ? String(v[20]) : undefined,
+      drawerBranch: v[21] ? String(v[21]) : undefined,
+      drawerAccountNumber: v[22] ? String(v[22]) : undefined,
+      payeeName: v[23] ? String(v[23]) : undefined,
+      isCrossed: v[24] === null || v[24] === undefined ? undefined : Boolean(Number(v[24])),
+      isNonNegotiable: v[25] === null || v[25] === undefined ? undefined : Boolean(Number(v[25])),
     }));
   } catch (_) {
     return [];
@@ -520,8 +527,23 @@ export function collectAccountsReceivable(
     overpaymentHandling?: 'TO_PROJECT_ADVANCE' | 'TO_SUSPENSE' | 'DIRECT_OVERPAY'; // 溢收直入案場預收 / 轉暫收池 / 直接認列
     receivedDate: string;
     checkNumber?: string;
+    checkIssueDate?: string;
     checkDueDate?: string;
+    drawerBankCode?: string;
     drawerBank?: string;
+    drawerBranch?: string;
+    drawerAccountNumber?: string;
+    payeeName?: string;
+    isCrossed?: boolean;
+    isNonNegotiable?: boolean;
+    chequeFiles?: {
+      id: string;
+      name: string;
+      dataUrl: string;
+      fileType: 'IMAGE' | 'PDF';
+      sizeBytes?: number;
+      uploadedAt: string;
+    }[];
     notes?: string;
   },
   operatorName: string = 'B出納'
@@ -604,23 +626,34 @@ export function collectAccountsReceivable(
   if (payload.collectionMethod === 'CHECK') {
     checkNoClean = (payload.checkNumber || '').trim();
     if (!checkNoClean) throw new Error('收取業主支票必須填入支票號碼');
+    const issueDate = payload.checkIssueDate || payload.receivedDate;
     const dueDate = payload.checkDueDate || payload.receivedDate;
     colStatus = 'PENDING_CLEARANCE';
+    const drawerBankCombined = [payload.drawerBank?.trim(), payload.drawerBranch?.trim()].filter(Boolean).join(' ') || bankAccName;
+    const filesJson = payload.chequeFiles && payload.chequeFiles.length > 0 ? `'${JSON.stringify(payload.chequeFiles).replace(/'/g, "''")}'` : 'NULL';
+    const crossedVal = payload.isCrossed === false ? 0 : 1;
+    const nonNegVal = payload.isNonNegotiable === false ? 0 : 1;
 
     const chkId = `CHK-AR-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     dbInstance.run(`
       INSERT INTO bank_checks (
         id, checkNumber, type, companyId, counterpartyName, amount,
         issueDate, dueDate, bankName, drawerBank, paymentId,
-        expectedClearanceDate, status, notes, reconciledArId
+        expectedClearanceDate, status, notes, reconciledArId,
+        bankCode, branchName, accountNumber, payeeName, isCrossed, isNonNegotiable, chequeFiles
       ) VALUES (
         '${chkId}', '${checkNoClean.replace(/'/g, "''")}', 'RECEIVABLE',
         '${arCompanyId}', '${customerName.replace(/'/g, "''")}', ${netReceived},
-        '${payload.receivedDate}', '${dueDate}',
-        '${bankAccName.replace(/'/g, "''")}',
-        ${payload.drawerBank ? `'${payload.drawerBank.replace(/'/g, "''")}'` : 'NULL'},
+        '${issueDate}', '${dueDate}',
+        '${(payload.drawerBank?.trim() || bankAccName).replace(/'/g, "''")}',
+        '${drawerBankCombined.replace(/'/g, "''")}',
         '${colId}', '${dueDate}', 'ISSUED',
-        '業主應收單 [${arNumber}] 收受支票 (待兌現入帳)', '${payload.arId}'
+        '業主應收單 [${arNumber}] 收受支票 (待兌現入帳)', '${payload.arId}',
+        ${payload.drawerBankCode ? `'${payload.drawerBankCode.replace(/'/g, "''")}'` : 'NULL'},
+        ${payload.drawerBranch ? `'${payload.drawerBranch.trim().replace(/'/g, "''")}'` : 'NULL'},
+        ${payload.drawerAccountNumber ? `'${payload.drawerAccountNumber.trim().replace(/'/g, "''")}'` : 'NULL'},
+        ${payload.payeeName ? `'${payload.payeeName.trim().replace(/'/g, "''")}'` : `'本公司'`},
+        ${crossedVal}, ${nonNegVal}, ${filesJson}
       );
     `);
   } else {
@@ -683,17 +716,24 @@ export function collectAccountsReceivable(
     INSERT INTO fin_ar_collections (
       id, arId, arNumber, companyId, collectionMethod, bankAccountId, bankAccountName,
       amount, feeAmount, overpaymentAmount, netReceivedAmount, checkNumber, checkDueDate, drawerBank,
-      receivedDate, status, notes, createdBy, createdAt
+      receivedDate, status, notes, createdBy, createdAt,
+      checkIssueDate, drawerBranch, drawerAccountNumber, payeeName, isCrossed, isNonNegotiable
     ) VALUES (
       '${colId}', '${payload.arId}', '${arNumber}', '${arCompanyId}',
       '${payload.collectionMethod}', '${payload.bankAccountId}', '${bankAccName.replace(/'/g, "''")}',
       ${payload.amount}, ${feeAmt}, ${overpayAmt}, ${netReceived},
       ${checkNoClean ? `'${checkNoClean.replace(/'/g, "''")}'` : 'NULL'},
       ${payload.checkDueDate ? `'${payload.checkDueDate}'` : 'NULL'},
-      ${payload.drawerBank ? `'${payload.drawerBank.replace(/'/g, "''")}'` : 'NULL'},
+      ${payload.drawerBank ? `'${payload.drawerBank.trim().replace(/'/g, "''")}'` : 'NULL'},
       '${payload.receivedDate}', '${colStatus}',
       ${finalColNotes ? `'${finalColNotes.replace(/'/g, "''")}'` : 'NULL'},
-      '${operatorName.replace(/'/g, "''")}', '${now}'
+      '${operatorName.replace(/'/g, "''")}', '${now}',
+      ${payload.checkIssueDate ? `'${payload.checkIssueDate}'` : 'NULL'},
+      ${payload.drawerBranch ? `'${payload.drawerBranch.trim().replace(/'/g, "''")}'` : 'NULL'},
+      ${payload.drawerAccountNumber ? `'${payload.drawerAccountNumber.trim().replace(/'/g, "''")}'` : 'NULL'},
+      ${payload.payeeName ? `'${payload.payeeName.trim().replace(/'/g, "''")}'` : 'NULL'},
+      ${payload.isCrossed === false ? 0 : 1},
+      ${payload.isNonNegotiable === false ? 0 : 1}
     );
   `);
 

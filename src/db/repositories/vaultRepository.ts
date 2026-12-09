@@ -5,13 +5,20 @@ import { logAudit } from './auditRepository';
 // ============================================================================
 // 🏛️ 附件管理服務 (SystemFile & ExternalFolderLink Service - Phase 9)
 // ============================================================================
+function ensureFileDataColumn(dbInstance: any): void {
+  try {
+    dbInstance.run(`ALTER TABLE system_files ADD COLUMN fileData TEXT;`);
+  } catch (_) {}
+}
+
 export function getAllSystemFiles(includeDeleted: boolean = false): SystemFile[] {
   const dbInstance = getDbInstance();
   if (!dbInstance) return [];
+  ensureFileDataColumn(dbInstance);
   try {
     const where = includeDeleted ? '' : 'WHERE isDeleted = 0';
     const res = dbInstance.exec(`
-      SELECT id, targetTable, targetId, fileName, originalName, savedName, fileSizeBytes, mimeType, fileCategory, storagePath, isEncrypted, fileHash, companyId, uploadTime, parentFileId, isObsolete, status, isDeleted, version, createdAt, updatedAt
+      SELECT id, targetTable, targetId, fileName, originalName, savedName, fileSizeBytes, mimeType, fileCategory, storagePath, fileData, isEncrypted, fileHash, companyId, uploadTime, parentFileId, isObsolete, status, isDeleted, version, createdAt, updatedAt
       FROM system_files
       ${where}
       ORDER BY uploadTime DESC;
@@ -28,17 +35,18 @@ export function getAllSystemFiles(includeDeleted: boolean = false): SystemFile[]
       mimeType: String(v[7] || ''),
       fileCategory: String(v[8] || ''),
       storagePath: String(v[9] || ''),
-      isEncrypted: Number(v[10]) === 1,
-      fileHash: String(v[11] || ''),
-      companyId: v[12] ? String(v[12]) : undefined,
-      uploadTime: String(v[13] || ''),
-      parentFileId: v[14] ? String(v[14]) : undefined,
-      isObsolete: Number(v[15]) === 1,
-      status: (String(v[16] || 'NORMAL')) as 'NORMAL' | 'MISSING',
-      isDeleted: Number(v[17]) === 1,
-      version: Number(v[18] || 1),
-      createdAt: v[19] ? String(v[19]) : undefined,
-      updatedAt: v[20] ? String(v[20]) : undefined
+      fileData: v[10] ? String(v[10]) : undefined,
+      isEncrypted: Number(v[11]) === 1,
+      fileHash: String(v[12] || ''),
+      companyId: v[13] ? String(v[13]) : undefined,
+      uploadTime: String(v[14] || ''),
+      parentFileId: v[15] ? String(v[15]) : undefined,
+      isObsolete: Number(v[16]) === 1,
+      status: (String(v[17] || 'NORMAL')) as 'NORMAL' | 'MISSING',
+      isDeleted: Number(v[18]) === 1,
+      version: Number(v[19] || 1),
+      createdAt: v[20] ? String(v[20]) : undefined,
+      updatedAt: v[21] ? String(v[21]) : undefined
     }));
   } catch (e) {
     return [];
@@ -48,9 +56,10 @@ export function getAllSystemFiles(includeDeleted: boolean = false): SystemFile[]
 export function getSystemFilesByTarget(targetTable: string, targetId: string): SystemFile[] {
   const dbInstance = getDbInstance();
   if (!dbInstance) return [];
+  ensureFileDataColumn(dbInstance);
   try {
     const res = dbInstance.exec(`
-      SELECT id, targetTable, targetId, fileName, originalName, savedName, fileSizeBytes, mimeType, fileCategory, storagePath, isEncrypted, fileHash, companyId, uploadTime, parentFileId, isObsolete, status, isDeleted, version, createdAt, updatedAt
+      SELECT id, targetTable, targetId, fileName, originalName, savedName, fileSizeBytes, mimeType, fileCategory, storagePath, fileData, isEncrypted, fileHash, companyId, uploadTime, parentFileId, isObsolete, status, isDeleted, version, createdAt, updatedAt
       FROM system_files
       WHERE targetTable = '${targetTable.replace(/'/g, "''")}' AND targetId = '${targetId.replace(/'/g, "''")}' AND isDeleted = 0
       ORDER BY uploadTime DESC;
@@ -67,17 +76,18 @@ export function getSystemFilesByTarget(targetTable: string, targetId: string): S
       mimeType: String(v[7] || ''),
       fileCategory: String(v[8] || ''),
       storagePath: String(v[9] || ''),
-      isEncrypted: Number(v[10]) === 1,
-      fileHash: String(v[11] || ''),
-      companyId: v[12] ? String(v[12]) : undefined,
-      uploadTime: String(v[13] || ''),
-      parentFileId: v[14] ? String(v[14]) : undefined,
-      isObsolete: Number(v[15]) === 1,
-      status: (String(v[16] || 'NORMAL')) as 'NORMAL' | 'MISSING',
-      isDeleted: Number(v[17]) === 1,
-      version: Number(v[18] || 1),
-      createdAt: v[19] ? String(v[19]) : undefined,
-      updatedAt: v[20] ? String(v[20]) : undefined
+      fileData: v[10] ? String(v[10]) : undefined,
+      isEncrypted: Number(v[11]) === 1,
+      fileHash: String(v[12] || ''),
+      companyId: v[13] ? String(v[13]) : undefined,
+      uploadTime: String(v[14] || ''),
+      parentFileId: v[15] ? String(v[15]) : undefined,
+      isObsolete: Number(v[16]) === 1,
+      status: (String(v[17] || 'NORMAL')) as 'NORMAL' | 'MISSING',
+      isDeleted: Number(v[18]) === 1,
+      version: Number(v[19] || 1),
+      createdAt: v[20] ? String(v[20]) : undefined,
+      updatedAt: v[21] ? String(v[21]) : undefined
     }));
   } catch (e) {
     return [];
@@ -90,6 +100,8 @@ export function saveSystemFileRecord(
 ): SystemFile {
   const dbInstance = getDbInstance();
   if (!dbInstance) throw new Error('資料庫尚未初始化');
+  ensureFileDataColumn(dbInstance);
+
   const now = new Date().toISOString();
   const id = file.id || `FILE-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
   const isEncryptedInt = file.isEncrypted ? 1 : 0;
@@ -98,33 +110,62 @@ export function saveSystemFileRecord(
   const fileSizeBytes = file.fileSizeBytes || 1024;
   const mimeType = file.mimeType || 'application/octet-stream';
   const fileCategory = file.fileCategory || '一般憑證';
-  const parentFileIdVal = file.parentFileId ? `'${file.parentFileId}'` : 'NULL';
   const isObsoleteInt = file.isObsolete ? 1 : 0;
   const statusVal = file.status || 'NORMAL';
   const isDeletedInt = file.isDeleted ? 1 : 0;
+  const uploadTime = file.uploadTime || now;
 
   if (file.parentFileId) {
-    dbInstance.run(`
-      UPDATE system_files
-      SET isObsolete = 1, updatedAt = '${now}'
-      WHERE id = '${file.parentFileId}';
-    `);
+    dbInstance.run(
+      `UPDATE system_files SET isObsolete = 1, updatedAt = ? WHERE id = ?;`,
+      [now, file.parentFileId]
+    );
   }
 
-  dbInstance.run(`
-    INSERT INTO system_files (id, targetTable, targetId, fileName, originalName, savedName, fileSizeBytes, mimeType, fileCategory, storagePath, isEncrypted, fileHash, companyId, uploadTime, parentFileId, isObsolete, status, isDeleted, version, createdAt, updatedAt)
-    VALUES ('${id}', '${file.targetTable}', '${file.targetId}', '${file.fileName.replace(/'/g, "''")}', '${(file.originalName || file.fileName).replace(/'/g, "''")}', '${id}', ${fileSizeBytes}, '${mimeType}', '${fileCategory}', '${storagePath}', ${isEncryptedInt}, '${fileHash}', ${file.companyId ? `'${file.companyId}'` : 'NULL'}, '${file.uploadTime || now}', ${parentFileIdVal}, ${isObsoleteInt}, '${statusVal}', ${isDeletedInt}, 1, '${now}', '${now}')
-    ON CONFLICT(id) DO UPDATE SET
-      fileName = '${file.fileName.replace(/'/g, "''")}',
-      storagePath = '${storagePath}',
-      isEncrypted = ${isEncryptedInt},
-      fileHash = '${fileHash}',
-      isObsolete = ${isObsoleteInt},
-      status = '${statusVal}',
-      isDeleted = ${isDeletedInt},
-      version = version + 1,
-      updatedAt = '${now}';
-  `);
+  dbInstance.run(
+    `
+      INSERT INTO system_files (id, targetTable, targetId, fileName, originalName, savedName, fileSizeBytes, mimeType, fileCategory, storagePath, fileData, isEncrypted, fileHash, companyId, uploadTime, parentFileId, isObsolete, status, isDeleted, version, createdAt, updatedAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        fileName = excluded.fileName,
+        originalName = excluded.originalName,
+        fileSizeBytes = excluded.fileSizeBytes,
+        mimeType = excluded.mimeType,
+        fileCategory = excluded.fileCategory,
+        storagePath = excluded.storagePath,
+        fileData = COALESCE(excluded.fileData, system_files.fileData),
+        isEncrypted = excluded.isEncrypted,
+        fileHash = excluded.fileHash,
+        isObsolete = excluded.isObsolete,
+        status = excluded.status,
+        isDeleted = excluded.isDeleted,
+        version = version + 1,
+        updatedAt = excluded.updatedAt;
+    `,
+    [
+      id,
+      file.targetTable,
+      file.targetId,
+      file.fileName,
+      file.originalName || file.fileName,
+      id,
+      fileSizeBytes,
+      mimeType,
+      fileCategory,
+      storagePath,
+      file.fileData ?? null,
+      isEncryptedInt,
+      fileHash,
+      file.companyId ?? null,
+      uploadTime,
+      file.parentFileId ?? null,
+      isObsoleteInt,
+      statusVal,
+      isDeletedInt,
+      now,
+      now
+    ]
+  );
 
   logAudit(
     dbInstance,
@@ -159,16 +200,60 @@ export function saveSystemFileRecord(
     mimeType,
     fileCategory,
     storagePath,
+    fileData: file.fileData,
     isEncrypted: Boolean(file.isEncrypted),
     fileHash,
     companyId: file.companyId,
-    uploadTime: file.uploadTime || now,
+    uploadTime,
     parentFileId: file.parentFileId,
     isObsolete: Boolean(file.isObsolete),
     status: statusVal,
     isDeleted: Boolean(file.isDeleted),
     version: 1,
     createdAt: now,
+    updatedAt: now
+  };
+}
+
+// 修改已上傳附件的憑證分類與檔名
+export function updateSystemFileMetadata(
+  fileId: string,
+  updates: { fileCategory?: string; fileName?: string },
+  operatorName: string = '系統操作員'
+): SystemFile | null {
+  const dbInstance = getDbInstance();
+  if (!dbInstance) return null;
+  const current = getAllSystemFiles(true).find(f => f.id === fileId);
+  if (!current) return null;
+
+  const nextCategory = (updates.fileCategory ?? current.fileCategory).trim() || current.fileCategory;
+  const nextName = (updates.fileName ?? current.fileName).trim() || current.fileName;
+  const now = new Date().toISOString();
+
+  dbInstance.run(
+    `UPDATE system_files SET fileCategory = ?, fileName = ?, version = version + 1, updatedAt = ? WHERE id = ?;`,
+    [nextCategory, nextName, now, fileId]
+  );
+
+  logAudit(
+    dbInstance,
+    operatorName,
+    '修改附件分類',
+    '無紙化金庫',
+    nextName,
+    { 憑證分類: current.fileCategory, 檔案名稱: current.fileName },
+    { 憑證分類: nextCategory, 檔案名稱: nextName },
+    operatorName
+  );
+
+  saveDatabaseSnapshot();
+  notifyListeners();
+
+  return {
+    ...current,
+    fileCategory: nextCategory,
+    fileName: nextName,
+    version: (current.version || 1) + 1,
     updatedAt: now
   };
 }

@@ -2,6 +2,7 @@
 // 🏛️ 案場詳情與預計協力廠商對帳追蹤彈窗
 
 import React, { useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Briefcase,
@@ -13,11 +14,14 @@ import {
   MapPin,
   Package,
   PackageCheck,
+  Shield,
   X,
 } from 'lucide-react';
 import { Company, Project, ProjectSite } from '../../types/erp';
+import { useAuth } from '../../context/AuthContext';
 import {
   getAllInboundReceipts,
+  getAppConfigMap,
   getProjectBudgetPartners,
   getProjectPartnerBillingSummary,
 } from '../../db/sqlite';
@@ -26,7 +30,7 @@ interface ProjectDetailModalProps {
   project: Project;
   site: ProjectSite | null;
   companies: Company[];
-  onEdit: () => void;
+  onEdit?: () => void;
   onClose: () => void;
   onOpenCustomerStatement?: () => void;
   onDrillVendor: (
@@ -36,6 +40,7 @@ interface ProjectDetailModalProps {
     workScope?: string,
     estimatedAmount?: number
   ) => void;
+  zIndexClass?: string;
 }
 
 export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
@@ -46,7 +51,26 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
   onClose,
   onOpenCustomerStatement,
   onDrillVendor,
+  zIndexClass = 'z-50',
 }) => {
+  const { isSuperadmin, isBoss, can } = useAuth();
+  const canEditThisProject =
+    Boolean(onEdit) && (isSuperadmin || isBoss || can('PROJECTS', 'write', project.companyId));
+  const canViewProjectFinancials =
+    isSuperadmin ||
+    isBoss ||
+    can('FINANCE_AP', 'read') ||
+    can('FINANCE_AR', 'read') ||
+    can('QUOTATIONS', 'read');
+  const canViewInboundMoney = useMemo(() => {
+    if (isSuperadmin || isBoss || can('FINANCE_AP', 'read')) return true;
+    try {
+      return getAppConfigMap().APP_ENG_VIEW_INBOUND_AMOUNT === 'true';
+    } catch {
+      return false;
+    }
+  }, [isSuperadmin, isBoss, can]);
+
   const inboundReceipts = useMemo(() => {
     try {
       return getAllInboundReceipts({ projectId: project.id });
@@ -96,9 +120,15 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
   const comp = companies.find(c => c.id === project.companyId);
   const compName = comp ? comp.name : (project.companyId ? project.companyId : '尚未確定（待請款簽約時決定）');
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden my-auto">
+  return createPortal(
+    <div
+      onClick={onClose}
+      className={`fixed inset-0 ${zIndexClass} flex items-center justify-center bg-black/45 backdrop-blur-xs p-4 overflow-y-auto`}
+    >
+      <div
+        onClick={e => e.stopPropagation()}
+        className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden my-auto"
+      >
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-xs">
@@ -136,7 +166,7 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            {onOpenCustomerStatement && (
+            {onOpenCustomerStatement && canViewProjectFinancials && (
               <button
                 type="button"
                 onClick={onOpenCustomerStatement}
@@ -146,16 +176,20 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                 <span>對客請款表</span>
               </button>
             )}
+            {canEditThisProject && (
+              <button
+                type="button"
+                onClick={onEdit}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 transition-colors cursor-pointer"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>修改資料</span>
+              </button>
+            )}
             <button
-              onClick={onEdit}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 transition-colors cursor-pointer"
-            >
-              <Edit3 className="w-3.5 h-3.5" />
-              <span>修改資料</span>
-            </button>
-            <button
+              type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200/50 transition-colors"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200/50 transition-colors cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -163,46 +197,59 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-6 space-y-6 text-xs">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-              <div className="text-[11px] text-slate-500">合約承攬總額</div>
-              <div className="text-base font-bold text-slate-900 font-mono mt-0.5">
-                NT$ {project.contractAmount.toLocaleString()}
+          {canViewProjectFinancials ? (
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                <div className="text-[11px] text-slate-500">合約承攬總額</div>
+                <div className="text-base font-bold text-slate-900 font-mono mt-0.5">
+                  NT$ {project.contractAmount.toLocaleString()}
+                </div>
+                <div className="text-[10px] text-slate-400 mt-1">含稅總承攬價</div>
               </div>
-              <div className="text-[10px] text-slate-400 mt-1">含稅總承攬價</div>
-            </div>
 
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-              <div className="text-[11px] text-slate-500">目標工程預算</div>
-              <div className="text-base font-bold text-slate-900 font-mono mt-0.5">
-                NT$ {project.budgetAmount.toLocaleString()}
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                <div className="text-[11px] text-slate-500">目標工程預算</div>
+                <div className="text-base font-bold text-slate-900 font-mono mt-0.5">
+                  NT$ {project.budgetAmount.toLocaleString()}
+                </div>
+                <div className="text-[10px] text-emerald-600 font-medium mt-1">
+                  預估毛利：NT$ {grossMargin.toLocaleString()} ({grossMarginRate}%)
+                </div>
               </div>
-              <div className="text-[10px] text-emerald-600 font-medium mt-1">
-                預估毛利：NT$ {grossMargin.toLocaleString()} ({grossMarginRate}%)
-              </div>
-            </div>
 
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-              <div className="text-[11px] text-slate-500">累計已發生成本</div>
-              <div className={`text-base font-bold font-mono mt-0.5 ${project.actualCost > project.budgetAmount ? 'text-rose-600' : 'text-slate-900'}`}>
-                NT$ {project.actualCost.toLocaleString()}
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                <div className="text-[11px] text-slate-500">累計已發生成本</div>
+                <div className={`text-base font-bold font-mono mt-0.5 ${project.actualCost > project.budgetAmount ? 'text-rose-600' : 'text-slate-900'}`}>
+                  NT$ {project.actualCost.toLocaleString()}
+                </div>
+                <div className="text-[10px] text-slate-400 mt-1">進料與工程累計支出</div>
               </div>
-              <div className="text-[10px] text-slate-400 mt-1">進料與工程累計支出</div>
-            </div>
 
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-              <div className="text-[11px] text-slate-500">預算執行率</div>
-              <div className="text-base font-bold text-indigo-700 font-mono mt-0.5">
-                {budgetUsagePct}%
-              </div>
-              <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden mt-1.5">
-                <div
-                  className={`h-full ${budgetUsagePct > 100 ? 'bg-rose-500' : budgetUsagePct > 80 ? 'bg-amber-500' : 'bg-indigo-600'}`}
-                  style={{ width: `${Math.min(100, budgetUsagePct)}%` }}
-                />
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                <div className="text-[11px] text-slate-500">預算執行率</div>
+                <div className="text-base font-bold text-indigo-700 font-mono mt-0.5">
+                  {budgetUsagePct}%
+                </div>
+                <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden mt-1.5">
+                  <div
+                    className={`h-full ${budgetUsagePct > 100 ? 'bg-rose-500' : budgetUsagePct > 80 ? 'bg-amber-500' : 'bg-indigo-600'}`}
+                    style={{ width: `${Math.min(100, budgetUsagePct)}%` }}
+                  />
+                </div>
               </div>
             </div>
-          </div>
+          ) : (
+            <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-slate-700 font-semibold">
+                <Shield className="w-4 h-4 text-indigo-600 shrink-0" />
+                <span>工程專責檢視模式（合約承攬價金、毛利與對帳金額已依職能權限遮蔽）</span>
+              </div>
+              <div className="flex items-center gap-3 text-[11px] text-slate-500 font-mono">
+                <span>協力廠商：{partnerBillingSummaries.length} 家</span>
+                <span>進料簽收：{inboundReceipts.length} 筆</span>
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
@@ -314,57 +361,66 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
               <div>
                 <div className="font-bold text-slate-800 flex items-center gap-1.5 text-sm">
                   <Briefcase className="w-4 h-4 text-indigo-600" />
-                  <span>預計協力廠商、進料與請款連動即時統計</span>
+                  <span>
+                    {canViewProjectFinancials
+                      ? '預計協力廠商、進料與請款連動即時統計'
+                      : '預計協力廠商與現場進料清冊'}
+                  </span>
                 </div>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  自動連動抓取該案場之進貨簽收單與計價單，即時計算「預估金額、已進貨金額、已計價請款、待請款差額與已支付金額」。
-                  點擊各廠商右側按鈕可穿透檢視僅屬於本案場的進料細項！
+                  {canViewProjectFinancials
+                    ? '自動連動抓取該案場之進貨簽收單與計價單，即時計算「預估金額、已進貨金額、已計價請款、待請款差額與已支付金額」。點擊各廠商右側按鈕可穿透檢視僅屬於本案場的進料細項！'
+                    : '呈現本案場預計配合工項廠商；點擊各廠商右側按鈕可調閱僅屬於本案場之現場點收品項。'}
                 </p>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                <span className="text-xs font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200">
-                  全案待請款差額：NT$ {aggregateTotals.pending.toLocaleString()}
-                </span>
-              </div>
+              {canViewProjectFinancials && (
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200">
+                    全案待請款差額：NT$ {aggregateTotals.pending.toLocaleString()}
+                  </span>
+                </div>
+              )}
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
-              <div className="text-center">
-                <div className="text-[10px] text-slate-500">預計發包合計 (A)</div>
-                <div className="font-mono font-bold text-slate-800 text-xs mt-0.5">
-                  NT$ {aggregateTotals.estimated.toLocaleString()}
+            {canViewProjectFinancials && (
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                <div className="text-center">
+                  <div className="text-[10px] text-slate-500">預計發包合計 (A)</div>
+                  <div className="font-mono font-bold text-slate-800 text-xs mt-0.5">
+                    NT$ {aggregateTotals.estimated.toLocaleString()}
+                  </div>
+                </div>
+                <div className="text-center">
+                  <div className="text-[10px] text-slate-500">累計已進貨簽收 (B)</div>
+                  <div className="font-mono font-bold text-indigo-700 text-xs mt-0.5">
+                    NT$ {aggregateTotals.inbound.toLocaleString()}
+                  </div>
+                </div>
+                <div className="text-center">
+                  <div className="text-[10px] text-slate-500">累計已計價請款 (C)</div>
+                  <div className="font-mono font-bold text-slate-800 text-xs mt-0.5">
+                    NT$ {aggregateTotals.billed.toLocaleString()}
+                  </div>
+                </div>
+                <div className="text-center bg-amber-100/50 rounded-lg py-0.5 border border-amber-200">
+                  <div className="text-[10px] text-amber-800 font-bold">⚠️ 待請款差額 (B-C)</div>
+                  <div className="font-mono font-bold text-amber-700 text-xs mt-0.5">
+                    NT$ {aggregateTotals.pending.toLocaleString()}
+                  </div>
+                </div>
+                <div className="text-center">
+                  <div className="text-[10px] text-slate-500">累計已支付出帳 (D)</div>
+                  <div className="font-mono font-bold text-emerald-700 text-xs mt-0.5">
+                    NT$ {aggregateTotals.paid.toLocaleString()}
+                  </div>
                 </div>
               </div>
-              <div className="text-center">
-                <div className="text-[10px] text-slate-500">累計已進貨簽收 (B)</div>
-                <div className="font-mono font-bold text-indigo-700 text-xs mt-0.5">
-                  NT$ {aggregateTotals.inbound.toLocaleString()}
-                </div>
-              </div>
-              <div className="text-center">
-                <div className="text-[10px] text-slate-500">累計已計價請款 (C)</div>
-                <div className="font-mono font-bold text-slate-800 text-xs mt-0.5">
-                  NT$ {aggregateTotals.billed.toLocaleString()}
-                </div>
-              </div>
-              <div className="text-center bg-amber-100/50 rounded-lg py-0.5 border border-amber-200">
-                <div className="text-[10px] text-amber-800 font-bold">⚠️ 待請款差額 (B-C)</div>
-                <div className="font-mono font-bold text-amber-700 text-xs mt-0.5">
-                  NT$ {aggregateTotals.pending.toLocaleString()}
-                </div>
-              </div>
-              <div className="text-center">
-                <div className="text-[10px] text-slate-500">累計已支付出帳 (D)</div>
-                <div className="font-mono font-bold text-emerald-700 text-xs mt-0.5">
-                  NT$ {aggregateTotals.paid.toLocaleString()}
-                </div>
-              </div>
-            </div>
+            )}
 
             {partnerBillingSummaries.length === 0 ? (
               <div className="py-6 text-center text-slate-400 text-xs bg-slate-50/50 rounded-lg border border-dashed border-slate-200">
-                此案場尚未設定預計協力廠商清冊。請點擊上方「修改資料」在第二區塊新增預計協力廠商與預算金額。
+                此案場尚未設定預計協力廠商清冊。
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -373,12 +429,18 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                     <tr className="bg-slate-100/80 text-slate-600 font-semibold border-b border-slate-200">
                       <th className="py-2.5 px-3">協力廠商全銜</th>
                       <th className="py-2.5 px-3">預計承攬工料</th>
-                      <th className="py-2.5 px-3 text-right">預估發包 (A)</th>
-                      <th className="py-2.5 px-3 text-right">累計已進貨 (B)</th>
-                      <th className="py-2.5 px-3 text-right">已計價請款 (C)</th>
-                      <th className="py-2.5 px-3 text-right bg-amber-50/60 font-bold text-amber-900">待請款差額 (B-C)</th>
-                      <th className="py-2.5 px-3 text-right">已支付金額 (D)</th>
-                      <th className="py-2.5 px-3 text-center">請款狀態</th>
+                      {canViewProjectFinancials ? (
+                        <>
+                          <th className="py-2.5 px-3 text-right">預估發包 (A)</th>
+                          <th className="py-2.5 px-3 text-right">累計已進貨 (B)</th>
+                          <th className="py-2.5 px-3 text-right">已計價請款 (C)</th>
+                          <th className="py-2.5 px-3 text-right bg-amber-50/60 font-bold text-amber-900">待請款差額 (B-C)</th>
+                          <th className="py-2.5 px-3 text-right">已支付金額 (D)</th>
+                          <th className="py-2.5 px-3 text-center">請款狀態</th>
+                        </>
+                      ) : (
+                        <th className="py-2.5 px-3 text-center">已進料單據數</th>
+                      )}
                       <th className="py-2.5 px-3 text-center">本案進貨穿透檢視</th>
                     </tr>
                   </thead>
@@ -397,44 +459,52 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                               {summary.workScope || '未指定'}
                             </span>
                           </td>
-                          <td className="py-2.5 px-3 text-right font-medium text-slate-700">
-                            NT$ {summary.estimatedAmount.toLocaleString()}
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-bold text-indigo-700">
-                            NT$ {summary.totalInboundAmount.toLocaleString()}
-                          </td>
-                          <td className="py-2.5 px-3 text-right text-slate-800">
-                            NT$ {summary.billedInboundAmount.toLocaleString()}
-                          </td>
-                          <td className="py-2.5 px-3 text-right bg-amber-50/40">
-                            {hasPending ? (
-                              <span className="font-bold text-amber-700">
-                                NT$ {summary.pendingBillingAmount.toLocaleString()}
-                              </span>
-                            ) : (
-                              <span className="text-slate-400">NT$ 0</span>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-3 text-right text-emerald-700 font-bold">
-                            NT$ {summary.totalPaidAmount.toLocaleString()}
-                          </td>
-                          <td className="py-2.5 px-3 text-center font-sans">
-                            {hasPending ? (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                                <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />
-                                <span>尚有未請款 (待請款)</span>
-                              </span>
-                            ) : isComplete ? (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
-                                <span>已全部請款完成</span>
-                              </span>
-                            ) : (
-                              <span className="px-2 py-0.5 rounded text-[10px] text-slate-400 bg-slate-100">
-                                尚未進貨
-                              </span>
-                            )}
-                          </td>
+                          {canViewProjectFinancials ? (
+                            <>
+                              <td className="py-2.5 px-3 text-right font-medium text-slate-700">
+                                NT$ {summary.estimatedAmount.toLocaleString()}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-bold text-indigo-700">
+                                NT$ {summary.totalInboundAmount.toLocaleString()}
+                              </td>
+                              <td className="py-2.5 px-3 text-right text-slate-800">
+                                NT$ {summary.billedInboundAmount.toLocaleString()}
+                              </td>
+                              <td className="py-2.5 px-3 text-right bg-amber-50/40">
+                                {hasPending ? (
+                                  <span className="font-bold text-amber-700">
+                                    NT$ {summary.pendingBillingAmount.toLocaleString()}
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-400">NT$ 0</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 text-right text-emerald-700 font-bold">
+                                NT$ {summary.totalPaidAmount.toLocaleString()}
+                              </td>
+                              <td className="py-2.5 px-3 text-center font-sans">
+                                {hasPending ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                                    <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />
+                                    <span>尚有未請款 (待請款)</span>
+                                  </span>
+                                ) : isComplete ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                    <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                                    <span>已全部請款完成</span>
+                                  </span>
+                                ) : (
+                                  <span className="px-2 py-0.5 rounded text-[10px] text-slate-400 bg-slate-100">
+                                    尚未進貨
+                                  </span>
+                                )}
+                              </td>
+                            </>
+                          ) : (
+                            <td className="py-2.5 px-3 text-center font-mono font-bold text-indigo-700">
+                              {summary.receiptCount} 筆
+                            </td>
+                          )}
                           <td className="py-2.5 px-3 text-center font-sans">
                             <button
                               type="button"
@@ -487,7 +557,7 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                       <th className="py-2 px-3">供應商</th>
                       <th className="py-2 px-3">簽收日期</th>
                       <th className="py-2 px-3">簽收人</th>
-                      <th className="py-2 px-3 text-right">進料金額</th>
+                      {canViewInboundMoney && <th className="py-2 px-3 text-right">進料金額</th>}
                       <th className="py-2 px-3 text-center">過帳狀態</th>
                     </tr>
                   </thead>
@@ -498,9 +568,11 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                         <td className="py-2 px-3 font-sans text-slate-800">{rec.vendorNameSnapshot}</td>
                         <td className="py-2 px-3 text-slate-600">{rec.receivedDate}</td>
                         <td className="py-2 px-3 font-sans text-slate-700">{rec.receivedBy}</td>
-                        <td className="py-2 px-3 text-right font-bold text-slate-900">
-                          NT$ {rec.totalAmount.toLocaleString()}
-                        </td>
+                        {canViewInboundMoney && (
+                          <td className="py-2 px-3 text-right font-bold text-slate-900">
+                            NT$ {rec.totalAmount.toLocaleString()}
+                          </td>
+                        )}
                         <td className="py-2 px-3 text-center">
                           <span className={`px-2 py-0.5 rounded text-[10px] font-sans font-semibold ${
                             rec.status === 'POSTED'
@@ -521,6 +593,7 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
 
         <div className="px-6 py-3 border-t border-slate-200 flex justify-end bg-slate-50">
           <button
+            type="button"
             onClick={onClose}
             className="px-4 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 transition-colors cursor-pointer"
           >
@@ -528,6 +601,7 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

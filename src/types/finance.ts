@@ -91,8 +91,14 @@ export interface ArCollectionRecord {
   overpaymentAmount?: number; // 超付溢收金額 (實際收款 > 沖銷應收)
   netReceivedAmount: number; // 實際入帳金額 (amount - feeAmount + overpaymentAmount)
   checkNumber?: string;
+  checkIssueDate?: string;
   checkDueDate?: string;
   drawerBank?: string;
+  drawerBranch?: string;
+  drawerAccountNumber?: string;
+  payeeName?: string;
+  isCrossed?: boolean;
+  isNonNegotiable?: boolean;
   receivedDate: string;
   suspenseId?: string;
   status: 'POSTED' | 'PENDING_CLEARANCE' | 'BOUNCED' | 'VOIDED';
@@ -110,8 +116,22 @@ export interface BankCheck {
   amount: number;
   issueDate: string;
   dueDate: string;
+  bankCode?: string;
   bankName: string;
+  branchName?: string;
   drawerBank?: string;
+  accountNumber?: string;
+  payeeName?: string;
+  isCrossed?: boolean; // 是否畫線（平行線，限存帳戶）
+  isNonNegotiable?: boolean; // 是否禁止背書轉讓
+  chequeFiles?: {
+    id: string;
+    name: string;
+    dataUrl: string;
+    fileType: 'IMAGE' | 'PDF';
+    sizeBytes?: number;
+    uploadedAt: string;
+  }[];
   paymentId?: string;
   expectedClearanceDate?: string;
   actualClearanceDate?: string;
@@ -124,6 +144,27 @@ export interface BankCheck {
 }
 
 export type ReconciliationStatus = 'DRAFT' | 'APPROVED' | 'RETURNED' | 'PAID' | 'VOIDED';
+
+export interface ApReconciliationInvoiceSplit {
+  id: string;
+  reconciliationId: string;
+  seqIndex: number;
+  buyerCompanyId: string; // 該張發票／現金拆分列歸屬買受公司 (不可跨公司代付)
+  hasInvoice: boolean; // true=進項發票 / false=免發票現金價 (稅額歸 0)
+  invoiceNumber?: string; // 發票字軌號碼
+  invoiceDate?: string; // 發票日期 YYYY-MM-DD
+  taxType: 'TAX_EXCLUSIVE' | 'TAX_INCLUSIVE' | 'TAX_EXEMPT';
+  netAmount: number; // 未稅本金
+  taxAmount: number; // 營業稅額 (無發票時為 0)
+  totalAmount: number; // 含稅實付金額
+  isBossAdvance?: boolean; // 特例：有發票時由老闆私帳代墊 (股東往來)
+  status: ReconciliationStatus; // DRAFT | APPROVED | RETURNED | PAID | VOIDED
+  paymentId?: string; // 關聯之出金付款單 ID
+  disbursedAt?: string; // 該筆發票／拆帳實際放款日
+  notes?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
 
 export interface AccountsPayableReconciliation {
   id: string;
@@ -158,6 +199,7 @@ export interface AccountsPayableReconciliation {
   disbursedAt?: string; // 實際放款日
   notes?: string;
   receiptIds?: string[]; // 勾選之進貨單 ID 清冊
+  invoiceSplits?: ApReconciliationInvoiceSplit[]; // 多發票／跨法人／混合現金拆帳明細列
   isDeleted?: boolean;
   version?: number;
   createdAt?: string;
@@ -202,6 +244,7 @@ export interface PaymentLineItem {
   paymentId: string;
   sourceType: 'AP' | 'PO' | 'SUB' | 'EXP'; // 應付對帳單 / 採購 / 估驗 / 雜支
   sourceId: string; // 對應來源單據 ID
+  splitId?: string; // 若對應 AP 拆帳多發票明細列，記錄該拆帳列 ID
   sourceNumber?: string; // 來源單號快照
   itemType: 'STANDARD' | 'DEDUCTION'; // 常規加項 vs 粉紅代扣減項
   appliedAmount: number; // 本次實付沖抵額 (正數)
@@ -337,6 +380,7 @@ export interface CompanyBankAccount {
   companyId: string;
   bankCode: string;
   bankName: string;
+  branchCode?: string;
   branchName?: string;
   accountNumber: string;
   accountName: string;

@@ -23,6 +23,7 @@ export interface ExcelGridRow {
   unitPrice: number;
   deliveryNoteNumber: string;
   orderNumber?: string;
+  splitGroupTag?: string;
   notes: string;
 }
 
@@ -649,6 +650,7 @@ export function parseCsvRowsToGrid(params: {
   const qtyIdx = findHeaderIndex(headerCols, ['數量', 'qty', 'quantity']);
   const priceIdx = findHeaderIndex(headerCols, ['單價', 'price']);
   const dnIdx = findHeaderIndex(headerCols, ['送貨單號', '簽收單號', '單號', 'dn']);
+  const splitTagIdx = findHeaderIndex(headerCols, ['結算分組', '拆單分組', '分組標籤', 'splitgroup']);
   const notesIdx = findHeaderIndex(headerCols, ['備註', '說明', 'note', 'remark']);
 
   const newRows: ExcelGridRow[] = [];
@@ -668,6 +670,7 @@ export function parseCsvRowsToGrid(params: {
     let rowQty = 1;
     let rowPrice = 0;
     let rowDn = '';
+    let rowSplitTag = '';
     let rowNotes = '';
 
     if (hasHeader) {
@@ -685,6 +688,7 @@ export function parseCsvRowsToGrid(params: {
       if (qtyIdx !== -1 && cols[qtyIdx]) rowQty = Number(cols[qtyIdx]) || 1;
       if (priceIdx !== -1 && cols[priceIdx]) rowPrice = Number(cols[priceIdx]) || 0;
       if (dnIdx !== -1 && cols[dnIdx]) rowDn = cols[dnIdx];
+      if (splitTagIdx !== -1 && cols[splitTagIdx]) rowSplitTag = cols[splitTagIdx];
       if (notesIdx !== -1 && cols[notesIdx]) rowNotes = cols[notesIdx];
     } else if (cols[0]?.match(/^\d{4}/)) {
       rowDate = cols[0].replace(/\//g, '-');
@@ -736,6 +740,7 @@ export function parseCsvRowsToGrid(params: {
       quantity: rowQty,
       unitPrice: rowPrice,
       deliveryNoteNumber: rowDn || '',
+      splitGroupTag: rowSplitTag || '',
       notes: rowNotes,
     });
   }
@@ -777,6 +782,7 @@ export function exportGridRowsCsv(gridRows: ExcelGridRow[]): void {
     '單價',
     '金額',
     '送貨單號',
+    '結算分組標籤',
     '備註',
   ];
 
@@ -797,6 +803,7 @@ export function exportGridRowsCsv(gridRows: ExcelGridRow[]): void {
       price,
       lineTotal,
       r.deliveryNoteNumber || '',
+      r.splitGroupTag || '',
       r.notes || '',
     ];
   });
@@ -806,4 +813,21 @@ export function exportGridRowsCsv(gridRows: ExcelGridRow[]): void {
     headers,
     rows,
   });
+}
+
+export function groupExcelGridRowsForPosting(
+  validRows: ExcelGridRow[]
+): { key: string; rows: ExcelGridRow[]; splitGroupTag: string }[] {
+  const groups = new Map<string, { key: string; rows: ExcelGridRow[]; splitGroupTag: string }>();
+  for (const r of validRows) {
+    const tag = (r.splitGroupTag || '').trim();
+    const key = `${r.vendorInputName.trim()}___${r.siteInputName.trim()}___${r.deliveryNoteNumber.trim()}___${r.receivedDate.trim()}___${tag}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.rows.push(r);
+    } else {
+      groups.set(key, { key, rows: [r], splitGroupTag: tag });
+    }
+  }
+  return Array.from(groups.values());
 }

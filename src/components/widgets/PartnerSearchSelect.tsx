@@ -13,7 +13,8 @@ import {
   AlertCircle,
   Sparkles,
   MapPin,
-  FileText
+  FileText,
+  Link2
 } from 'lucide-react';
 import { BusinessPartner } from '../../types/erp';
 import { getAllBusinessPartners, saveBusinessPartner, subscribeToDatabase } from '../../db/sqlite';
@@ -148,7 +149,34 @@ export const PartnerSearchSelect: React.FC<PartnerSearchSelectProps> = ({
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, []);
 
-  // 根據條件即時篩選商業夥伴（嚴格排除無關類別雜訊）
+  const partnerGroupMap = useMemo(() => {
+    const map = new Map<string, BusinessPartner[]>();
+    partners.forEach(item => {
+      if (!item.partnerGroupId) return;
+      const list = map.get(item.partnerGroupId) || [];
+      list.push(item);
+      map.set(item.partnerGroupId, list);
+    });
+    return map;
+  }, [partners]);
+
+  const activeSelectedPartner = useMemo(() => {
+    if (selectedPartnerId) {
+      return partners.find(p => p.id === selectedPartnerId) || null;
+    }
+    const trimmed = (searchTerm || '').trim();
+    if (!trimmed) return null;
+    return partners.find(p => p.name === trimmed) || null;
+  }, [selectedPartnerId, searchTerm, partners]);
+
+  const selectedSisterPartners = useMemo(() => {
+    if (!activeSelectedPartner?.partnerGroupId) return [];
+    return (partnerGroupMap.get(activeSelectedPartner.partnerGroupId) || []).filter(
+      m => m.id !== activeSelectedPartner.id
+    );
+  }, [activeSelectedPartner, partnerGroupMap]);
+
+  // 根據條件即時篩選商業夥伴（嚴格排除無關類別雜訊，並支援搜尋同體系關聯企業）
   const filteredPartners = useMemo(() => {
     const query = (searchTerm || '').trim().toLowerCase();
 
@@ -195,6 +223,15 @@ export const PartnerSearchSelect: React.FC<PartnerSearchSelectProps> = ({
       const matchSubCat = p.serviceCategorySub?.toLowerCase().includes(query);
       const matchMainCat = p.serviceCategoryMain?.toLowerCase().includes(query);
       const matchPhone = p.phone?.toLowerCase().includes(query);
+      const matchGroupName = p.partnerGroupName?.toLowerCase().includes(query);
+      const sisterList = p.partnerGroupId ? partnerGroupMap.get(p.partnerGroupId) || [] : [];
+      const matchSister = sisterList.some(
+        s =>
+          s.id !== p.id &&
+          (s.name?.toLowerCase().includes(query) ||
+            s.taxId?.toLowerCase().includes(query) ||
+            s.bpCode?.toLowerCase().includes(query))
+      );
 
       return (
         matchName ||
@@ -203,7 +240,9 @@ export const PartnerSearchSelect: React.FC<PartnerSearchSelectProps> = ({
         matchContact ||
         matchSubCat ||
         matchMainCat ||
-        matchPhone
+        matchPhone ||
+        matchGroupName ||
+        matchSister
       );
     }).sort((a, b) => {
       // 拆圖廠商特別加權置頂
@@ -214,7 +253,7 @@ export const PartnerSearchSelect: React.FC<PartnerSearchSelectProps> = ({
       }
       return 0;
     });
-  }, [partners, searchTerm, partnerTypeFilter, categoryFilter]);
+  }, [partners, searchTerm, partnerTypeFilter, categoryFilter, partnerGroupMap]);
 
   // 選取夥伴
   const handleSelect = (partner: BusinessPartner) => {
@@ -316,6 +355,22 @@ export const PartnerSearchSelect: React.FC<PartnerSearchSelectProps> = ({
         <p className="text-[10px] text-slate-500 mt-1">{helperText}</p>
       )}
 
+      {selectedSisterPartners.length > 0 && (
+        <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-violet-50 border border-violet-200 text-[10px] text-violet-900 flex items-start gap-1.5">
+          <Link2 className="w-3 h-3 text-violet-600 shrink-0 mt-0.5" />
+          <div className="min-w-0 leading-relaxed">
+            <span className="font-bold">同體系另有關聯公司（開票/對帳可切換）：</span>
+            {selectedSisterPartners.map((s, idx) => (
+              <span key={s.id} className="inline-block mr-1.5">
+                {idx > 0 && '、'}
+                <strong className="font-bold">{s.name}</strong>
+                {s.taxId && <span className="font-mono text-violet-700 ml-0.5">({s.taxId})</span>}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* 即時搜尋下拉浮動清單 (Autocomplete Dropdown - 懸浮式 Portal 徹底避免被任何外層表格或滾動區域截斷) */}
       {isOpen && !disabled && createPortal(
         <div
@@ -365,6 +420,9 @@ export const PartnerSearchSelect: React.FC<PartnerSearchSelectProps> = ({
                   (p.serviceCategorySub && p.serviceCategorySub.includes('拆圖')) ||
                   (p.serviceCategoryMain && p.serviceCategoryMain.includes('專業技術顧問')) ||
                   p.name.includes('拆圖');
+                const sisterList = (
+                  p.partnerGroupId ? partnerGroupMap.get(p.partnerGroupId) || [] : []
+                ).filter(s => s.id !== p.id);
 
                 return (
                   <div
@@ -383,6 +441,13 @@ export const PartnerSearchSelect: React.FC<PartnerSearchSelectProps> = ({
                         }`}>
                           {p.name}
                         </span>
+
+                        {sisterList.length > 0 && (
+                          <span className="px-1.5 py-0.2 bg-violet-100 text-violet-800 border border-violet-200 rounded text-[9px] font-bold inline-flex items-center gap-0.5">
+                            <Link2 className="w-2.5 h-2.5" />
+                            <span>同體系 {sisterList.length + 1}家</span>
+                          </span>
+                        )}
 
                         {/* 拆圖廠商專屬勳章 */}
                         {isShopDrawing && (
@@ -426,6 +491,12 @@ export const PartnerSearchSelect: React.FC<PartnerSearchSelectProps> = ({
                           </span>
                         )}
                       </div>
+
+                      {sisterList.length > 0 && (
+                        <div className="mt-1 text-[10px] text-violet-700 truncate">
+                          另含關聯：{sisterList.map(s => `${s.name}${s.taxId ? ` (${s.taxId})` : ''}`).join('、')}
+                        </div>
+                      )}
                     </div>
 
                     <div className="shrink-0 self-center">

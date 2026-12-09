@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronRight,
+  Scissors,
 } from 'lucide-react';
 import { Company, InboundReceipt } from '../../../types/erp';
 
@@ -19,11 +20,13 @@ interface ApReconciliationReceiptsSelectorProps {
   selectedMismatchedCount: number;
   selectedBuyerCompName: string;
   companies: Company[];
+  canEditAccounting?: boolean;
   onChangeFilter: (f: 'ALL' | 'MATCH_COMPANY') => void;
   onToggleSelect: (receiptId: string) => void;
   onSelectAll: () => void;
   onClearSelection: () => void;
   onToggleExpand: (receiptId: string) => void;
+  onOpenSplitReceipt?: (receipt: InboundReceipt) => void;
 }
 
 export const ApReconciliationReceiptsSelector: React.FC<ApReconciliationReceiptsSelectorProps> = ({
@@ -36,11 +39,13 @@ export const ApReconciliationReceiptsSelector: React.FC<ApReconciliationReceipts
   selectedMismatchedCount,
   selectedBuyerCompName,
   companies,
+  canEditAccounting = true,
   onChangeFilter,
   onToggleSelect,
   onSelectAll,
   onClearSelection,
   onToggleExpand,
+  onOpenSplitReceipt,
 }) => {
   return (
     <div>
@@ -159,6 +164,16 @@ export const ApReconciliationReceiptsSelector: React.FC<ApReconciliationReceipts
                         <span className="text-[10px] bg-indigo-50 text-indigo-700 px-1.5 py-0.2 rounded font-mono font-bold">
                           {rec.items?.length || 0} 個品項
                         </span>
+                        {rec.parentReceiptNumber && (
+                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200 font-bold">
+                            拆自 {rec.parentReceiptNumber}
+                          </span>
+                        )}
+                        {rec.splitGroupTag && (
+                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 border border-amber-300 font-bold">
+                            {rec.splitGroupTag}
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5">
                         案場: {rec.projectNameSnapshot} · 現場簽收人: {rec.receivedBy}
@@ -167,9 +182,28 @@ export const ApReconciliationReceiptsSelector: React.FC<ApReconciliationReceipts
                     </div>
                   </div>
 
-                  <div className="text-right">
-                    <div className="font-mono font-black text-slate-900">
-                      NT$ {rec.totalAmount.toLocaleString()}
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    {canEditAccounting &&
+                      onOpenSplitReceipt &&
+                      rec.billingStatus === 'PENDING_BILLING' &&
+                      (rec.items?.length || 0) > 1 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenSplitReceipt(rec);
+                          }}
+                          className="px-2 py-1 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          title="將此進貨單內部分材料品項拆出為獨立子單號 (-1)"
+                        >
+                          <Scissors className="w-3 h-3" />
+                          <span>拆單</span>
+                        </button>
+                      )}
+                    <div className="text-right">
+                      <div className="font-mono font-black text-slate-900">
+                        NT$ {rec.totalAmount.toLocaleString()}
+                      </div>
                     </div>
                   </div>
                 </div>

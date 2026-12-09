@@ -11,6 +11,7 @@ export interface SystemFile {
   mimeType: string;
   fileCategory: string;
   storagePath: string; // POSIX 相對路徑如 'storage/public_docs/2026/10/uuid.pdf'
+  fileData?: string; // 實體檔案內容 Data URL (供金庫真實預覽與原檔下載)
   isEncrypted: boolean; // 是否為敏感文件採 AES-256-GCM 加密存放
   fileHash: string; // SHA-256 指紋
   companyId?: string;

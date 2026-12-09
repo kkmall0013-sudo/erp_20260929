@@ -15,11 +15,12 @@ import {
 } from 'lucide-react';
 import {
   AccountsPayableReconciliation,
+  ApReconciliationInvoiceSplit,
   Company,
   PaymentRecord,
 } from '../../../types/erp';
 import { DuplicateApGroup } from '../../../db/sqlite';
-import { formatLocalYmd, VendorPoolGroup } from '../financeUtils';
+import { formatLocalYmd, recTouchesCompanyScope, VendorPoolGroup } from '../financeUtils';
 import { ApArchiveTable } from './ApArchiveTable';
 
 interface ApReconciliationPoolMiniAppProps {
@@ -40,7 +41,7 @@ interface ApReconciliationPoolMiniAppProps {
   onCleanupDuplicates: () => void;
   onOpenCreateRec: (vendorId?: string) => void;
   onOpenEditRec: (rec: AccountsPayableReconciliation) => void;
-  onOpenPayment: (rec: AccountsPayableReconciliation) => void;
+  onOpenPayment: (rec: AccountsPayableReconciliation, split?: ApReconciliationInvoiceSplit | null) => void;
   onOpenVoidRec: (recId: string) => void;
   onOpenReturnRec: (rec: AccountsPayableReconciliation) => void;
   onViewVendorPool: (group: VendorPoolGroup) => void;
@@ -75,7 +76,7 @@ export const ApReconciliationPoolMiniApp: React.FC<ApReconciliationPoolMiniAppPr
 
   const filteredRecs = useMemo(() => {
     return reconciliations.filter(r => {
-      if (!matchesCompanyScope(r.companyId)) return false;
+      if (!recTouchesCompanyScope(r, matchesCompanyScope)) return false;
       const matchSearch =
         searchQuery === '' ||
         r.reconciliationNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -337,7 +338,9 @@ export const ApReconciliationPoolMiniApp: React.FC<ApReconciliationPoolMiniAppPr
                         </td>
                         <td className="p-3 text-slate-700">
                           <div className="flex items-center gap-2">
-                            <span className="font-mono font-medium">T+{v.paymentTermsDays} 天</span>
+                            <span className="font-mono font-medium">
+                              {v.paymentTermsDays === -1 ? '未指定' : `T+${v.paymentTermsDays} 天`}
+                            </span>
                             <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-sans">
                               {v.bankFeePayer === 'COMPANY' ? '匯費公司外加' : '匯費廠商內扣'}
                             </span>
@@ -490,30 +493,81 @@ export const ApReconciliationPoolMiniApp: React.FC<ApReconciliationPoolMiniAppPr
                   const payComp = companies.find(c => c.id === rec.companyId);
                   const sentDateMs = new Date(rec.updatedAt || rec.createdAt || Date.now()).getTime();
                   const waitDays = Math.max(0, Math.floor((Date.now() - sentDateMs) / 86400000));
+                  const activeSplits = (rec.invoiceSplits || []).filter(s => s.status !== 'VOIDED');
+                  const isMultiSplit = activeSplits.length > 1;
+                  const pendingSplits = activeSplits.filter(s => s.status === 'APPROVED');
+                  const paidCount = activeSplits.filter(s => s.status === 'PAID').length;
+                  const hasPaidSplit = paidCount > 0;
+                  const remainingTotal = isMultiSplit
+                    ? pendingSplits.reduce((s, sp) => s + Number(sp.totalAmount || 0), 0)
+                    : rec.netPayableAmount;
 
                   return (
                     <tr key={rec.id} className="hover:bg-indigo-50/30 transition-colors">
-                      <td className="p-2.5 font-bold text-slate-900">{rec.reconciliationNumber}</td>
+                      <td className="p-2.5 font-bold text-slate-900">
+                        <div>{rec.reconciliationNumber}</div>
+                        {isMultiSplit && (
+                          <span className="text-[10px] font-sans px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-800 font-bold inline-block mt-0.5">
+                            拆帳 {paidCount}/{activeSplits.length} 已付
+                          </span>
+                        )}
+                      </td>
                       <td className="p-2.5 font-sans font-bold text-slate-800">
                         {rec.vendorName || rec.vendorId}
                       </td>
                       <td className="p-2.5 font-sans text-slate-700">
-                        {payComp?.shortName || payComp?.name || rec.companyId}
-                        {rec.isBossAdvance && (
-                          <span className="ml-1.5 text-[10px] px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 font-bold">
-                            老闆私帳
-                          </span>
+                        {isMultiSplit ? (
+                          <div className="space-y-0.5">
+                            {Array.from(new Set(activeSplits.map(s => s.buyerCompanyId))).map(cid => {
+                              const cp = companies.find(c => c.id === cid);
+                              return (
+                                <span
+                                  key={cid}
+                                  className="inline-block mr-1 text-[10px] px-1.5 py-0.2 rounded bg-purple-50 text-purple-900 border border-purple-200 font-bold"
+                                >
+                                  {cp?.shortName || cp?.name || cid}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <>
+                            {payComp?.shortName || payComp?.name || rec.companyId}
+                            {rec.isBossAdvance && (
+                              <span className="ml-1.5 text-[10px] px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 font-bold">
+                                老闆私帳
+                              </span>
+                            )}
+                          </>
                         )}
                       </td>
                       <td className="p-2.5 font-sans text-slate-600">
-                        {rec.invoiceNumber === 'NONE' ? '免用發票' : rec.invoiceNumber === 'PENDING_NEXT' ? '下期補票' : (
+                        {isMultiSplit ? (
+                          <div className="space-y-0.5">
+                            {activeSplits.map(sp => {
+                              const spComp = companies.find(c => c.id === sp.buyerCompanyId);
+                              return (
+                                <div key={sp.id} className="text-[10px] flex items-center gap-1">
+                                  <span className={`px-1 rounded font-bold ${sp.status === 'PAID' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
+                                    #{sp.seqIndex} {sp.status === 'PAID' ? '✓' : '待'}
+                                  </span>
+                                  <span>{spComp?.shortName || sp.buyerCompanyId}</span>
+                                  <span className="font-mono text-indigo-700 font-semibold">
+                                    {sp.hasInvoice ? (sp.invoiceNumber || '待補票') : '免票現金'}
+                                  </span>
+                                  <span className="font-mono">NT$ {sp.totalAmount.toLocaleString()}</span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : rec.invoiceNumber === 'NONE' ? '免用發票' : rec.invoiceNumber === 'PENDING_NEXT' ? '下期補票' : (
                           <span className="font-mono text-indigo-700 font-semibold">{rec.invoiceNumber}</span>
                         )}
                       </td>
                       <td className="p-2.5 text-right">
-                        <div className="font-bold text-indigo-700">NT$ {rec.netPayableAmount.toLocaleString()}</div>
+                        <div className="font-bold text-indigo-700">NT$ {remainingTotal.toLocaleString()}</div>
                         <div className="text-[10px] font-sans text-slate-400">
-                          含稅 NT$ {rec.taxAmount.toLocaleString()}
+                          {isMultiSplit ? `整單 NT$ ${rec.netPayableAmount.toLocaleString()} · 稅 ${rec.taxAmount.toLocaleString()}` : `含稅 NT$ ${rec.taxAmount.toLocaleString()}`}
                         </div>
                       </td>
                       <td className="p-2.5 font-sans">
@@ -535,18 +589,32 @@ export const ApReconciliationPoolMiniApp: React.FC<ApReconciliationPoolMiniAppPr
                       </td>
                       <td className="p-2.5 text-center font-sans space-x-1">
                         {canEditCashier ? (
-                          <button
-                            onClick={() => onOpenPayment(rec)}
-                            className="bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1 rounded text-[11px] font-bold transition-colors cursor-pointer"
-                          >
-                            放款出金
-                          </button>
+                          <div className="inline-flex flex-wrap items-center justify-center gap-1">
+                            {isMultiSplit ? (
+                              pendingSplits.filter(sp => matchesCompanyScope(sp.buyerCompanyId)).map(sp => (
+                                <button
+                                  key={sp.id}
+                                  onClick={() => onOpenPayment(rec, sp)}
+                                  className="bg-indigo-600 hover:bg-indigo-700 text-white px-2 py-1 rounded text-[10px] font-bold transition-colors cursor-pointer"
+                                >
+                                  放款#{sp.seqIndex}
+                                </button>
+                              ))
+                            ) : (
+                              <button
+                                onClick={() => onOpenPayment(rec, pendingSplits[0] || null)}
+                                className="bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1 rounded text-[11px] font-bold transition-colors cursor-pointer"
+                              >
+                                放款出金
+                              </button>
+                            )}
+                          </div>
                         ) : (
                           <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
                             ⏳ 出納排程放款中
                           </span>
                         )}
-                        {canEditAccounting && (
+                        {canEditAccounting && !hasPaidSplit && (
                           <button
                             onClick={() => onOpenVoidRec(rec.id)}
                             className="text-slate-400 hover:text-rose-600 p-1 rounded hover:bg-rose-50 transition-colors cursor-pointer"

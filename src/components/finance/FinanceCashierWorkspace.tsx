@@ -6,6 +6,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AccountReceivable,
   AccountsPayableReconciliation,
+  ApReconciliationInvoiceSplit,
   ArCollectionRecord,
   BankCheck,
   BusinessPartner,
@@ -55,12 +56,13 @@ import {
   buildVendorPoolList,
   computeFinanceKpis,
   isBossPrivateAccount,
-  VendorPoolGroup,
+  recTouchesCompanyScope,
 } from './financeUtils';
 import { ApReconciliationPoolMiniApp } from './ap/ApReconciliationPoolMiniApp';
 import { ApVendorPoolModal } from './ap/ApVendorPoolModal';
 import { ApReconciliationEditorModal } from './ap/ApReconciliationEditorModal';
 import { ApCashierPaymentModal } from './ap/ApCashierPaymentModal';
+import { InboundReceiptSplitModal } from '../inbound/InboundReceiptSplitModal';
 import {
   ApReturnToAccountingModal,
   ApVoidReconciliationModal,
@@ -156,13 +158,17 @@ export const FinanceCashierWorkspace: React.FC<FinanceCashierWorkspaceProps> = (
   }, [activeCompanyId]);
 
   // 子彈窗開關控制狀態
-  const [viewingVendorPool, setViewingVendorPool] = useState<VendorPoolGroup | null>(null);
+  const [viewingVendorPoolId, setViewingVendorPoolId] = useState<string | null>(null);
+  const [splitInboundTarget, setSplitInboundTarget] = useState<InboundReceipt | null>(null);
   const [recModalState, setRecModalState] = useState<{
     isOpen: boolean;
     vendorId: string;
     editingRec: AccountsPayableReconciliation | null;
   }>({ isOpen: false, vendorId: '', editingRec: null });
-  const [selectedRecForPayment, setSelectedRecForPayment] = useState<AccountsPayableReconciliation | null>(null);
+  const [paymentTarget, setPaymentTarget] = useState<{
+    rec: AccountsPayableReconciliation;
+    split: ApReconciliationInvoiceSplit | null;
+  } | null>(null);
   const [voidModalTargetId, setVoidModalTargetId] = useState<string | null>(null);
   const [returnModalTargetRec, setReturnModalTargetRec] = useState<AccountsPayableReconciliation | null>(null);
 
@@ -300,16 +306,21 @@ export const FinanceCashierWorkspace: React.FC<FinanceCashierWorkspaceProps> = (
     [inboundReceipts, partners, financeCompanyScope, authorizedCorpIds]
   );
 
+  const viewingVendorPool = useMemo(
+    () => (viewingVendorPoolId ? vendorPoolList.find(v => v.vendorId === viewingVendorPoolId) || null : null),
+    [vendorPoolList, viewingVendorPoolId]
+  );
+
   const returnedRecs = useMemo(
-    () => reconciliations.filter(r => r.status === 'RETURNED' && matchesCompanyScope(r.companyId)),
+    () => reconciliations.filter(r => r.status === 'RETURNED' && recTouchesCompanyScope(r, matchesCompanyScope)),
     [reconciliations, financeCompanyScope, authorizedCorpIds]
   );
   const draftRecs = useMemo(
-    () => reconciliations.filter(r => r.status === 'DRAFT' && matchesCompanyScope(r.companyId)),
+    () => reconciliations.filter(r => r.status === 'DRAFT' && recTouchesCompanyScope(r, matchesCompanyScope)),
     [reconciliations, financeCompanyScope, authorizedCorpIds]
   );
   const approvedRecs = useMemo(
-    () => reconciliations.filter(r => r.status === 'APPROVED' && matchesCompanyScope(r.companyId)),
+    () => reconciliations.filter(r => r.status === 'APPROVED' && recTouchesCompanyScope(r, matchesCompanyScope)),
     [reconciliations, financeCompanyScope, authorizedCorpIds]
   );
   const duplicateApGroups = useMemo(
@@ -343,6 +354,20 @@ export const FinanceCashierWorkspace: React.FC<FinanceCashierWorkspaceProps> = (
 
   const handleOpenEditRecModal = (rec: AccountsPayableReconciliation) => {
     setRecModalState({ isOpen: true, vendorId: rec.vendorId, editingRec: rec });
+  };
+
+  const handleOpenPayment = (
+    rec: AccountsPayableReconciliation,
+    split?: ApReconciliationInvoiceSplit | null
+  ) => {
+    const activeSplits = (rec.invoiceSplits || []).filter(s => s.status !== 'VOIDED');
+    const resolvedSplit =
+      split !== undefined
+        ? split
+        : activeSplits.find(s => s.status === 'APPROVED' && matchesCompanyScope(s.buyerCompanyId)) ||
+          activeSplits.find(s => s.status === 'APPROVED') ||
+          null;
+    setPaymentTarget({ rec, split: resolvedSplit });
   };
 
   const handleAllocateSuspense = (susp: SuspenseReceipt, arId: string, customAllocAmt?: number): boolean => {
@@ -446,10 +471,10 @@ export const FinanceCashierWorkspace: React.FC<FinanceCashierWorkspaceProps> = (
           onCleanupDuplicates={handleCleanupDuplicateRecs}
           onOpenCreateRec={handleOpenCreateRecModal}
           onOpenEditRec={handleOpenEditRecModal}
-          onOpenPayment={(rec) => setSelectedRecForPayment(rec)}
+          onOpenPayment={handleOpenPayment}
           onOpenVoidRec={(recId) => setVoidModalTargetId(recId)}
           onOpenReturnRec={(rec) => setReturnModalTargetRec(rec)}
-          onViewVendorPool={(group) => setViewingVendorPool(group)}
+          onViewVendorPool={(group) => setViewingVendorPoolId(group.vendorId)}
         />
       )}
 
@@ -489,7 +514,7 @@ export const FinanceCashierWorkspace: React.FC<FinanceCashierWorkspaceProps> = (
           onOpenQuickAdvance={() => setIsQuickAdvanceModalOpen(true)}
           onOpenCreateSuspense={() => setIsCreateSuspenseModalOpen(true)}
           onOpenCollectAr={(ar) => setCollectingTargetAr(ar)}
-          onOpenPaymentModal={(rec) => setSelectedRecForPayment(rec)}
+          onOpenPaymentModal={handleOpenPayment}
           onOpenReturnModal={(rec) => setReturnModalTargetRec(rec)}
         />
       )}
@@ -546,8 +571,9 @@ export const FinanceCashierWorkspace: React.FC<FinanceCashierWorkspaceProps> = (
         vendorPool={viewingVendorPool}
         companies={companies}
         canEditAccounting={canEditAccounting}
-        onClose={() => setViewingVendorPool(null)}
+        onClose={() => setViewingVendorPoolId(null)}
         onCreateReconciliation={(vId) => handleOpenCreateRecModal(vId)}
+        onOpenSplitReceipt={(r) => setSplitInboundTarget(r)}
       />
 
       <ApReconciliationEditorModal
@@ -563,18 +589,21 @@ export const FinanceCashierWorkspace: React.FC<FinanceCashierWorkspaceProps> = (
         taxRatePct={taxRatePct}
         taxTolerance={taxTolerance}
         bossInvoicePolicy={bossInvoicePolicy}
+        canEditAccounting={canEditAccounting}
         canEditCashier={canEditCashier}
         operatorName={currentUser?.fullName || '會計專員'}
         onClose={() => setRecModalState({ isOpen: false, vendorId: '', editingRec: null })}
+        onOpenSplitReceipt={(r) => setSplitInboundTarget(r)}
         onNotify={onNotify}
         onSaved={(savedRec, openPaymentAfter) => {
           loadAllFinanceData();
-          if (openPaymentAfter) setSelectedRecForPayment(savedRec);
+          if (openPaymentAfter) handleOpenPayment(savedRec);
         }}
       />
 
       <ApCashierPaymentModal
-        targetRec={selectedRecForPayment}
+        targetRec={paymentTarget?.rec || null}
+        targetSplit={paymentTarget?.split || null}
         partners={partners}
         companies={companies}
         bankAccounts={bankAccounts}
@@ -582,10 +611,23 @@ export const FinanceCashierWorkspace: React.FC<FinanceCashierWorkspaceProps> = (
         bossInvoicePolicy={bossInvoicePolicy}
         canEditCashier={canEditCashier}
         operatorName={currentUser?.fullName || '李出納專員'}
-        onClose={() => setSelectedRecForPayment(null)}
+        onClose={() => setPaymentTarget(null)}
         onRequestReturn={(rec) => setReturnModalTargetRec(rec)}
         onNotify={onNotify}
         onPaid={loadAllFinanceData}
+      />
+
+      <InboundReceiptSplitModal
+        isOpen={Boolean(splitInboundTarget)}
+        receipt={splitInboundTarget}
+        companies={companies}
+        operatorName={currentUser?.fullName || '會計專員'}
+        onClose={() => setSplitInboundTarget(null)}
+        onSplitSuccess={() => {
+          loadAllFinanceData();
+          setSplitInboundTarget(null);
+        }}
+        triggerToast={onNotify}
       />
 
       <ApVoidReconciliationModal
@@ -602,8 +644,8 @@ export const FinanceCashierWorkspace: React.FC<FinanceCashierWorkspaceProps> = (
         onClose={() => setReturnModalTargetRec(null)}
         onNotify={onNotify}
         onReturned={(returnedId) => {
-          if (selectedRecForPayment?.id === returnedId) {
-            setSelectedRecForPayment(null);
+          if (paymentTarget?.rec.id === returnedId) {
+            setPaymentTarget(null);
           }
           loadAllFinanceData();
         }}

@@ -14,6 +14,7 @@ import {
   Printer,
   FileSpreadsheet,
   FolderTree,
+  Scissors,
 } from 'lucide-react';
 import { InboundReceipt } from '../../types/erp';
 import { ReceiptProjectInfo, VendorHierarchyGroup } from './inboundWorkspaceUtils';
@@ -31,6 +32,7 @@ export interface InboundHierarchyViewProps {
   onOpenDetailModal: (r: InboundReceipt) => void;
   onPrintReceipt: (r: InboundReceipt) => void;
   onOpenVoidModal: (r: InboundReceipt) => void;
+  onOpenSplitModal?: (r: InboundReceipt) => void;
 }
 
 export const InboundHierarchyView: React.FC<InboundHierarchyViewProps> = ({
@@ -46,6 +48,7 @@ export const InboundHierarchyView: React.FC<InboundHierarchyViewProps> = ({
   onOpenDetailModal,
   onPrintReceipt,
   onOpenVoidModal,
+  onOpenSplitModal,
 }) => {
   return (
     <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
@@ -212,6 +215,11 @@ export const InboundHierarchyView: React.FC<InboundHierarchyViewProps> = ({
                                       </div>
                                       <div className="text-[10px] font-mono text-slate-400">
                                         {r.receiptNumber}
+                                        {r.splitGroupTag && (
+                                          <span className="ml-1 px-1 rounded bg-purple-50 text-purple-700 border border-purple-200 font-sans">
+                                            {r.splitGroupTag}
+                                          </span>
+                                        )}
                                       </div>
                                     </td>
                                     <td className="py-2 px-3">
@@ -292,6 +300,21 @@ export const InboundHierarchyView: React.FC<InboundHierarchyViewProps> = ({
                                             <span>修改</span>
                                           </button>
                                         )}
+                                        {canWrite &&
+                                          r.status !== 'VOIDED' &&
+                                          r.billingStatus === 'PENDING_BILLING' &&
+                                          (r.items?.length || 0) > 1 &&
+                                          onOpenSplitModal && (
+                                            <button
+                                              type="button"
+                                              onClick={() => onOpenSplitModal(r)}
+                                              className="px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 font-semibold text-xs border border-amber-300 flex items-center gap-0.5 cursor-pointer transition-colors"
+                                              title="明細層拆單（抽離指定材料另立子單）"
+                                            >
+                                              <Scissors className="w-3 h-3 text-amber-700" />
+                                              <span>拆單</span>
+                                            </button>
+                                          )}
                                         <button
                                           type="button"
                                           onClick={() => onOpenDetailModal(r)}

@@ -384,7 +384,10 @@ export const RightSubWindow: React.FC<RightSubWindowProps> = ({
           )}
 
           {activeNavId === 'PARTNERS' && (
-            <BusinessPartnerWorkspace onNotify={triggerModuleToast} />
+            <BusinessPartnerWorkspace
+              onNotify={triggerModuleToast}
+              onNavigateToFinance={() => onNavigateNav('FINANCE')}
+            />
           )}
 
           {activeNavId === 'VAULT' && (

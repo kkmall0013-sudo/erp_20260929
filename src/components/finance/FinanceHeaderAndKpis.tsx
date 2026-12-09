@@ -306,9 +306,11 @@ export const FinanceHeaderAndKpis: React.FC<FinanceHeaderAndKpisProps> = ({
                 ? 'bg-amber-50 text-amber-900 border-amber-200'
                 : canEditCashier
                 ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                : canEditAr
+                ? 'bg-sky-50 text-sky-900 border-sky-200'
                 : 'bg-slate-100 text-slate-600 border-slate-200'
             }`}
-            title="依權限群組自動切換：1人兼任可一體快辦，2人分工則自動隔離管帳與管錢"
+            title="依權限群組自動切換：1人兼任可一體快辦，2人分工則自動隔離管帳與管錢，查帳人員則為純唯讀"
           >
             {canEditAccounting && canEditCashier
               ? '⚡ 會計兼出納一體模式'
@@ -316,7 +318,9 @@ export const FinanceHeaderAndKpis: React.FC<FinanceHeaderAndKpisProps> = ({
               ? '📒 專職會計模式（僅管帳・對帳立帳）'
               : canEditCashier
               ? '💰 專職出納模式（僅管錢・收付款開票）'
-              : '👁️ 唯讀檢視模式'}
+              : canEditAr
+              ? '🧾 應收請款管理模式'
+              : '👁️ 唯讀查帳檢視模式'}
           </span>
 
           {activeTab === 'RECONCILIATION_POOL' && canEditAccounting && (

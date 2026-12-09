@@ -295,11 +295,13 @@ export const ChequeDetailModal: React.FC<ChequeDetailModalProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div className="space-y-1">
-                <div className="text-slate-500 text-[11px]">付款銀行代碼與機構</div>
+                <div className="text-slate-500 text-[11px]">付款銀行機構</div>
                 <div className="font-bold text-slate-900 flex items-center gap-1.5">
-                  <span className="font-mono bg-slate-200 text-slate-800 px-1.5 py-0.5 rounded text-[11px]">
-                    {cheque.bankCode}
-                  </span>
+                  {cheque.bankCode ? (
+                    <span className="font-mono bg-slate-200 text-slate-800 px-1.5 py-0.5 rounded text-[11px]">
+                      {cheque.bankCode}
+                    </span>
+                  ) : null}
                   <span>{cheque.bankName || bankInfo?.name || '未登記銀行'}</span>
                 </div>
               </div>
@@ -312,9 +314,9 @@ export const ChequeDetailModal: React.FC<ChequeDetailModalProps> = ({
               </div>
 
               <div className="space-y-1">
-                <div className="text-slate-500 text-[11px]">支票扣款帳號</div>
+                <div className="text-slate-500 text-[11px]">支存 / 扣款帳號</div>
                 <div className="font-mono font-bold text-slate-900 tracking-wider">
-                  {cheque.accountNumber || '未記錄扣款帳號'}
+                  {cheque.accountNumber || '未填寫帳號'}
                 </div>
               </div>
 
@@ -326,8 +328,20 @@ export const ChequeDetailModal: React.FC<ChequeDetailModalProps> = ({
               </div>
             </div>
 
-            {/* 特殊記載：禁背、平行線 */}
-            <div className="flex items-center gap-3 pt-1 border-t border-slate-200 text-xs">
+            {/* 特殊記載：畫線、禁止背書轉讓 */}
+            <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-slate-200 text-xs">
+              <div className="flex items-center gap-1.5">
+                <span className="text-slate-500">票面畫線 (平行線)：</span>
+                <span
+                  className={`font-bold px-2 py-0.5 rounded text-[11px] ${
+                    cheque.isCrossed
+                      ? 'bg-indigo-100 text-indigo-800'
+                      : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {cheque.isCrossed ? '═ 是 (限存入受款人金融帳戶)' : '否 (未畫線)'}
+                </span>
+              </div>
               <div className="flex items-center gap-1.5">
                 <span className="text-slate-500">禁止背書轉讓：</span>
                 <span
@@ -337,7 +351,7 @@ export const ChequeDetailModal: React.FC<ChequeDetailModalProps> = ({
                       : 'bg-slate-100 text-slate-600'
                   }`}
                 >
-                  {cheque.isNonNegotiable ? '🔒 是 (票面已載明禁止背書轉讓)' : '否'}
+                  {cheque.isNonNegotiable ? '🔒 是 (禁止背書轉讓)' : '否'}
                 </span>
               </div>
             </div>
@@ -355,7 +369,9 @@ export const ChequeDetailModal: React.FC<ChequeDetailModalProps> = ({
               </div>
             ) : (
               <div className="p-3 bg-white/60 rounded-lg border border-dashed border-amber-200 text-xs text-slate-400 italic">
-                本筆支票尚未填寫備註內容。點擊上方「編輯」按鈕可填入款項用途、工程估驗期數或對應發票號碼。
+                {canWrite && onEdit
+                  ? '本筆支票尚未填寫備註內容。點擊上方「編輯」按鈕可填入款項用途、工程估驗期數或對應發票號碼。'
+                  : '本筆支票未填寫額外備註內容。'}
               </div>
             )}
           </div>

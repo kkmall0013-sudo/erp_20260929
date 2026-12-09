@@ -21,12 +21,15 @@ import {
   X,
   Plus,
   ShieldCheck,
-  FileCheck
+  FileCheck,
+  Edit3,
+  Check
 } from 'lucide-react';
 import { SystemFile, ExternalFolderLink } from '../../types/erp';
 import {
   getSystemFilesByTarget,
   saveSystemFileRecord,
+  updateSystemFileMetadata,
   markFileObsolete,
   softDeleteSystemFile,
   getAllExternalFolderLinks,
@@ -35,6 +38,7 @@ import {
 } from '../../db/sqlite';
 import { MediaPreviewLightbox, MediaPreviewItem } from '../widgets/MediaPreviewLightbox';
 import { copyTextToClipboard } from '../../utils/fileIO';
+import { readBlobAsDataUrl, triggerDataUrlDownload } from '../../utils/mediaUtils';
 
 interface AttachmentUploaderProps {
   targetTable: string;
@@ -76,6 +80,11 @@ export const AttachmentUploader: React.FC<AttachmentUploaderProps> = ({
 
   // 燈箱預覽狀態
   const [selectedPreviewMedia, setSelectedPreviewMedia] = useState<MediaPreviewItem | null>(null);
+
+  // 既有檔案分類／檔名編輯狀態
+  const [editingFileId, setEditingFileId] = useState<string | null>(null);
+  const [editCategory, setEditCategory] = useState<string>('');
+  const [editFileName, setEditFileName] = useState<string>('');
 
   // NAS 資料夾表單
   const [showFolderModal, setShowFolderModal] = useState(false);
@@ -177,8 +186,11 @@ export const AttachmentUploader: React.FC<AttachmentUploaderProps> = ({
           continue;
         }
 
-        // 圖片自動 WebP 壓縮
+        // 圖片自動 WebP 壓縮，並將真實檔案位元資料轉存為 Data URL 供預覽／分頁檢視／原檔下載
         const { blob, mimeType, fileName, sizeSavedPct } = await processImageToWebP(rawFile);
+        const isPdfFile = rawFile.type.includes('pdf') || rawFile.name.toLowerCase().endsWith('.pdf');
+        const resolvedMime = isPdfFile ? 'application/pdf' : mimeType;
+        const fileData = await readBlobAsDataUrl(blob, resolvedMime);
         const fileHash = await computeFileHash(rawFile);
         const sizeBytes = blob.size;
 
@@ -196,9 +208,10 @@ export const AttachmentUploader: React.FC<AttachmentUploaderProps> = ({
           fileName,
           originalName: rawFile.name,
           fileSizeBytes: sizeBytes,
-          mimeType,
+          mimeType: resolvedMime,
           fileCategory: uploadCategory,
           storagePath: relativePath,
+          fileData,
           isEncrypted,
           fileHash,
           parentFileId: parentFileId || undefined,
@@ -266,18 +279,73 @@ export const AttachmentUploader: React.FC<AttachmentUploaderProps> = ({
     showToast(`📂 已複製路徑！請於電腦按 Win+R 貼上「${path}」即可直接於檔案總管開啟`);
   };
 
-  // 轉換為 Lightbox 預覽資料格式
+  // 執行真實原檔下載
+  const handleDownloadFile = (file: SystemFile) => {
+    if (!file.fileData) {
+      showToast('⚠️ 此筆為舊版示範索引資料（無實體檔案內容），請重新上傳後再下載');
+      return;
+    }
+    const downloadName =
+      file.mimeType === 'image/webp' ? file.fileName : file.originalName || file.fileName;
+    triggerDataUrlDownload(file.fileData, downloadName, file.mimeType);
+    showToast(`📥 已開始下載原檔【${downloadName}】`);
+  };
+
+  // 轉換為 Lightbox 預覽資料格式（使用真實 fileData，不再以假 SVG 佔位圖蓋過 PDF）
   const handleOpenPreview = (file: SystemFile) => {
-    const isPdf = file.mimeType.includes('pdf');
-    const placeholderSvg = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600"><rect width="800" height="600" fill="%23f8fafc"/><rect x="40" y="40" width="720" height="520" rx="16" fill="%23ffffff" stroke="%23cbd5e1" stroke-width="2"/><text x="400" y="270" font-family="sans-serif" font-size="28" font-weight="bold" fill="%231e293b" text-anchor="middle">憑證金庫安全沙盒預覽</text><text x="400" y="320" font-family="monospace" font-size="18" fill="%234f46e5" text-anchor="middle">${encodeURIComponent(file.fileName)}</text><text x="400" y="370" font-family="sans-serif" font-size="14" fill="%2364748b" text-anchor="middle">容量：${(file.fileSizeBytes / 1024).toFixed(1)} KB | 分類：${encodeURIComponent(file.fileCategory)}</text></svg>`;
+    if (!file.fileData) {
+      const legacyNoticeSvg = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500"><rect width="800" height="500" fill="%23f8fafc"/><rect x="40" y="40" width="720" height="420" rx="16" fill="%23ffffff" stroke="%23cbd5e1" stroke-width="2"/><text x="400" y="210" font-family="sans-serif" font-size="24" font-weight="bold" fill="%231e293b" text-anchor="middle">此筆為早期系統示範索引資料</text><text x="400" y="260" font-family="monospace" font-size="16" fill="%234f46e5" text-anchor="middle">${encodeURIComponent(file.fileName)}</text><text x="400" y="310" font-family="sans-serif" font-size="14" fill="%2364748b" text-anchor="middle">尚未存入實體檔案內容，請重新上傳檔案即可線上預覽與下載</text></svg>`;
+      setSelectedPreviewMedia({
+        url: legacyNoticeSvg,
+        title: file.originalName || file.fileName,
+        isPdf: false,
+        sizeBytes: file.fileSizeBytes,
+        uploadedAt: file.uploadTime
+      });
+      return;
+    }
+
+    const isPdf =
+      file.mimeType.includes('pdf') ||
+      file.fileName.toLowerCase().endsWith('.pdf') ||
+      file.fileData.startsWith('data:application/pdf');
+    const isImage =
+      file.mimeType.startsWith('image/') || file.fileData.startsWith('data:image/');
+
+    if (!isPdf && !isImage) {
+      const downloadName = file.originalName || file.fileName;
+      triggerDataUrlDownload(file.fileData, downloadName, file.mimeType);
+      showToast(`📥 此檔案格式不支援瀏覽器預覽，已直接下載原檔【${downloadName}】`);
+      return;
+    }
 
     setSelectedPreviewMedia({
-      url: placeholderSvg,
-      title: file.fileName,
+      url: file.fileData,
+      title: file.originalName || file.fileName,
       isPdf,
       sizeBytes: file.fileSizeBytes,
       uploadedAt: file.uploadTime
     });
+  };
+
+  const handleStartEditFile = (file: SystemFile) => {
+    setEditingFileId(file.id);
+    setEditCategory(file.fileCategory || '一般憑證');
+    setEditFileName(file.fileName || '');
+  };
+
+  const handleSaveEditFile = (file: SystemFile) => {
+    const nextCat = editCategory.trim() || file.fileCategory;
+    const nextName = editFileName.trim() || file.fileName;
+    const updated = updateSystemFileMetadata(file.id, {
+      fileCategory: nextCat,
+      fileName: nextName
+    });
+    setEditingFileId(null);
+    if (updated) {
+      loadData();
+      showToast(`✅ 已更新「${updated.fileName}」分類為【${updated.fileCategory}】`);
+    }
   };
 
   return (
@@ -440,15 +508,20 @@ export const AttachmentUploader: React.FC<AttachmentUploaderProps> = ({
             </div>
           ) : (
             <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden bg-white">
-              {files.map((file, idx) => {
+              {files.map((file) => {
                 const isImage = file.mimeType.startsWith('image/');
                 const isPdf = file.mimeType.includes('pdf');
+                const isEditingRow = editingFileId === file.id;
 
                 return (
                   <div
                     key={file.id}
                     className={`p-3.5 flex flex-wrap items-center justify-between gap-3 transition-colors ${
-                      file.isObsolete ? 'bg-slate-50/90 opacity-75' : 'hover:bg-slate-50/50'
+                      isEditingRow
+                        ? 'bg-indigo-50/50'
+                        : file.isObsolete
+                        ? 'bg-slate-50/90 opacity-75'
+                        : 'hover:bg-slate-50/50'
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -463,48 +536,98 @@ export const AttachmentUploader: React.FC<AttachmentUploaderProps> = ({
                         {isPdf ? <FileText className="w-5 h-5" /> : isImage ? <ImageIcon className="w-5 h-5" /> : <FileText className="w-5 h-5" />}
                       </div>
 
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className={`text-xs font-bold truncate ${
-                            file.isObsolete ? 'line-through text-slate-500' : 'text-slate-800'
-                          }`}>
-                            {file.fileName}
-                          </span>
-
-                          {/* 狀態標籤 */}
-                          {file.isObsolete && (
-                            <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                              ⚠️ 舊版/已作廢
-                            </span>
-                          )}
-
-                          {file.isEncrypted && (
-                            <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center gap-1">
-                              <Lock className="w-2.5 h-2.5" />
-                              <span>AES-256</span>
-                            </span>
-                          )}
-
-                          <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-slate-100 text-slate-600">
-                            {file.fileCategory}
-                          </span>
+                      {isEditingRow ? (
+                        <div className="flex-1 min-w-0 flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            value={editFileName}
+                            onChange={e => setEditFileName(e.target.value)}
+                            placeholder="檔案名稱"
+                            className="flex-1 min-w-[160px] bg-white border border-indigo-300 rounded px-2.5 py-1 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500/20"
+                          />
+                          <select
+                            value={editCategory}
+                            onChange={e => setEditCategory(e.target.value)}
+                            className="bg-white border border-indigo-300 rounded px-2 py-1 text-xs font-bold text-indigo-800 outline-none"
+                          >
+                            <option value="正式合約">正式合約 (用印本)</option>
+                            <option value="補充條款">補充條款 (協議書)</option>
+                            <option value="會計發票">會計發票 (收據憑單)</option>
+                            <option value="存摺影本">存摺影本 (撥款憑證)</option>
+                            <option value="支票影本">支票正反面掃描</option>
+                            <option value="現場施工照">現場施工照片</option>
+                            <option value="官方執照">官方執照 (建照/使照)</option>
+                            <option value="一般憑證">一般工程憑證</option>
+                          </select>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleSaveEditFile(file)}
+                              className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                            >
+                              <Check className="w-3 h-3" />
+                              <span>儲存</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingFileId(null)}
+                              className="px-2 py-1 rounded bg-white border border-slate-300 text-slate-600 hover:bg-slate-100 text-[11px] font-semibold cursor-pointer"
+                            >
+                              取消
+                            </button>
+                          </div>
                         </div>
+                      ) : (
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className={`text-xs font-bold truncate ${
+                              file.isObsolete ? 'line-through text-slate-500' : 'text-slate-800'
+                            }`}>
+                              {file.fileName}
+                            </span>
 
-                        <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400 font-mono">
-                          <span>{(file.fileSizeBytes / 1024).toFixed(1)} KB</span>
-                          <span>•</span>
-                          <span>{file.uploadTime.slice(0, 16).replace('T', ' ')}</span>
-                          <span>•</span>
-                          <span className="truncate max-w-[200px]" title={file.storagePath}>
-                            {file.storagePath}
-                          </span>
+                            {/* 狀態標籤 */}
+                            {file.isObsolete && (
+                              <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                                ⚠️ 舊版/已作廢
+                              </span>
+                            )}
+
+                            {file.isEncrypted && (
+                              <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center gap-1">
+                                <Lock className="w-2.5 h-2.5" />
+                                <span>AES-256</span>
+                              </span>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => handleStartEditFile(file)}
+                              title="點擊更改憑證分類"
+                              className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 hover:border-indigo-200 inline-flex items-center gap-1 cursor-pointer transition-colors"
+                            >
+                              <span>{file.fileCategory}</span>
+                              <Edit3 className="w-2.5 h-2.5 opacity-70" />
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400 font-mono">
+                            <span>{(file.fileSizeBytes / 1024).toFixed(1)} KB</span>
+                            <span>•</span>
+                            <span>{file.uploadTime.slice(0, 16).replace('T', ' ')}</span>
+                            <span>•</span>
+                            <span className="truncate max-w-[200px]" title={file.storagePath}>
+                              {file.storagePath}
+                            </span>
+                          </div>
                         </div>
-                      </div>
+                      )}
                     </div>
 
                     {/* 操作按鈕 */}
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
+                        type="button"
                         onClick={() => handleOpenPreview(file)}
                         title="預覽憑證內容"
                         className="p-1.5 rounded-md text-slate-600 hover:text-indigo-600 hover:bg-slate-100 transition-colors cursor-pointer"
@@ -513,18 +636,26 @@ export const AttachmentUploader: React.FC<AttachmentUploaderProps> = ({
                       </button>
 
                       <button
-                        onClick={() => {
-                          // 安全下載
-                          showToast(`📥 已開始下載【${file.fileName}】`);
-                        }}
+                        type="button"
+                        onClick={() => handleDownloadFile(file)}
                         title="下載檔案"
                         className="p-1.5 rounded-md text-slate-600 hover:text-emerald-600 hover:bg-slate-100 transition-colors cursor-pointer"
                       >
                         <Download className="w-4 h-4" />
                       </button>
 
+                      <button
+                        type="button"
+                        onClick={() => handleStartEditFile(file)}
+                        title="更改憑證分類或檔名"
+                        className="p-1.5 rounded-md text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+
                       {!file.isObsolete && (
                         <button
+                          type="button"
                           onClick={() => {
                             markFileObsolete(file.id);
                             loadData();
@@ -538,6 +669,7 @@ export const AttachmentUploader: React.FC<AttachmentUploaderProps> = ({
                       )}
 
                       <button
+                        type="button"
                         onClick={() => {
                           softDeleteSystemFile(file.id);
                           loadData();

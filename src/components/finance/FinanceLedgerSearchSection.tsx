@@ -20,6 +20,7 @@ import {
 import { UniversalSearchBar } from '../widgets/UniversalSearchBar';
 import { SearchResultDetailModal } from '../widgets/SearchResultDetailModal';
 import { FinanceMainTab } from './FinanceHeaderAndKpis';
+import { recTouchesCompanyScope } from './financeUtils';
 
 interface FinanceLedgerSearchSectionProps {
   reconciliations: AccountsPayableReconciliation[];
@@ -79,7 +80,7 @@ export const FinanceLedgerSearchSection: React.FC<FinanceLedgerSearchSectionProp
   const unifiedRows = useMemo(
     () =>
       buildUnifiedFinanceRows({
-        reconciliations: reconciliations.filter(r => matchesCompanyScope(r.companyId)),
+        reconciliations: reconciliations.filter(r => recTouchesCompanyScope(r, matchesCompanyScope)),
         payments: payments.filter(p => matchesCompanyScope(p.companyId)),
         arList: arList.filter(a => matchesCompanyScope(a.companyId)),
         checks: checks.filter(c => matchesCompanyScope(c.companyId)),

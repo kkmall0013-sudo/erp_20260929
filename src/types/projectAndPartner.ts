@@ -106,12 +106,16 @@ export interface PartnerAddress {
   id: string;
   partnerId: string;
   addressType: 'COMMUNICATION' | 'REGISTERED' | 'FACTORY' | 'SITE_OFFICE' | 'OTHER';
-  label?: string; // 自訂標籤如: "總部通訊", "林口一廠", "工務所" (預設一般寫「地址」)
+  label?: string; // 自訂標籤如: "總部通訊", "加工廠", "南科 Fab18 廠"
   postalCode?: string; // 3 碼中華郵政郵遞區號 (如 100, 248)
   city?: string; // 縣市 (如 臺北市, 新北市)
   district?: string; // 鄉鎮市區 (如 中正區, 五股區)
   streetAddress?: string; // 街道巷弄號樓等詳細路段 (拆分輸入)
   fullAddress: string;
+  phone?: string; // 該廠區／據點專屬電話（純數字儲存）
+  fax?: string; // 該廠區／據點專屬傳真（純數字儲存）
+  contactPerson?: string; // 該廠區／據點駐廠窗口
+  notes?: string; // 該廠區／送貨動線備註
   isHistorical?: boolean; // 是否封存為歷史靜態參考地址
   archivedAt?: string; // 封存日期時間
   archiveNote?: string; // 封存備註
@@ -122,6 +126,8 @@ export interface PartnerContact {
   id: string;
   partnerId: string;
   contactType: 'PRIMARY' | 'FINANCE' | 'ENGINEERING' | 'SALES' | 'PURCHASE' | 'OTHER';
+  addressId?: string; // 所屬廠區／據點 ID（對應 PartnerAddress.id，未指定則為全公司通用）
+  branchLabel?: string; // 所屬廠區名稱快照（便於無連結時顯示）
   name: string;
   title?: string; // 職稱如: 負責人、工務主任、會計主管、業務窗口
   phone?: string; // 總機/座機
@@ -191,6 +197,7 @@ export interface PartnerChequeRecord {
   cashableDate?: string; // 支票可兌換時間 (同到期提示日)
   amount: number; // 支票金額 (嚴格正數)
   payeeName: string; // 受款人抬頭
+  isCrossed?: boolean; // 是否畫線（平行線，限存帳戶）
   isNonNegotiable: boolean; // 是否禁止背書轉讓 (true / false)
   chequeFileId?: string; // 支票影本 / PDF 掃描檔附件 ID
   chequeFileData?: string; // 支票影本縮圖或預覽 Data URL
@@ -218,6 +225,8 @@ export interface BusinessPartner {
   isCustomer?: boolean; // 具備業主 (客戶/發包方) 身分
   isVendor?: boolean; // 具備合作廠商 (協力包商/材料商) 身分
   convertedFromVendorId?: string; // 若此業主由合作廠商「一鍵引薦轉換加入變業主」，記錄來源廠商 ID (SSoT)
+  partnerGroupId?: string; // 同體系／同老闆關聯企業群組 ID（平行對等，雙向關聯）
+  partnerGroupName?: string; // 同體系關聯企業群組名稱（如：新頂／頂響體系）
   serviceCategoryMain?: string; // 合作廠商主要工項大類 (主要)
   serviceCategorySub?: string; // 合作廠商主要工項子類 (主要)
   categoryMain?: string; // 第一階工料大類 (主要)
@@ -227,16 +236,20 @@ export interface BusinessPartner {
   ownerIdNumber?: string; // 負責人身分證字號 (防弊/防換殼)
   representative?: string; // 負責人姓名
   contactPerson: string; // 主要聯絡人
-  phone: string; // 主要聯絡電話
+  phone: string; // 主要聯絡電話 (公司總機/市話)
+  fax?: string; // 傳真機號碼
   email: string;
   address: string; // 主要通訊地址
   bankName: string;
   bankCode: string;
+  branchCode?: string; // 4 碼分行代碼 (與 bankCode 組成 7 碼匯款通匯代碼)
+  branchName?: string; // 分行名稱
   bankAccount: string;
   bankAccountName?: string;
+  preferredPaymentMethod?: 'TRANSFER' | 'CHECK' | 'CASH'; // 常見/預設收付款方式：匯款轉帳 / 支票 / 現金
   bankFeePayer?: 'COMPANY' | 'PARTNER'; // 手續費/匯費負擔方：預設 COMPANY (公司自行吸收，請款100全額匯100不內扣)
-  hasInvoice?: boolean; // 是否可開立三聯式統一發票 (自然人工班可為否)
-  paymentTermsDays: number; // 付款條件天數 (如 30 天, 45 天, 60 天)
+  hasInvoice?: boolean; // 是否開立統一發票 (預設 true；勾選「免用統一發票」時為 false)
+  paymentTermsDays: number; // 付款/收款條件天數 (-1 代表未指定, 0 即期, 30/45/60/90 天)
   paymentMethodNotes?: string; // 付款方式純文字備註 (如: 固定匯台銀帳戶、只收公司票)
   isHighRisk: boolean;
   riskReason?: string;

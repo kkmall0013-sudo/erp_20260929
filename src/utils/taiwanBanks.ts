@@ -1,6 +1,8 @@
 // 臺灣全國金融機構代號與機構清冊官方資料庫
 // 資料來源：財金資訊股份有限公司 (FISC) 台幣跨行通匯金融機構代號表 (https://www.fisc.com.tw/tc/download/twd.txt)
-// 完整收錄：本國銀行、公營/國庫機構、純網路銀行、中華郵政、全臺 23 家信用合作社、外商與票券機構、電子支付、全臺 311 家農漁會信用部（農金資訊及南農中心所屬會員）
+// 完整收錄：本國銀行、公營/國庫機構、純網路銀行、中華郵政、全臺 23 家信用合作社、外商與票券機構、電子支付、全臺 311 家農漁會信用部及全國 5,000+ 分支機構 7 碼代碼
+
+import { TAIWAN_BANK_BRANCH_GROUPS } from './taiwanBankBranchesData';
 
 export type BankCategory =
   | '本國銀行'
@@ -3299,3 +3301,129 @@ export function searchTaiwanBanks(
     );
   });
 }
+
+// ============================================================================
+// 🏦 全國 5,000+ 分行 7 碼通匯代碼（3 碼銀行 + 4 碼分行）查詢引擎
+// ============================================================================
+
+export interface BankBranchInfo {
+  bankCode: string;   // 3 碼總機構代號 (如 '005')
+  branchCode: string; // 4 碼分行代號 (如 '0027')
+  fiscCode: string;   // 7 碼跨行通匯代碼 (如 '0050027')
+  bankName: string;   // 總機構全銜 (如 '臺灣土地銀行')
+  branchName: string; // 分行名稱 (如 '基隆分行')
+}
+
+export const TAIWAN_BANK_BRANCHES: BankBranchInfo[] = (() => {
+  const list: BankBranchInfo[] = [];
+  for (const [bankCode, bankName, branches] of TAIWAN_BANK_BRANCH_GROUPS) {
+    for (const [branchCode, branchName] of branches) {
+      list.push({
+        bankCode,
+        branchCode,
+        fiscCode: `${bankCode}${branchCode}`,
+        bankName,
+        branchName
+      });
+    }
+  }
+  return list;
+})();
+
+export const TAIWAN_BANK_BRANCHES_COUNT = TAIWAN_BANK_BRANCHES.length;
+
+function normalizeTai(text?: string): string {
+  return (text || '').trim().toLowerCase().replace(/台/g, '臺');
+}
+
+/**
+ * 取得指定銀行轄下所有分行清單（例如輸入 005 回傳臺灣土地銀行全部 151 家分行）
+ * 若遇到南農中心等共用 3 碼代號（如 616），可傳入 bankName 精準取得該農漁會所屬分部
+ */
+export function getBranchesForBank(bankCode?: string, bankName?: string): BankBranchInfo[] {
+  const code = (bankCode || '').trim().replace(/\D/g, '').slice(0, 3);
+  if (!code) return [];
+  const candidates = TAIWAN_BANK_BRANCHES.filter(b => b.bankCode === code);
+  if (candidates.length === 0) return [];
+
+  if (bankName) {
+    const normTarget = normalizeTai(bankName);
+    const exactBankMatches = candidates.filter(b => {
+      const nb = normalizeTai(b.bankName);
+      return nb === normTarget || nb.includes(normTarget) || normTarget.includes(nb);
+    });
+    if (exactBankMatches.length > 0) return exactBankMatches;
+  }
+
+  return candidates;
+}
+
+/**
+ * 依據「3碼銀行代碼 + 4碼分行代碼」精準查詢單一分行資料
+ */
+export function getBranchByCode(
+  bankCode?: string,
+  branchCode4?: string,
+  bankName?: string
+): BankBranchInfo | undefined {
+  const c3 = (bankCode || '').trim().replace(/\D/g, '').slice(0, 3);
+  const c4 = (branchCode4 || '').trim().replace(/\D/g, '').slice(0, 4);
+  if (!c3 || c4.length !== 4) return undefined;
+  const list = getBranchesForBank(c3, bankName);
+  return list.find(b => b.branchCode === c4) || TAIWAN_BANK_BRANCHES.find(b => b.fiscCode === `${c3}${c4}`);
+}
+
+/**
+ * 依據 7 碼通匯代碼（如 0050027 / 0050418）直接反查銀行與分行
+ */
+export function getBranchBy7DigitCode(code7?: string): BankBranchInfo | undefined {
+  const digits = (code7 || '').trim().replace(/\D/g, '');
+  if (digits.length !== 7) return undefined;
+  return TAIWAN_BANK_BRANCHES.find(b => b.fiscCode === digits);
+}
+
+/**
+ * 智慧雙向搜尋全國銀行與分行（支援多關鍵字如 "土地 基隆"、"005 營業部"、"0050027"、"土銀南港"）
+ */
+export function searchTaiwanBankBranches(
+  keyword?: string,
+  bankCodeFilter?: string,
+  bankNameFilter?: string,
+  limit: number = 120
+): BankBranchInfo[] {
+  const c3Filter = (bankCodeFilter || '').trim().replace(/\D/g, '').slice(0, 3);
+  const base = c3Filter
+    ? getBranchesForBank(c3Filter, bankNameFilter)
+    : TAIWAN_BANK_BRANCHES;
+
+  if (!keyword || !keyword.trim()) {
+    return base.slice(0, limit);
+  }
+
+  const tokens = normalizeTai(keyword)
+    .split(/[\s\-/,]+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return base.slice(0, limit);
+
+  const bankShortMap = new Map<string, string>();
+  for (const bank of TAIWAN_BANKS) {
+    bankShortMap.set(`${bank.code}|${normalizeTai(bank.name)}`, normalizeTai(bank.shortName));
+  }
+
+  const results: BankBranchInfo[] = [];
+  for (const item of base) {
+    const nb = normalizeTai(item.bankName);
+    const shortN = bankShortMap.get(`${item.bankCode}|${nb}`) || '';
+    const br = normalizeTai(item.branchName);
+    const nbNoComm = nb.replace(/商業銀行$/, '銀行');
+    const nbShortTail = nbNoComm.replace(/^臺灣/, '');
+    const haystack = `${item.fiscCode} ${item.bankCode} ${item.branchCode} ${nb} ${shortN} ${br} ${nb}${br} ${shortN}${br} ${nbNoComm}${br} ${nbShortTail}${br}`;
+    const matchedAll = tokens.every(tok => haystack.includes(tok));
+    if (matchedAll) {
+      results.push(item);
+      if (results.length >= limit) break;
+    }
+  }
+  return results;
+}
+

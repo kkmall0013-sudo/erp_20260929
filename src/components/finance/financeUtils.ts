@@ -245,6 +245,16 @@ export function resolveProjectArContract(
   };
 }
 
+/** 判斷 AP 對帳單是否涵蓋目前公司範圍（單一立帳公司或任一有效拆帳列買受公司） */
+export function recTouchesCompanyScope(
+  rec: AccountsPayableReconciliation,
+  matchesCompanyScope: (compId?: string) => boolean
+): boolean {
+  if (matchesCompanyScope(rec.companyId)) return true;
+  const activeSplits = (rec.invoiceSplits || []).filter(s => s.status !== 'VOIDED');
+  return activeSplits.some(s => matchesCompanyScope(s.buyerCompanyId));
+}
+
 /** 計算頂部財務 KPI 與 90 天資金雷達水位 */
 export function computeFinanceKpis(params: {
   inboundReceipts: InboundReceipt[];
@@ -261,8 +271,24 @@ export function computeFinanceKpis(params: {
   );
   const pendingInboundTotal = pendingReceipts.reduce((sum, r) => sum + r.totalAmount, 0);
 
-  const approvedRecsScoped = reconciliations.filter(r => r.status === 'APPROVED' && matchesCompanyScope(r.companyId));
-  const pendingApTotal = approvedRecsScoped.reduce((sum, r) => sum + r.netPayableAmount, 0);
+  const approvedRecsAll = reconciliations.filter(r => r.status === 'APPROVED');
+  let pendingApTotal = 0;
+  let pendingApCount = 0;
+  for (const r of approvedRecsAll) {
+    const activeSplits = (r.invoiceSplits || []).filter(s => s.status !== 'VOIDED');
+    if (activeSplits.length > 0) {
+      const scopedUnpaid = activeSplits.filter(
+        s => s.status === 'APPROVED' && matchesCompanyScope(s.buyerCompanyId)
+      );
+      if (scopedUnpaid.length > 0) {
+        pendingApCount += 1;
+        pendingApTotal += scopedUnpaid.reduce((sum, s) => sum + Number(s.totalAmount || 0), 0);
+      }
+    } else if (matchesCompanyScope(r.companyId)) {
+      pendingApCount += 1;
+      pendingApTotal += Number(r.netPayableAmount || 0);
+    }
+  }
 
   const realBankAccounts = bankAccounts.filter(
     b => !b.isVirtualAccount && b.status === 'ACTIVE' && matchesCompanyScope(b.companyId)
@@ -285,7 +311,7 @@ export function computeFinanceKpis(params: {
   return {
     pendingInboundCount: pendingReceipts.length,
     pendingInboundTotal,
-    pendingApCount: approvedRecsScoped.length,
+    pendingApCount,
     pendingApTotal,
     realBankBalance,
     bossBalance,
@@ -317,7 +343,7 @@ export function buildVendorPoolList(params: {
         vendorName: r.vendorNameSnapshot || bp?.name || '未知廠商',
         vendorTaxId: r.vendorTaxIdSnapshot || bp?.taxId,
         bankFeePayer: bp?.bankFeePayer || 'COMPANY',
-        paymentTermsDays: bp?.paymentTermsDays || 30,
+        paymentTermsDays: bp?.paymentTermsDays ?? 30,
         paymentMethodNotes: bp?.paymentMethodNotes || '',
         receipts: [],
         totalAmount: 0,

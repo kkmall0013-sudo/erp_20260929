@@ -46,6 +46,7 @@ const DEFAULT_APP_SETTINGS: Record<string, string> = {
   APP_PRIMARY_COLOR: '#2d3a4b',
   APP_CUSTOMER_BILLING_MODE: 'FINANCE_ONLY',
   APP_TEST_SANDBOX_PUBLIC: 'false',
+  APP_ENG_VIEW_INBOUND_AMOUNT: 'false',
 };
 
 export const AppSettingsWorkspace: React.FC<AppSettingsWorkspaceProps> = ({

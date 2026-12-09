@@ -84,6 +84,9 @@ export function getAllInboundReceipts(filters?: {
   const reconciliationIdIdx = colIdx('reconciliationId');
   const reconciliationNumberIdx = colIdx('reconciliationNumber');
   const purchaseOrderIdIdx = colIdx('purchaseOrderId');
+  const parentReceiptIdIdx = colIdx('parentReceiptId');
+  const parentReceiptNumberIdx = colIdx('parentReceiptNumber');
+  const splitGroupTagIdx = colIdx('splitGroupTag');
   const statusIdx = colIdx('status');
   const attachmentFileIdIdx = colIdx('attachmentFileId');
   const attachmentFileNameIdx = colIdx('attachmentFileName');
@@ -112,6 +115,9 @@ export function getAllInboundReceipts(filters?: {
     reconciliationId: reconciliationIdIdx !== -1 && row[reconciliationIdIdx] ? String(row[reconciliationIdIdx]) : undefined,
     reconciliationNumber: reconciliationNumberIdx !== -1 && row[reconciliationNumberIdx] ? String(row[reconciliationNumberIdx]) : undefined,
     purchaseOrderId: purchaseOrderIdIdx !== -1 && row[purchaseOrderIdIdx] ? String(row[purchaseOrderIdIdx]) : undefined,
+    parentReceiptId: parentReceiptIdIdx !== -1 && row[parentReceiptIdIdx] ? String(row[parentReceiptIdIdx]) : undefined,
+    parentReceiptNumber: parentReceiptNumberIdx !== -1 && row[parentReceiptNumberIdx] ? String(row[parentReceiptNumberIdx]) : undefined,
+    splitGroupTag: splitGroupTagIdx !== -1 && row[splitGroupTagIdx] ? String(row[splitGroupTagIdx]) : undefined,
     status: ((statusIdx !== -1 && row[statusIdx]) || 'DRAFT') as InboundReceiptStatus,
     attachmentFileId: attachmentFileIdIdx !== -1 && row[attachmentFileIdIdx] ? String(row[attachmentFileIdIdx]) : undefined,
     attachmentFileName: attachmentFileNameIdx !== -1 && row[attachmentFileNameIdx] ? String(row[attachmentFileNameIdx]) : undefined,
@@ -222,47 +228,52 @@ export function createInboundReceipt(
   const status = data.status || 'DRAFT';
   const billingStatus = data.billingStatus || 'PENDING_BILLING';
 
-  try {
-    dbInstance.run('ALTER TABLE inbound_receipts ADD COLUMN projectCodeSnapshot TEXT;');
-  } catch (_) {}
-  try {
-    dbInstance.run('ALTER TABLE inbound_receipts ADD COLUMN orderNumber TEXT;');
-  } catch (_) {}
+  try { dbInstance.run('ALTER TABLE inbound_receipts ADD COLUMN projectCodeSnapshot TEXT;'); } catch (_) {}
+  try { dbInstance.run('ALTER TABLE inbound_receipts ADD COLUMN orderNumber TEXT;'); } catch (_) {}
+  try { dbInstance.run('ALTER TABLE inbound_receipts ADD COLUMN parentReceiptId TEXT;'); } catch (_) {}
+  try { dbInstance.run('ALTER TABLE inbound_receipts ADD COLUMN parentReceiptNumber TEXT;'); } catch (_) {}
+  try { dbInstance.run('ALTER TABLE inbound_receipts ADD COLUMN splitGroupTag TEXT;'); } catch (_) {}
 
-  dbInstance.run(`
-    INSERT INTO inbound_receipts (
+  dbInstance.run(
+    `INSERT INTO inbound_receipts (
       id, receiptNumber, companyId, projectId, projectNameSnapshot, projectCodeSnapshot,
       vendorId, vendorNameSnapshot, vendorTaxIdSnapshot, deliveryNoteNumber, orderNumber,
       receivedDate, receivedBy, totalAmount, billingStatus,
       reconciliationId, reconciliationNumber, purchaseOrderId,
+      parentReceiptId, parentReceiptNumber, splitGroupTag,
       status, attachmentFileId, attachmentFileName, notes,
       isDeleted, version, createdAt, updatedAt
-    ) VALUES (
-      '${id}',
-      '${receiptNumber.replace(/'/g, "''")}',
-      '${(data.companyId || 'COMP-01').replace(/'/g, "''")}',
-      '${(data.projectId || '').replace(/'/g, "''")}',
-      '${(projectNameSnapshot || '').replace(/'/g, "''")}',
-      '${(projectCodeSnapshot || '').replace(/'/g, "''")}',
-      '${(data.vendorId || '').replace(/'/g, "''")}',
-      '${(vendorNameSnapshot || '').replace(/'/g, "''")}',
-      '${(vendorTaxIdSnapshot || '').replace(/'/g, "''")}',
-      '${(data.deliveryNoteNumber || '').replace(/'/g, "''")}',
-      ${data.orderNumber ? `'${data.orderNumber.replace(/'/g, "''")}'` : 'NULL'},
-      '${receivedDate}',
-      '${(data.receivedBy || '點收人').replace(/'/g, "''")}',
-      ${totalAmount},
-      '${billingStatus}',
-      ${data.reconciliationId ? `'${data.reconciliationId}'` : 'NULL'},
-      ${data.reconciliationNumber ? `'${data.reconciliationNumber}'` : 'NULL'},
-      ${data.purchaseOrderId ? `'${data.purchaseOrderId}'` : 'NULL'},
-      '${status}',
-      ${data.attachmentFileId ? `'${data.attachmentFileId}'` : 'NULL'},
-      ${data.attachmentFileName ? `'${data.attachmentFileName.replace(/'/g, "''")}'` : 'NULL'},
-      ${data.notes ? `'${data.notes.replace(/'/g, "''")}'` : 'NULL'},
-      0, 1, '${now}', '${now}'
-    );
-  `);
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?);`,
+    [
+      id,
+      receiptNumber,
+      data.companyId || 'COMP-01',
+      data.projectId || '',
+      projectNameSnapshot || '',
+      projectCodeSnapshot || '',
+      data.vendorId || '',
+      vendorNameSnapshot || '',
+      vendorTaxIdSnapshot || '',
+      data.deliveryNoteNumber || '',
+      data.orderNumber || null,
+      receivedDate,
+      data.receivedBy || '點收人',
+      totalAmount,
+      billingStatus,
+      data.reconciliationId || null,
+      data.reconciliationNumber || null,
+      data.purchaseOrderId || null,
+      data.parentReceiptId || null,
+      data.parentReceiptNumber || null,
+      data.splitGroupTag?.trim() || null,
+      status,
+      data.attachmentFileId || null,
+      data.attachmentFileName || null,
+      data.notes || null,
+      now,
+      now,
+    ]
+  );
 
   for (const item of processedItems) {
     dbInstance.run(`
@@ -315,6 +326,9 @@ export function createInboundReceipt(
     reconciliationId: data.reconciliationId,
     reconciliationNumber: data.reconciliationNumber,
     purchaseOrderId: data.purchaseOrderId,
+    parentReceiptId: data.parentReceiptId,
+    parentReceiptNumber: data.parentReceiptNumber,
+    splitGroupTag: data.splitGroupTag?.trim() || undefined,
     status,
     attachmentFileId: data.attachmentFileId,
     attachmentFileName: data.attachmentFileName,
@@ -543,6 +557,157 @@ export function voidInboundReceipt(id: string, notes?: string): InboundReceipt {
   notifyListeners();
 
   return getInboundReceiptById(id)!;
+}
+
+export function splitInboundReceiptByItems(
+  receiptId: string,
+  itemIdsToSplit: string[],
+  options?: {
+    operatorName?: string;
+    splitTag?: string;
+    companyId?: string;
+    notes?: string;
+  }
+): { parentReceipt: InboundReceipt; childReceipt: InboundReceipt } {
+  const dbInstance = getDbInstance();
+  if (!dbInstance) throw new Error('資料庫尚未就緒');
+  ensureDatabaseIntegrity(dbInstance);
+
+  const existing = getInboundReceiptById(receiptId);
+  if (!existing) throw new Error(`找不到進貨簽收單: ${receiptId}`);
+  if (existing.status === 'VOIDED') throw new Error('已作廢之進貨單不可進行拆單');
+  if (existing.billingStatus !== 'PENDING_BILLING') {
+    throw new Error('該進貨單已納入會計對帳請款，禁止拆單；請先作廢或解除對帳後再執行');
+  }
+
+  const allItems = existing.items || [];
+  if (allItems.length < 2) {
+    throw new Error('進貨明細須至少包含 2 筆以上材料項目才能拆出獨立子單');
+  }
+
+  const splitIdSet = new Set(itemIdsToSplit);
+  const selectedItems = allItems.filter(it => splitIdSet.has(it.id));
+  const remainingItems = allItems.filter(it => !splitIdSet.has(it.id));
+
+  if (selectedItems.length === 0) throw new Error('請至少勾選 1 筆要拆出獨立請款的進貨明細');
+  if (remainingItems.length === 0) throw new Error('不可將全部明細都拆出，母單須至少保留 1 筆明細');
+
+  let seq = 1;
+  let childNumber = `${existing.receiptNumber}-${seq}`;
+  while (true) {
+    const dupCheck = dbInstance.exec(
+      `SELECT id FROM inbound_receipts WHERE receiptNumber = ?;`,
+      [childNumber]
+    );
+    if (!dupCheck.length || !dupCheck[0].values.length) break;
+    seq++;
+    childNumber = `${existing.receiptNumber}-${seq}`;
+  }
+
+  const now = new Date().toISOString();
+  const childId = `INB-REC-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const childTotal = selectedItems.reduce((s, it) => s + Number(it.lineTotal || 0), 0);
+  const parentRemainingTotal = remainingItems.reduce((s, it) => s + Number(it.lineTotal || 0), 0);
+  const splitTag = options?.splitTag?.trim() || undefined;
+  const childCompanyId = options?.companyId || existing.companyId;
+  const childNotes = [
+    options?.notes?.trim(),
+    splitTag ? `[${splitTag}]` : '',
+    `自母單 ${existing.receiptNumber} 拆出`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  dbInstance.run(
+    `INSERT INTO inbound_receipts (
+      id, receiptNumber, companyId, projectId, projectNameSnapshot, projectCodeSnapshot,
+      vendorId, vendorNameSnapshot, vendorTaxIdSnapshot, deliveryNoteNumber, orderNumber,
+      receivedDate, receivedBy, totalAmount, billingStatus,
+      reconciliationId, reconciliationNumber, purchaseOrderId,
+      parentReceiptId, parentReceiptNumber, splitGroupTag,
+      status, attachmentFileId, attachmentFileName, notes,
+      isDeleted, version, createdAt, updatedAt
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING_BILLING', NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?);`,
+    [
+      childId,
+      childNumber,
+      childCompanyId,
+      existing.projectId,
+      existing.projectNameSnapshot || '',
+      existing.projectCodeSnapshot || '',
+      existing.vendorId,
+      existing.vendorNameSnapshot || '',
+      existing.vendorTaxIdSnapshot || '',
+      existing.deliveryNoteNumber || '',
+      existing.orderNumber || null,
+      existing.receivedDate,
+      existing.receivedBy || '點收人',
+      childTotal,
+      existing.purchaseOrderId || null,
+      existing.id,
+      existing.receiptNumber,
+      splitTag || null,
+      existing.status,
+      existing.attachmentFileId || null,
+      existing.attachmentFileName || null,
+      childNotes || null,
+      now,
+      now,
+    ]
+  );
+
+  for (const item of selectedItems) {
+    dbInstance.run(
+      `UPDATE inbound_receipt_items SET receiptId = ? WHERE id = ? AND receiptId = ?;`,
+      [childId, item.id, existing.id]
+    );
+  }
+
+  dbInstance.run(
+    `UPDATE inbound_receipts SET totalAmount = ?, version = version + 1, updatedAt = ? WHERE id = ?;`,
+    [parentRemainingTotal, now, existing.id]
+  );
+
+  if (existing.status === 'POSTED' && existing.projectId) {
+    const costDelta = (parentRemainingTotal + childTotal) - existing.totalAmount;
+    if (Math.abs(costDelta) > 0.001) {
+      try {
+        dbInstance.run(
+          `UPDATE projects SET actualCost = MAX(0, actualCost + ?), updatedAt = ? WHERE id = ?;`,
+          [costDelta, now, existing.projectId]
+        );
+      } catch (_) {}
+    }
+  }
+
+  const operatorName = options?.operatorName || '系統操作員';
+  logAudit(
+    dbInstance,
+    operatorName,
+    '進貨明細拆單',
+    '現場進貨簽收單',
+    existing.receiptNumber,
+    {
+      '母單單號': existing.receiptNumber,
+      '原明細筆數': `${allItems.length} 筆`,
+      '原未稅總額': `NT$ ${existing.totalAmount.toLocaleString()}`,
+    },
+    {
+      '拆出子單號': childNumber,
+      '子單筆數／金額': `${selectedItems.length} 筆 / NT$ ${childTotal.toLocaleString()}`,
+      '母單剩餘筆數／金額': `${remainingItems.length} 筆 / NT$ ${parentRemainingTotal.toLocaleString()}`,
+      '分組標籤': splitTag || '未指定',
+      '案場成本變化': 'NT$ 0 (總額守恆不重複計入)',
+    }
+  );
+
+  saveDatabaseSnapshot();
+  notifyListeners();
+
+  return {
+    parentReceipt: getInboundReceiptById(existing.id)!,
+    childReceipt: getInboundReceiptById(childId)!,
+  };
 }
 
 export function deleteInboundReceipt(

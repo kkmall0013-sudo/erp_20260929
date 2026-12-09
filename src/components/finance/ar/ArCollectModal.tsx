@@ -2,13 +2,17 @@
 // 💰 出納應收收款登錄彈窗（支援部分收款／少收折讓結清／溢收直入案場總帳或暫收池）
 
 import React, { useEffect, useState } from 'react';
-import { Wallet, X } from 'lucide-react';
+import { Eye, FileText, Trash2, Upload, Wallet, X } from 'lucide-react';
 import {
   AccountReceivable,
   Company,
   CompanyBankAccount,
+  StoredMediaFile,
 } from '../../../types/erp';
 import { collectAccountsReceivable } from '../../../db/sqlite';
+import { processUploadedMediaFiles } from '../../../utils/mediaUtils';
+import { TaiwanBankChequeRow } from '../../widgets/TaiwanBankChequeRow';
+import { MediaPreviewLightbox, MediaPreviewItem } from '../../widgets/MediaPreviewLightbox';
 import {
   formatLocalYmd,
   getEligibleReceivingBanks,
@@ -23,6 +27,16 @@ interface ArCollectModalProps {
   onClose: () => void;
   onNotify: (msg: string, type?: 'success' | 'warn' | 'error') => void;
   onCollected: () => void;
+}
+
+function addDaysYmd(baseYmd: string, days: number): string {
+  const parts = baseYmd.split('-').map(Number);
+  const d =
+    parts.length === 3 && !parts.some(isNaN)
+      ? new Date(parts[0], parts[1] - 1, parts[2])
+      : new Date();
+  d.setDate(d.getDate() + days);
+  return formatLocalYmd(d);
 }
 
 export const ArCollectModal: React.FC<ArCollectModalProps> = ({
@@ -41,12 +55,22 @@ export const ArCollectModal: React.FC<ArCollectModalProps> = ({
   const [collectOverpayMode, setCollectOverpayMode] = useState<'TO_PROJECT_ADVANCE' | 'TO_SUSPENSE' | 'DIRECT_OVERPAY'>('TO_PROJECT_ADVANCE');
   const [collectReceivedDate, setCollectReceivedDate] = useState<string>(formatLocalYmd(new Date()));
   const [collectCheckNumber, setCollectCheckNumber] = useState<string>('');
+  const [collectCheckIssueDate, setCollectCheckIssueDate] = useState<string>(formatLocalYmd(new Date()));
   const [collectCheckDueDate, setCollectCheckDueDate] = useState<string>(formatLocalYmd(new Date()));
+  const [collectDrawerBankCode, setCollectDrawerBankCode] = useState<string>('');
   const [collectDrawerBank, setCollectDrawerBank] = useState<string>('');
+  const [collectDrawerBranch, setCollectDrawerBranch] = useState<string>('');
+  const [collectDrawerAccountNumber, setCollectDrawerAccountNumber] = useState<string>('');
+  const [collectPayeeName, setCollectPayeeName] = useState<string>('');
+  const [collectIsCrossed, setCollectIsCrossed] = useState<boolean>(true);
+  const [collectIsNonNegotiable, setCollectIsNonNegotiable] = useState<boolean>(true);
+  const [collectChequeFiles, setCollectChequeFiles] = useState<StoredMediaFile[]>([]);
+  const [lightboxMedia, setLightboxMedia] = useState<MediaPreviewItem | null>(null);
   const [collectNotes, setCollectNotes] = useState<string>('');
 
   useEffect(() => {
     if (!targetAr) return;
+    const today = formatLocalYmd(new Date());
     const hasInv = targetAr.hasInvoice !== false;
     const eligibleBanks = getEligibleReceivingBanks(
       bankAccounts,
@@ -54,15 +78,25 @@ export const ArCollectModal: React.FC<ArCollectModalProps> = ({
       hasInv,
       targetAr.invoiceIssueMode
     );
+    const comp = companies.find(c => c.id === targetAr.companyId);
     setCollectMethod(eligibleBanks.length > 0 ? 'TT' : 'CASH');
     setCollectBankAccountId(eligibleBanks[0]?.id || 'CASH');
     setCollectReceivedAmount(String(targetAr.remainingAmount));
     setCollectShortageMode('PARTIAL');
     setCollectOverpayMode('TO_PROJECT_ADVANCE');
-    setCollectReceivedDate(formatLocalYmd(new Date()));
+    setCollectReceivedDate(today);
     setCollectCheckNumber('');
-    setCollectCheckDueDate(targetAr.dueDate || formatLocalYmd(new Date()));
+    setCollectCheckIssueDate(today);
+    setCollectCheckDueDate(targetAr.dueDate || today);
+    setCollectDrawerBankCode('');
     setCollectDrawerBank('');
+    setCollectDrawerBranch('');
+    setCollectDrawerAccountNumber('');
+    setCollectPayeeName(comp?.name || comp?.shortName || '本公司');
+    setCollectIsCrossed(true);
+    setCollectIsNonNegotiable(true);
+    setCollectChequeFiles([]);
+    setLightboxMedia(null);
     setCollectNotes('');
   }, [targetAr]);
 
@@ -127,8 +161,20 @@ export const ArCollectModal: React.FC<ArCollectModalProps> = ({
           overpaymentHandling: overpayAmt > 0 ? collectOverpayMode : undefined,
           receivedDate: collectReceivedDate,
           checkNumber: collectMethod === 'CHECK' ? collectCheckNumber.trim() : undefined,
+          checkIssueDate: collectMethod === 'CHECK' ? collectCheckIssueDate : undefined,
           checkDueDate: collectMethod === 'CHECK' ? collectCheckDueDate : undefined,
-          drawerBank: collectMethod === 'CHECK' ? collectDrawerBank.trim() : undefined,
+          drawerBankCode: collectMethod === 'CHECK' ? collectDrawerBankCode.trim() || undefined : undefined,
+          drawerBank: collectMethod === 'CHECK' ? collectDrawerBank.trim() || undefined : undefined,
+          drawerBranch: collectMethod === 'CHECK' ? collectDrawerBranch.trim() || undefined : undefined,
+          drawerAccountNumber:
+            collectMethod === 'CHECK' ? collectDrawerAccountNumber.trim() || undefined : undefined,
+          payeeName: collectMethod === 'CHECK' ? collectPayeeName.trim() || undefined : undefined,
+          isCrossed: collectMethod === 'CHECK' ? collectIsCrossed : undefined,
+          isNonNegotiable: collectMethod === 'CHECK' ? collectIsNonNegotiable : undefined,
+          chequeFiles:
+            collectMethod === 'CHECK' && collectChequeFiles.length > 0
+              ? collectChequeFiles
+              : undefined,
           notes: collectNotes.trim() || undefined,
         },
         operatorName || 'B出納'
@@ -150,9 +196,19 @@ export const ArCollectModal: React.FC<ArCollectModalProps> = ({
     }
   };
 
+  const handleUploadChequeFiles = async (files: FileList | null) => {
+    const uploaded = await processUploadedMediaFiles(files, fileName => {
+      onNotify(`讀取檔案 ${fileName} 失敗`, 'error');
+    });
+    if (uploaded.length > 0) {
+      setCollectChequeFiles(prev => [...prev, ...uploaded]);
+      onNotify(`📎 已附加 ${uploaded.length} 份支票影本`, 'success');
+    }
+  };
+
   return (
     <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4 backdrop-blur-xs">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg p-5 space-y-4 text-xs animate-in fade-in zoom-in-95 max-h-[92vh] overflow-y-auto">
+      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl p-5 space-y-4 text-xs animate-in fade-in zoom-in-95 max-h-[92vh] overflow-y-auto">
         <div className="flex items-center justify-between border-b border-slate-100 pb-2">
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
             <Wallet className="w-4 h-4 text-emerald-600" />
@@ -330,40 +386,199 @@ export const ArCollectModal: React.FC<ArCollectModalProps> = ({
         )}
 
         {collectMethod === 'CHECK' && (
-          <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2.5">
+          <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-3">
             <div className="text-[11px] font-bold text-amber-900">
               📝 收到業主支票會先入「票據雷達」黃燈待兌現；銀行餘額於到期確認兌現後方正式增加
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+
+            {/* 一行雙格：付款銀行 + 付款分行 (支援連打如：台灣銀行虎尾分行) */}
+            <TaiwanBankChequeRow
+              bankCode={collectDrawerBankCode}
+              bankName={collectDrawerBank}
+              branchName={collectDrawerBranch}
+              onChange={next => {
+                setCollectDrawerBankCode(next.bankCode);
+                setCollectDrawerBank(next.bankName);
+                setCollectDrawerBranch(next.branchName);
+              }}
+            />
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div>
-                <label className="block text-[10px] font-bold text-slate-700 mb-1">支票號碼 *</label>
+                <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                  支票號碼 <span className="text-rose-500">*</span>
+                </label>
                 <input
                   type="text"
                   value={collectCheckNumber}
-                  onChange={(e) => setCollectCheckNumber(e.target.value.toUpperCase())}
-                  placeholder="例: RC-556677"
-                  className="w-full bg-white border border-amber-300 rounded p-1.5 font-mono font-bold"
+                  onChange={e => setCollectCheckNumber(e.target.value.toUpperCase())}
+                  placeholder="例：RC-556677"
+                  className="w-full bg-white border border-amber-300 rounded-lg p-2 font-mono font-bold text-slate-900 outline-none focus:border-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                  支存帳號 (選填，空白可)
+                </label>
+                <input
+                  type="text"
+                  value={collectDrawerAccountNumber}
+                  onChange={e => setCollectDrawerAccountNumber(e.target.value)}
+                  placeholder="票面左下角支存帳號"
+                  className="w-full bg-white border border-amber-300 rounded-lg p-2 font-mono font-semibold text-slate-900 outline-none focus:border-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-700 mb-1">受款人抬頭</label>
+                <input
+                  type="text"
+                  value={collectPayeeName}
+                  onChange={e => setCollectPayeeName(e.target.value)}
+                  placeholder="例：本公司全銜"
+                  className="w-full bg-white border border-amber-300 rounded-lg p-2 font-semibold text-slate-900 outline-none focus:border-indigo-500"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[10px] font-bold text-slate-700 mb-1">票面發票日 (開票日)</label>
+                <input
+                  type="date"
+                  value={collectCheckIssueDate}
+                  onChange={e => setCollectCheckIssueDate(e.target.value)}
+                  className="w-full bg-white border border-amber-300 rounded-lg p-2 font-mono font-bold text-slate-900 outline-none"
                 />
               </div>
               <div>
-                <label className="block text-[10px] font-bold text-slate-700 mb-1">票面到期日</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[10px] font-bold text-slate-700">票面到期日 (兌現提示日)</label>
+                  <div className="flex items-center gap-1">
+                    {[
+                      { label: '即期', days: 0 },
+                      { label: '+30天', days: 30 },
+                      { label: '+60天', days: 60 },
+                    ].map(opt => (
+                      <button
+                        key={opt.days}
+                        type="button"
+                        onClick={() =>
+                          setCollectCheckDueDate(
+                            addDaysYmd(collectCheckIssueDate || collectReceivedDate, opt.days)
+                          )
+                        }
+                        className="px-1.5 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 text-[10px] font-bold cursor-pointer"
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <input
                   type="date"
                   value={collectCheckDueDate}
-                  onChange={(e) => setCollectCheckDueDate(e.target.value)}
-                  className="w-full bg-white border border-amber-300 rounded p-1.5 font-mono font-bold"
+                  onChange={e => setCollectCheckDueDate(e.target.value)}
+                  className="w-full bg-white border border-amber-300 rounded-lg p-2 font-mono font-bold text-slate-900 outline-none"
                 />
               </div>
-              <div>
-                <label className="block text-[10px] font-bold text-slate-700 mb-1">發票銀行 (選填)</label>
+            </div>
+
+            {/* 畫線與禁止背書轉讓獨立勾選 */}
+            <div className="flex flex-wrap items-center gap-4 bg-white p-2.5 rounded-lg border border-amber-200">
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
                 <input
-                  type="text"
-                  value={collectDrawerBank}
-                  onChange={(e) => setCollectDrawerBank(e.target.value)}
-                  placeholder="例: 國泰世華"
-                  className="w-full bg-white border border-amber-300 rounded p-1.5"
+                  type="checkbox"
+                  checked={collectIsCrossed}
+                  onChange={e => setCollectIsCrossed(e.target.checked)}
+                  className="rounded border-amber-400 text-indigo-600 w-4 h-4"
                 />
+                <span>═ 票面有畫線（平行線，限存帳戶）</span>
+              </label>
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={collectIsNonNegotiable}
+                  onChange={e => setCollectIsNonNegotiable(e.target.checked)}
+                  className="rounded border-amber-400 text-amber-600 w-4 h-4"
+                />
+                <span>🔒 禁止背書轉讓</span>
+              </label>
+            </div>
+
+            {/* 支票正反面影本 / PDF 上傳 */}
+            <div className="space-y-2 pt-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold text-slate-700">
+                  支票正反面影本／掃描檔 ({collectChequeFiles.length})
+                </span>
+                <label className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer">
+                  <Upload className="w-3 h-3" />
+                  <span>上傳影本／PDF</span>
+                  <input
+                    type="file"
+                    accept="image/*,application/pdf"
+                    multiple
+                    onChange={e => {
+                      handleUploadChequeFiles(e.target.files);
+                      e.target.value = '';
+                    }}
+                    className="hidden"
+                  />
+                </label>
               </div>
+
+              {collectChequeFiles.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {collectChequeFiles.map(file => {
+                    const isPdf = file.fileType === 'PDF';
+                    return (
+                      <div
+                        key={file.id}
+                        className="flex items-center gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-amber-200 text-[11px]"
+                      >
+                        {isPdf ? (
+                          <FileText className="w-4 h-4 text-rose-600 shrink-0" />
+                        ) : (
+                          <img
+                            src={file.dataUrl}
+                            alt={file.name}
+                            className="w-7 h-5 object-cover rounded border border-slate-200 shrink-0"
+                          />
+                        )}
+                        <span className="max-w-[140px] truncate font-medium text-slate-700">
+                          {file.name}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLightboxMedia({
+                              url: file.dataUrl,
+                              title: `收受支票影本 - ${file.name}`,
+                              isPdf
+                            })
+                          }
+                          className="text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                          title="預覽"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCollectChequeFiles(prev => prev.filter(f => f.id !== file.id))
+                          }
+                          className="text-rose-500 hover:text-rose-700 cursor-pointer"
+                          title="移除"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -403,6 +618,9 @@ export const ArCollectModal: React.FC<ArCollectModalProps> = ({
           </button>
         </div>
       </div>
+      {lightboxMedia && (
+        <MediaPreviewLightbox media={lightboxMedia} onClose={() => setLightboxMedia(null)} />
+      )}
     </div>
   );
 };

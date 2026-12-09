@@ -45,6 +45,7 @@ export const ClientUpgradeVendorModal: React.FC<ClientUpgradeVendorModalProps> =
   const [taxId, setTaxId] = useState('');
   const [bankCode, setBankCode] = useState('004');
   const [bankName, setBankName] = useState('臺灣銀行');
+  const [branchCode, setBranchCode] = useState('');
   const [branchName, setBranchName] = useState('');
   const [bankAccount, setBankAccount] = useState('');
   const [bankAccountName, setBankAccountName] = useState('');
@@ -62,9 +63,11 @@ export const ClientUpgradeVendorModal: React.FC<ClientUpgradeVendorModalProps> =
       setWorkScopeSub(client.categorySub || client.serviceCategorySub || client.name);
       setBankCode(client.bankCode || '004');
       setBankName(client.bankName || '臺灣銀行');
+      setBranchCode(client.branchCode || client.bankAccounts?.[0]?.branchCode || '');
+      setBranchName(client.branchName || client.bankAccounts?.[0]?.branchName || '');
       setBankAccount(client.bankAccount || '');
       setBankAccountName(client.bankAccountName || client.name);
-      setPaymentTermsDays(client.paymentTermsDays || 30);
+      setPaymentTermsDays(client.paymentTermsDays ?? 30);
       setHasInvoice(client.hasInvoice !== false);
       setBankFeePayer(client.bankFeePayer || 'COMPANY');
       setErrorMessage(null);
@@ -98,6 +101,8 @@ export const ClientUpgradeVendorModal: React.FC<ClientUpgradeVendorModalProps> =
         taxId: taxId.trim(),
         bankCode: bankCode.trim(),
         bankName: bankName.trim(),
+        branchCode: branchCode.trim(),
+        branchName: branchName.trim(),
         bankAccount: bankAccount.trim(),
         bankAccountName: (bankAccountName.trim() || client.name),
         paymentTermsDays,
@@ -109,6 +114,7 @@ export const ClientUpgradeVendorModal: React.FC<ClientUpgradeVendorModalProps> =
             bpId: client.id,
             bankCode: bankCode.trim(),
             bankName: bankName.trim(),
+            branchCode: branchCode.trim(),
             branchName: branchName.trim(),
             accountNumber: bankAccount.trim(),
             accountName: (bankAccountName.trim() || client.name),
@@ -264,30 +270,21 @@ export const ClientUpgradeVendorModal: React.FC<ClientUpgradeVendorModalProps> =
             </div>
 
             <TaiwanBankPickerWidget
-              label="請款放行匯款機構 (3 碼代號)"
+              label="請款放行匯款機構與分行 (3碼銀行 + 4碼分行 = 7碼)"
               bankCode={bankCode}
               bankName={bankName}
+              branchCode={branchCode}
+              branchName={branchName}
               onChange={(bank) => {
                 setBankCode(bank.bankCode);
                 setBankName(bank.bankName);
+                setBranchCode(bank.branchCode || '');
+                setBranchName(bank.branchName || '');
               }}
               required={true}
             />
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                  分行名稱
-                </label>
-                <input
-                  type="text"
-                  value={branchName}
-                  onChange={(e) => setBranchName(e.target.value)}
-                  placeholder="例：營業部、信義分行"
-                  className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-slate-800 text-xs focus:bg-white focus:ring-1 focus:ring-indigo-500 outline-none"
-                />
-              </div>
-
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] font-medium text-slate-700 mb-1">
                   金融帳號 <span className="text-rose-500">*</span>
@@ -322,9 +319,10 @@ export const ClientUpgradeVendorModal: React.FC<ClientUpgradeVendorModalProps> =
                 </label>
                 <select
                   value={paymentTermsDays}
-                  onChange={(e) => setPaymentTermsDays(Number(e.target.value) || 30)}
+                  onChange={(e) => setPaymentTermsDays(Number(e.target.value))}
                   className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-slate-800 font-semibold focus:bg-white focus:ring-1 focus:ring-indigo-500 outline-none"
                 >
+                  <option value={-1}>未指定</option>
                   <option value={0}>當月結清 (現金 / 即期)</option>
                   <option value={15}>月結 15 天</option>
                   <option value={30}>月結 30 天 (標準)</option>
@@ -362,6 +360,19 @@ export const ClientUpgradeVendorModal: React.FC<ClientUpgradeVendorModalProps> =
                 </div>
               </div>
             </div>
+
+            <label className="flex items-center gap-2 pt-1 cursor-pointer text-xs font-bold text-slate-800">
+              <input
+                type="checkbox"
+                checked={!hasInvoice}
+                onChange={e => setHasInvoice(!e.target.checked)}
+                className="rounded text-amber-600 focus:ring-amber-500"
+              />
+              <span>免用統一發票</span>
+              <span className="text-[11px] font-normal text-slate-500">
+                （未勾選預設開立統一發票；個人工班或免開收據者再勾選）
+              </span>
+            </label>
           </div>
 
           {/* 底部按鈕 */}

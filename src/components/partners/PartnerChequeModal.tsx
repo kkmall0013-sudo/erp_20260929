@@ -92,8 +92,16 @@ export const PartnerChequeModal: React.FC<PartnerChequeModalProps> = ({
           <TaiwanBankPickerWidget
             bankCode={editingCheque.bankCode || '004'}
             bankName={editingCheque.bankName || '臺灣銀行'}
-            onChange={({ bankCode, bankName }) => setEditingCheque({ ...editingCheque, bankCode, bankName })}
-            label="付款銀行金融機構 (全國 400+ 金融資料庫速查)"
+            branchName={editingCheque.branchName || ''}
+            onChange={({ bankCode, bankName, branchName }) =>
+              setEditingCheque({
+                ...editingCheque,
+                bankCode,
+                bankName,
+                branchName: branchName || editingCheque.branchName
+              })
+            }
+            label="付款銀行金融機構與分行 (全國 5,031 分行 7 碼速查)"
             required
           />
 

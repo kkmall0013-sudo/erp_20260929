@@ -2,17 +2,20 @@
 // 💳 出納放款出金付款單彈窗（付款方式擇定、四柱平衡校驗、連續票號與排程快選）
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Calendar, RotateCcw, Wallet, X } from 'lucide-react';
+import { RotateCcw, Wallet, X } from 'lucide-react';
 import {
   AccountsPayableReconciliation,
+  ApReconciliationInvoiceSplit,
   BusinessPartner,
   Company,
   CompanyBankAccount,
   PaymentLineItem,
+  StoredMediaFile,
 } from '../../../types/erp';
 import { createPaymentRecord } from '../../../db/sqlite';
+import { processUploadedMediaFiles } from '../../../utils/mediaUtils';
+import { MediaPreviewLightbox, MediaPreviewItem } from '../../widgets/MediaPreviewLightbox';
 import {
-  computeTermsPaymentDate,
   filterBanksForMethod,
   formatLocalYmd,
   getAllowedPaymentMethods,
@@ -22,9 +25,11 @@ import {
   pickNearestScheduleDate,
   resolveScheduleInfo,
 } from '../financeUtils';
+import { ApCheckScheduleSection } from './ApCheckScheduleSection';
 
 interface ApCashierPaymentModalProps {
   targetRec: AccountsPayableReconciliation | null;
+  targetSplit?: ApReconciliationInvoiceSplit | null;
   partners: BusinessPartner[];
   companies: Company[];
   bankAccounts: CompanyBankAccount[];
@@ -40,6 +45,7 @@ interface ApCashierPaymentModalProps {
 
 export const ApCashierPaymentModal: React.FC<ApCashierPaymentModalProps> = ({
   targetRec,
+  targetSplit = null,
   partners,
   companies,
   bankAccounts,
@@ -55,7 +61,13 @@ export const ApCashierPaymentModal: React.FC<ApCashierPaymentModalProps> = ({
   const [payBankAccountId, setPayBankAccountId] = useState<string>('');
   const [payMethod, setPayMethod] = useState<'TT' | 'CHECK' | 'CASH'>('CASH');
   const [payCheckNumber, setPayCheckNumber] = useState<string>('');
+  const [payCheckIssueDate, setPayCheckIssueDate] = useState<string>(() => formatLocalYmd(new Date()));
   const [payCheckDueDate, setPayCheckDueDate] = useState<string>('');
+  const [payCheckPayeeName, setPayCheckPayeeName] = useState<string>('');
+  const [payCheckIsCrossed, setPayCheckIsCrossed] = useState<boolean>(true);
+  const [payCheckIsNonNegotiable, setPayCheckIsNonNegotiable] = useState<boolean>(true);
+  const [payCheckFiles, setPayCheckFiles] = useState<StoredMediaFile[]>([]);
+  const [lightboxMedia, setLightboxMedia] = useState<MediaPreviewItem | null>(null);
   const [payFeeAmount, setPayFeeAmount] = useState<number>(30);
   const [payIsFeeAbsorbed, setPayIsFeeAbsorbed] = useState<boolean>(true);
   const [payDeductionAmount, setPayDeductionAmount] = useState<number>(0);
@@ -63,13 +75,39 @@ export const ApCashierPaymentModal: React.FC<ApCashierPaymentModalProps> = ({
   const [payNotes, setPayNotes] = useState<string>('');
   const [payIsBossAdvance, setPayIsBossAdvance] = useState<boolean>(false);
 
+  const effectiveCompanyId = targetSplit?.buyerCompanyId || targetRec?.companyId || '';
+  const effectiveHasInvoice = targetSplit
+    ? Boolean(targetSplit.hasInvoice)
+    : Boolean(targetRec && targetRec.hasInvoice !== false && targetRec.taxType !== 'TAX_EXEMPT');
+  const effectiveTaxType = targetSplit ? targetSplit.taxType : targetRec?.taxType || 'TAX_EXCLUSIVE';
+  const effectiveNetAmount = targetSplit
+    ? Number(targetSplit.netAmount || 0)
+    : targetRec
+    ? Math.max(0, targetRec.inboundTotalAmount - (targetRec.discountAmount || 0))
+    : 0;
+  const effectiveTaxAmount = targetSplit
+    ? Number(targetSplit.taxAmount || 0)
+    : Number(targetRec?.taxAmount || 0);
+  const effectiveTotalAmount = targetSplit
+    ? Number(targetSplit.totalAmount || 0)
+    : Number(targetRec?.netPayableAmount || 0);
+  const effectiveInvoiceNo = targetSplit
+    ? targetSplit.hasInvoice
+      ? targetSplit.invoiceNumber || 'PENDING_NEXT'
+      : 'NONE'
+    : targetRec?.invoiceNumber || '';
+  const effectiveRecBossAdvance = targetSplit
+    ? Boolean(targetSplit.isBossAdvance)
+    : Boolean(targetRec?.isBossAdvance);
+
   const syncPaySelectionForRec = (
     rec: AccountsPayableReconciliation,
+    buyerCompanyId: string,
     allowBossPrivate: boolean,
     preferredMethod?: 'CHECK' | 'TT' | 'CASH',
     preferredBankId?: string
   ) => {
-    const eligible = getEligibleBanks(bankAccounts, rec.companyId, allowBossPrivate);
+    const eligible = getEligibleBanks(bankAccounts, buyerCompanyId, allowBossPrivate);
     const allowed = getAllowedPaymentMethods(eligible);
 
     let targetMethod: 'CHECK' | 'TT' | 'CASH' =
@@ -115,21 +153,25 @@ export const ApCashierPaymentModal: React.FC<ApCashierPaymentModalProps> = ({
 
   useEffect(() => {
     if (!targetRec) return;
+    const compId = targetSplit?.buyerCompanyId || targetRec.companyId;
     const bp = partners.find(p => p.id === targetRec.vendorId);
     const feePayer = bp?.bankFeePayer || 'COMPANY';
     setPayIsFeeAbsorbed(feePayer === 'COMPANY');
 
-    const initBossAdvance = Boolean(targetRec.isBossAdvance);
+    const initBossAdvance = targetSplit ? Boolean(targetSplit.isBossAdvance) : Boolean(targetRec.isBossAdvance);
     setPayIsBossAdvance(initBossAdvance);
 
-    const isNoInv = !targetRec.hasInvoice || targetRec.taxType === 'TAX_EXEMPT';
+    const isNoInv = targetSplit
+      ? !targetSplit.hasInvoice || targetSplit.taxType === 'TAX_EXEMPT'
+      : !targetRec.hasInvoice || targetRec.taxType === 'TAX_EXEMPT';
     const allowBoss =
       isNoInv || (bossInvoicePolicy === 'ALLOW_BOSS_ADVANCE' && initBossAdvance) || initBossAdvance;
 
     const { targetMethod, targetBankId } = syncPaySelectionForRec(
       targetRec,
+      compId,
       allowBoss,
-      targetRec.designatedPaymentMethod,
+      targetSplit && !targetSplit.hasInvoice ? 'CASH' : targetRec.designatedPaymentMethod,
       targetRec.designatedBankAccountId
     );
 
@@ -141,7 +183,7 @@ export const ApCashierPaymentModal: React.FC<ApCashierPaymentModalProps> = ({
           bankAccounts,
           companies,
           globalScheduleDaysStr,
-          targetRec.companyId,
+          compId,
           targetBankId === 'CASH' ? undefined : targetBankId
         );
         setPayCheckDueDate(pickNearestScheduleDate(days));
@@ -150,20 +192,29 @@ export const ApCashierPaymentModal: React.FC<ApCashierPaymentModalProps> = ({
       setPayCheckDueDate(targetRec.paymentDueDate || formatLocalYmd(new Date()));
     }
 
+    setPayCheckIssueDate(formatLocalYmd(new Date()));
+    setPayCheckPayeeName(bp?.name || targetRec.vendorName || '');
+    setPayCheckIsCrossed(true);
+    setPayCheckIsNonNegotiable(true);
+    setPayCheckFiles([]);
+    setLightboxMedia(null);
     setPayDeductionAmount(0);
     setPayDeductionNote('');
+    const splitSuffix = targetSplit
+      ? ` [拆帳#${targetSplit.seqIndex} ${targetSplit.hasInvoice ? (targetSplit.invoiceNumber || '有發票') : '免票現金'}]`
+      : '';
     setPayNotes(
-      `${targetRec.bouncedCheckNumber ? `[退票重付 原票 ${targetRec.bouncedCheckNumber}] ` : ''}沖銷應付對帳單 [${targetRec.reconciliationNumber}] ${
+      `${targetRec.bouncedCheckNumber ? `[退票重付 原票 ${targetRec.bouncedCheckNumber}] ` : ''}沖銷應付對帳單 [${targetRec.reconciliationNumber}]${splitSuffix} ${
         targetRec.paymentTermNotes ? `(${targetRec.paymentTermNotes})` : ''
       }`
     );
-  }, [targetRec]);
+  }, [targetRec, targetSplit]);
 
   const paymentCalculations = useMemo(() => {
     if (!targetRec) {
       return { expectedTotal: 0, actualDisburse: 0, isBalanced: false, fee: 0, deduction: 0 };
     }
-    const expectedTotal = targetRec.netPayableAmount;
+    const expectedTotal = effectiveTotalAmount;
     const deduction = Math.max(0, payDeductionAmount || 0);
     const effectiveFee = payMethod === 'TT' ? Math.max(0, payFeeAmount || 0) : 0;
 
@@ -185,7 +236,7 @@ export const ApCashierPaymentModal: React.FC<ApCashierPaymentModalProps> = ({
       fee: effectiveFee,
       deduction,
     };
-  }, [targetRec, payDeductionAmount, payIsFeeAbsorbed, payFeeAmount, payMethod]);
+  }, [targetRec, effectiveTotalAmount, payDeductionAmount, payIsFeeAbsorbed, payFeeAmount, payMethod]);
 
   if (!targetRec) return null;
 
@@ -197,24 +248,30 @@ export const ApCashierPaymentModal: React.FC<ApCashierPaymentModalProps> = ({
       const nextSeq = targetBank.nextCheckNumber || 1001;
       const digits = targetBank.checkDigits || 6;
       setPayCheckNumber(`${prefix}-${String(nextSeq).padStart(digits, '0')}`);
-      const { days } = resolveScheduleInfo(bankAccounts, companies, globalScheduleDaysStr, targetRec.companyId, bId);
+      const { days } = resolveScheduleInfo(bankAccounts, companies, globalScheduleDaysStr, effectiveCompanyId, bId);
       setPayCheckDueDate(pickNearestScheduleDate(days));
     }
   };
 
   const handlePayMethodChange = (method: 'TT' | 'CHECK' | 'CASH') => {
-    const isNoInv = !targetRec.hasInvoice || targetRec.taxType === 'TAX_EXEMPT';
+    const isNoInv = !effectiveHasInvoice || effectiveTaxType === 'TAX_EXEMPT';
     const allowBoss =
       isNoInv ||
-      Boolean(targetRec.isBossAdvance) ||
+      effectiveRecBossAdvance ||
       (bossInvoicePolicy === 'ALLOW_BOSS_ADVANCE' && payIsBossAdvance);
-    const { targetMethod, targetBankId } = syncPaySelectionForRec(targetRec, allowBoss, method, payBankAccountId);
+    const { targetMethod, targetBankId } = syncPaySelectionForRec(
+      targetRec,
+      effectiveCompanyId,
+      allowBoss,
+      method,
+      payBankAccountId
+    );
     if (targetMethod === 'CHECK') {
       const { days } = resolveScheduleInfo(
         bankAccounts,
         companies,
         globalScheduleDaysStr,
-        targetRec.companyId,
+        effectiveCompanyId,
         targetBankId === 'CASH' ? undefined : targetBankId
       );
       setPayCheckDueDate(pickNearestScheduleDate(days));
@@ -237,7 +294,7 @@ export const ApCashierPaymentModal: React.FC<ApCashierPaymentModalProps> = ({
     const payNo = `PAY-${new Date().toISOString().slice(0, 7).replace('-', '')}-${String(Math.floor(Math.random() * 9000) + 1000)}`;
     const isBossAdvPay = Boolean(
       payIsBossAdvance ||
-        targetRec.isBossAdvance ||
+        effectiveRecBossAdvance ||
         (selectedBank && isBossPrivateAccount(selectedBank))
     );
 
@@ -248,6 +305,7 @@ export const ApCashierPaymentModal: React.FC<ApCashierPaymentModalProps> = ({
           paymentId: '',
           sourceType: 'AP',
           sourceId: targetRec.id,
+          splitId: targetSplit?.id,
           sourceNumber: targetRec.reconciliationNumber,
           itemType: 'STANDARD',
           appliedAmount: paymentCalculations.actualDisburse,
@@ -278,7 +336,7 @@ export const ApCashierPaymentModal: React.FC<ApCashierPaymentModalProps> = ({
       createPaymentRecord(
         {
           paymentNo: payNo,
-          companyId: targetRec.companyId,
+          companyId: effectiveCompanyId,
           currency: 'TWD',
           bankAccountId: payMethod === 'CASH' ? 'CASH' : payBankAccountId,
           bankAccountName: payMethod === 'CASH' ? '公司現金櫃檯 / 零用金' : selectedBank?.bankName || '公司帳戶',
@@ -295,8 +353,17 @@ export const ApCashierPaymentModal: React.FC<ApCashierPaymentModalProps> = ({
           notes: payNotes,
           lineItems,
           checkNumber: payMethod === 'CHECK' ? payCheckNumber : undefined,
+          checkIssueDate: payMethod === 'CHECK' ? payCheckIssueDate : undefined,
           checkDueDate: payMethod === 'CHECK' ? payCheckDueDate : undefined,
+          bankCode: payMethod === 'CHECK' ? selectedBank?.bankCode : undefined,
           drawerBank: selectedBank?.bankName,
+          branchName: payMethod === 'CHECK' ? selectedBank?.branchName : undefined,
+          checkAccountNumber: payMethod === 'CHECK' ? selectedBank?.accountNumber : undefined,
+          payeeName: payMethod === 'CHECK' ? payCheckPayeeName.trim() || targetRec.vendorName : undefined,
+          isCrossed: payMethod === 'CHECK' ? payCheckIsCrossed : undefined,
+          isNonNegotiable: payMethod === 'CHECK' ? payCheckIsNonNegotiable : undefined,
+          chequeFiles:
+            payMethod === 'CHECK' && payCheckFiles.length > 0 ? payCheckFiles : undefined,
           replacesCheckNumber: payMethod === 'CHECK' ? targetRec.bouncedCheckNumber : undefined,
         },
         operatorName || '李出納專員'
@@ -319,17 +386,27 @@ export const ApCashierPaymentModal: React.FC<ApCashierPaymentModalProps> = ({
     }
   };
 
+  const handleUploadPayCheckFiles = async (files: FileList | null) => {
+    const uploaded = await processUploadedMediaFiles(files, fileName => {
+      onNotify(`讀取檔案 ${fileName} 失敗`, 'error');
+    });
+    if (uploaded.length > 0) {
+      setPayCheckFiles(prev => [...prev, ...uploaded]);
+      onNotify(`📎 已附加 ${uploaded.length} 份開立支票存查影本`, 'success');
+    }
+  };
+
   const bpSnapshot = partners.find(p => p.id === targetRec.vendorId);
   const taxModeText =
-    targetRec.taxType === 'TAX_EXCLUSIVE'
+    effectiveTaxType === 'TAX_EXCLUSIVE'
       ? '外加稅'
-      : targetRec.taxType === 'TAX_INCLUSIVE'
+      : effectiveTaxType === 'TAX_INCLUSIVE'
       ? '內含稅'
       : '免稅';
-  const isNoInv = !targetRec.hasInvoice || targetRec.taxType === 'TAX_EXEMPT';
+  const isNoInv = !effectiveHasInvoice || effectiveTaxType === 'TAX_EXEMPT';
   const allowBoss =
-    isNoInv || Boolean(targetRec.isBossAdvance) || (bossInvoicePolicy === 'ALLOW_BOSS_ADVANCE' && payIsBossAdvance);
-  const eligibleBanks = getEligibleBanks(bankAccounts, targetRec.companyId, allowBoss);
+    isNoInv || effectiveRecBossAdvance || (bossInvoicePolicy === 'ALLOW_BOSS_ADVANCE' && payIsBossAdvance);
+  const eligibleBanks = getEligibleBanks(bankAccounts, effectiveCompanyId, allowBoss);
   const allowedMethods = getAllowedPaymentMethods(eligibleBanks);
   const methodBanks = filterBanksForMethod(eligibleBanks, payMethod);
 
@@ -337,14 +414,14 @@ export const ApCashierPaymentModal: React.FC<ApCashierPaymentModalProps> = ({
     bankAccounts,
     companies,
     globalScheduleDaysStr,
-    targetRec.companyId,
+    effectiveCompanyId,
     payBankAccountId && payBankAccountId !== 'CASH' ? payBankAccountId : undefined
   );
   const threeMonthRows = getThreeMonthScheduleRows(activeScheduleDays);
   const partnerTerm = bpSnapshot?.paymentTermsDays;
   const baseTerms = [0, 30, 45, 60, 90];
   const termOptions =
-    partnerTerm && !baseTerms.includes(partnerTerm)
+    partnerTerm !== undefined && partnerTerm >= 0 && !baseTerms.includes(partnerTerm)
       ? [...baseTerms, partnerTerm].sort((a, b) => a - b)
       : baseTerms;
 
@@ -375,9 +452,14 @@ export const ApCashierPaymentModal: React.FC<ApCashierPaymentModalProps> = ({
                   {targetRec.reconciliationNumber}
                 </span>
                 <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-900 border border-purple-200">
-                  {companies.find(c => c.id === targetRec.companyId)?.name || '指定公司'} 立帳
+                  {companies.find(c => c.id === effectiveCompanyId)?.name || '指定公司'} 立帳
                 </span>
-                {targetRec.isBossAdvance && (
+                {targetSplit && (
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-600 text-white">
+                    第 {targetSplit.seqIndex} 筆拆帳憑證 · {targetSplit.hasInvoice ? '進項發票' : '免票現金'}
+                  </span>
+                )}
+                {effectiveRecBossAdvance && (
                   <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
                     老闆私帳核可
                   </span>
@@ -387,11 +469,11 @@ export const ApCashierPaymentModal: React.FC<ApCashierPaymentModalProps> = ({
               <div className="text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                 <span>
                   發票:{' '}
-                  {targetRec.invoiceNumber === 'NONE'
+                  {effectiveInvoiceNo === 'NONE'
                     ? '免用發票'
-                    : targetRec.invoiceNumber === 'PENDING_NEXT'
+                    : effectiveInvoiceNo === 'PENDING_NEXT'
                     ? '下期補票'
-                    : targetRec.invoiceNumber}
+                    : effectiveInvoiceNo}
                 </span>
                 {bpSnapshot?.paymentMethodNotes && (
                   <span className="text-indigo-700 font-semibold">· 廠商慣例: {bpSnapshot.paymentMethodNotes}</span>
@@ -403,12 +485,14 @@ export const ApCashierPaymentModal: React.FC<ApCashierPaymentModalProps> = ({
             </div>
             <div className="text-right">
               <div className="text-[11px] text-slate-500">
-                本金 NT$ {Math.max(0, targetRec.inboundTotalAmount - (targetRec.discountAmount || 0)).toLocaleString()} · 稅額 ({taxModeText}){' '}
-                <b className="text-indigo-700">NT$ {targetRec.taxAmount.toLocaleString()}</b>
+                本金 NT$ {effectiveNetAmount.toLocaleString()} · 稅額 ({taxModeText}){' '}
+                <b className="text-indigo-700">NT$ {effectiveTaxAmount.toLocaleString()}</b>
               </div>
-              <div className="text-[10px] text-slate-400">應付總額期望值</div>
+              <div className="text-[10px] text-slate-400">
+                {targetSplit ? `本拆帳憑證應付金額 (整單總計 NT$ ${targetRec.netPayableAmount.toLocaleString()})` : '應付總額期望值'}
+              </div>
               <div className="text-xl font-mono font-black text-indigo-700">
-                NT$ {targetRec.netPayableAmount.toLocaleString()}
+                NT$ {effectiveTotalAmount.toLocaleString()}
               </div>
             </div>
           </div>
@@ -426,14 +510,15 @@ export const ApCashierPaymentModal: React.FC<ApCashierPaymentModalProps> = ({
                       setPayIsBossAdvance(checked);
                       const { targetMethod, targetBankId } = syncPaySelectionForRec(
                         targetRec,
-                        checked || Boolean(targetRec.isBossAdvance)
+                        effectiveCompanyId,
+                        checked || effectiveRecBossAdvance
                       );
                       if (targetMethod === 'CHECK') {
                         const { days } = resolveScheduleInfo(
                           bankAccounts,
                           companies,
                           globalScheduleDaysStr,
-                          targetRec.companyId,
+                          effectiveCompanyId,
                           targetBankId === 'CASH' ? undefined : targetBankId
                         );
                         setPayCheckDueDate(pickNearestScheduleDate(days));
@@ -530,103 +615,36 @@ export const ApCashierPaymentModal: React.FC<ApCashierPaymentModalProps> = ({
 
           {/* 連續期票號碼 ＋ 三個月排程快選與票期設定 */}
           {payMethod === 'CHECK' && (
-            <div className="bg-amber-50/50 p-3.5 rounded-xl border border-amber-200 space-y-3">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-[11px] font-bold text-amber-900">支票票號 (可自由修正)</label>
-                    <span className="text-[10px] font-mono font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-300">
-                      ✓ 本帳戶連續票號
-                    </span>
-                  </div>
-                  <input
-                    type="text"
-                    value={payCheckNumber}
-                    onChange={(e) => setPayCheckNumber(e.target.value)}
-                    placeholder="CQ-2026001"
-                    className="w-full bg-white border border-amber-300 rounded-lg p-2 font-mono font-bold text-slate-900 outline-none"
-                  />
-                  <div className="text-[10px] text-slate-500 mt-1">
-                    預設帶入本帳戶連續下張票號，若跳號或人工填票可直接修改。
-                  </div>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <label className="text-[11px] font-bold text-amber-900 flex items-center gap-1">
-                      <Calendar className="w-3.5 h-3.5 text-indigo-600" />
-                      <span>預計付款日／支票到期日</span>
-                    </label>
-                    <span
-                      className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 truncate max-w-[180px]"
-                      title={sourceLabel}
-                    >
-                      {sourceLabel}
-                    </span>
-                  </div>
-                  <input
-                    type="date"
-                    value={payCheckDueDate}
-                    onChange={(e) => setPayCheckDueDate(e.target.value)}
-                    className="w-full bg-white border border-amber-300 rounded-lg p-2 font-mono font-bold text-slate-900 outline-none"
-                  />
-                  <div className="text-[10px] text-amber-800 mt-1">
-                    💡 入帳時先掛黃燈期票，到期兌現後才扣存摺真實餘額。
-                  </div>
-                </div>
-              </div>
-
-              <div className="bg-white rounded-xl border border-amber-200/80 p-3 space-y-1.5">
-                {threeMonthRows.map(row => (
-                  <div key={row.offset} className="flex flex-wrap items-center gap-1.5">
-                    <span className="w-20 shrink-0 text-[10px] font-bold text-slate-500">
-                      {row.monthLabel} ({row.yearMonthLabel})
-                    </span>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {row.items.map(item => (
-                        <button
-                          key={item.ymd}
-                          type="button"
-                          onClick={() => setPayCheckDueDate(item.ymd)}
-                          className={`px-2.5 py-1 rounded-md text-[11px] font-mono font-bold border transition-colors cursor-pointer ${
-                            payCheckDueDate === item.ymd
-                              ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
-                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-indigo-50 hover:border-indigo-300'
-                          }`}
-                        >
-                          {item.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-
-                <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-dashed border-slate-200">
-                  <span className="w-20 shrink-0 text-[10px] font-bold text-amber-800">票期快選</span>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {termOptions.map(days => {
-                      const termDate = computeTermsPaymentDate(days);
-                      const isPartnerDefault = partnerTerm === days;
-                      return (
-                        <button
-                          key={days}
-                          type="button"
-                          onClick={() => setPayCheckDueDate(termDate)}
-                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
-                            payCheckDueDate === termDate
-                              ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
-                              : 'bg-amber-50/70 text-amber-900 border-amber-200 hover:bg-amber-100'
-                          }`}
-                        >
-                          {days === 0 ? '即期 (0天)' : `${days}天票`}
-                          {isPartnerDefault ? ' · 廠商約定' : ''}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            </div>
+            <ApCheckScheduleSection
+              payCheckNumber={payCheckNumber}
+              onChangeCheckNumber={setPayCheckNumber}
+              payCheckDueDate={payCheckDueDate}
+              onChangeCheckDueDate={setPayCheckDueDate}
+              payCheckIssueDate={payCheckIssueDate}
+              onChangeCheckIssueDate={setPayCheckIssueDate}
+              payCheckPayeeName={payCheckPayeeName}
+              onChangeCheckPayeeName={setPayCheckPayeeName}
+              payCheckIsCrossed={payCheckIsCrossed}
+              onChangeCheckIsCrossed={setPayCheckIsCrossed}
+              payCheckIsNonNegotiable={payCheckIsNonNegotiable}
+              onChangeCheckIsNonNegotiable={setPayCheckIsNonNegotiable}
+              payCheckFiles={payCheckFiles}
+              onUploadCheckFiles={handleUploadPayCheckFiles}
+              onRemoveCheckFile={(fileId) =>
+                setPayCheckFiles(prev => prev.filter(f => f.id !== fileId))
+              }
+              onPreviewFile={(file) =>
+                setLightboxMedia({
+                  url: file.dataUrl,
+                  title: `開立支票存查影本 - ${file.name}`,
+                  isPdf: file.fileType === 'PDF',
+                })
+              }
+              sourceLabel={sourceLabel}
+              threeMonthRows={threeMonthRows}
+              termOptions={termOptions}
+              partnerTerm={partnerTerm}
+            />
           )}
 
           {/* 匯費與代扣款設定 */}
@@ -741,6 +759,9 @@ export const ApCashierPaymentModal: React.FC<ApCashierPaymentModalProps> = ({
           </button>
         </div>
       </div>
+      {lightboxMedia && (
+        <MediaPreviewLightbox media={lightboxMedia} onClose={() => setLightboxMedia(null)} />
+      )}
     </div>
   );
 };

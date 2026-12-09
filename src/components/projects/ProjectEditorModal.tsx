@@ -3,6 +3,7 @@
 // 包含專案代碼自動預覽、建造執照法定團隊、兩階層建造建物類型、合約甲方(發票開立對象)與起造人分流、預計協力廠商發包清冊
 
 import React, { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   FolderGit2,
   X,
@@ -11,6 +12,7 @@ import {
   Save,
   Settings,
 } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 import {
   Project,
   ProjectSite,
@@ -61,6 +63,7 @@ export interface ProjectEditorModalProps {
   onOpenCategoryManager?: () => void;
   onClose: () => void;
   onSave: (projectData: Partial<Project>, siteData: Partial<ProjectSite>) => void;
+  zIndexClass?: string;
 }
 
 const EMPTY_SITE_ADDRESS: TaiwanAddressValue = {
@@ -111,7 +114,15 @@ export const ProjectEditorModal: React.FC<ProjectEditorModalProps> = ({
   onOpenCategoryManager,
   onClose,
   onSave,
+  zIndexClass = 'z-50',
 }) => {
+  const { isSuperadmin, isBoss, can } = useAuth();
+  const canViewProjectFinancials =
+    isSuperadmin ||
+    isBoss ||
+    can('FINANCE_AP', 'read') ||
+    can('FINANCE_AR', 'read') ||
+    can('QUOTATIONS', 'read');
   const isEditing = Boolean(initialProject);
 
   const companies = useMemo(() => propsCompanies || getAllCompanies(), [propsCompanies]);
@@ -333,9 +344,15 @@ export const ProjectEditorModal: React.FC<ProjectEditorModalProps> = ({
 
   if (!isOpen) return null;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 overflow-y-auto animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden my-auto">
+  return createPortal(
+    <div
+      onClick={onClose}
+      className={`fixed inset-0 ${zIndexClass} flex items-center justify-center bg-black/45 backdrop-blur-xs p-4 overflow-y-auto animate-in fade-in duration-200`}
+    >
+      <div
+        onClick={e => e.stopPropagation()}
+        className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden my-auto"
+      >
         {/* Modal 頂部 Header */}
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
           <div className="flex items-center gap-2.5">
@@ -561,6 +578,7 @@ export const ProjectEditorModal: React.FC<ProjectEditorModalProps> = ({
             onAddBudgetPartner={handleAddBudgetPartner}
             onUpdateBudgetPartner={handleUpdateBudgetPartner}
             onRemoveBudgetPartner={handleRemoveBudgetPartner}
+            hideEstimatedAmount={!canViewProjectFinancials}
           />
 
           {/* 區塊 3: 工區現地與執照座落 (拆出子元件) */}
@@ -591,43 +609,49 @@ export const ProjectEditorModal: React.FC<ProjectEditorModalProps> = ({
               <span>四、合約金額、目標預算與工程期程</span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                  合約總金額 (NT$)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  value={contractAmount}
-                  onChange={(e) => setContractAmount(Number(e.target.value))}
-                  placeholder="0"
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-mono tabular-nums font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-indigo-500 outline-none text-right"
-                />
-                <div className="text-[10px] text-slate-400 text-right mt-1 font-mono tabular-nums">
-                  約 NT$ {(contractAmount / 10000).toLocaleString()} 萬元
+            {canViewProjectFinancials ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    合約總金額 (NT$)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={contractAmount}
+                    onChange={(e) => setContractAmount(Number(e.target.value))}
+                    placeholder="0"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-mono tabular-nums font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-indigo-500 outline-none text-right"
+                  />
+                  <div className="text-[10px] text-slate-400 text-right mt-1 font-mono tabular-nums">
+                    約 NT$ {(contractAmount / 10000).toLocaleString()} 萬元
+                  </div>
                 </div>
-              </div>
 
-              <div>
-                <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                  目標工程預算 (NT$)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  value={budgetAmount}
-                  onChange={(e) => setBudgetAmount(Number(e.target.value))}
-                  placeholder="0"
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-mono tabular-nums font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-indigo-500 outline-none text-right"
-                />
-                <div className="text-[10px] text-slate-400 text-right mt-1 font-mono tabular-nums">
-                  約 NT$ {(budgetAmount / 10000).toLocaleString()} 萬元
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    目標工程預算 (NT$)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={budgetAmount}
+                    onChange={(e) => setBudgetAmount(Number(e.target.value))}
+                    placeholder="0"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-mono tabular-nums font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-indigo-500 outline-none text-right"
+                  />
+                  <div className="text-[10px] text-slate-400 text-right mt-1 font-mono tabular-nums">
+                    約 NT$ {(budgetAmount / 10000).toLocaleString()} 萬元
+                  </div>
                 </div>
               </div>
-            </div>
+            ) : (
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-500">
+                合約總金額與目標工程預算已依職能權限保護（儲存時將維持既有設定值，僅修改工程基本資料與工期）。
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
@@ -675,6 +699,7 @@ export const ProjectEditorModal: React.FC<ProjectEditorModalProps> = ({
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

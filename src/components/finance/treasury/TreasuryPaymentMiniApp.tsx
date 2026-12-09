@@ -14,6 +14,7 @@ import {
 import {
   AccountsPayableReconciliation,
   AccountReceivable,
+  ApReconciliationInvoiceSplit,
   BusinessPartner,
   Company,
   PaymentRecord,
@@ -31,7 +32,7 @@ interface TreasuryPaymentMiniAppProps {
   onOpenQuickAdvance: () => void;
   onOpenCreateSuspense: () => void;
   onOpenCollectAr: (ar: AccountReceivable) => void;
-  onOpenPaymentModal: (rec: AccountsPayableReconciliation) => void;
+  onOpenPaymentModal: (rec: AccountsPayableReconciliation, split?: ApReconciliationInvoiceSplit | null) => void;
   onOpenReturnModal: (rec: AccountsPayableReconciliation) => void;
 }
 
@@ -52,6 +53,40 @@ export const TreasuryPaymentMiniApp: React.FC<TreasuryPaymentMiniAppProps> = ({
 }) => {
   const openArs = arList.filter(a => (a.status === 'OPEN' || a.status === 'PARTIAL') && matchesCompanyScope(a.companyId));
   const approvedAps = reconciliations.filter(r => r.status === 'APPROVED');
+
+  const playableApCards: Array<{
+    key: string;
+    rec: AccountsPayableReconciliation;
+    split: ApReconciliationInvoiceSplit | null;
+    activeSplitCount: number;
+    hasPaidSplit: boolean;
+  }> = [];
+
+  for (const rec of approvedAps) {
+    const activeSplits = (rec.invoiceSplits || []).filter(s => s.status !== 'VOIDED');
+    if (activeSplits.length > 0) {
+      const hasPaidSplit = activeSplits.some(s => s.status === 'PAID');
+      for (const sp of activeSplits) {
+        if (sp.status === 'APPROVED' && matchesCompanyScope(sp.buyerCompanyId)) {
+          playableApCards.push({
+            key: `${rec.id}-${sp.id}`,
+            rec,
+            split: sp,
+            activeSplitCount: activeSplits.length,
+            hasPaidSplit,
+          });
+        }
+      }
+    } else if (matchesCompanyScope(rec.companyId)) {
+      playableApCards.push({
+        key: rec.id,
+        rec,
+        split: null,
+        activeSplitCount: 1,
+        hasPaidSplit: false,
+      });
+    }
+  }
 
   return (
     <div className="space-y-4">
@@ -179,30 +214,48 @@ export const TreasuryPaymentMiniApp: React.FC<TreasuryPaymentMiniAppProps> = ({
           </span>
         </div>
 
-        {approvedAps.length === 0 ? (
+        {playableApCards.length === 0 ? (
           <div className="p-8 text-center text-slate-400 text-xs bg-slate-50 rounded-lg">
             <CheckCircle2 className="w-8 h-8 mx-auto text-emerald-500 mb-2 opacity-80" />
-            <div className="font-bold text-slate-700">目前無待出納放款之應付對帳單！</div>
+            <div className="font-bold text-slate-700">目前選定法人無待出納放款之應付憑證！</div>
             <div className="text-[11px] text-slate-400 mt-1">若會計在對帳大水池中核准新單據，將自動匯入此清冊。</div>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {approvedAps.map((rec) => {
+            {playableApCards.map(({ key, rec, split, activeSplitCount, hasPaidSplit }) => {
               const bp = partners.find(p => p.id === rec.vendorId);
-              const payComp = companies.find(c => c.id === rec.companyId);
-              const taxModeLabel = rec.taxType === 'TAX_EXCLUSIVE' ? '外加稅' : rec.taxType === 'TAX_INCLUSIVE' ? '內含稅' : '免稅';
+              const effectiveCompId = split?.buyerCompanyId || rec.companyId;
+              const payComp = companies.find(c => c.id === effectiveCompId);
+              const effectiveTaxType = split ? split.taxType : rec.taxType;
+              const taxModeLabel = effectiveTaxType === 'TAX_EXCLUSIVE' ? '外加稅' : effectiveTaxType === 'TAX_INCLUSIVE' ? '內含稅' : '免稅';
+              const effectiveNet = split ? split.netAmount : Math.max(0, rec.inboundTotalAmount - (rec.discountAmount || 0));
+              const effectiveTax = split ? split.taxAmount : rec.taxAmount;
+              const effectiveTotal = split ? split.totalAmount : rec.netPayableAmount;
+              const effectiveInvoice = split
+                ? (split.hasInvoice ? (split.invoiceNumber || '下期補票/待補') : '免開發票現金價')
+                : (rec.invoiceNumber === 'NONE' ? '免用發票' : rec.invoiceNumber === 'PENDING_NEXT' ? '下期補票' : rec.invoiceNumber || '無');
+              const effectiveBossAdvance = split ? Boolean(split.isBossAdvance) : Boolean(rec.isBossAdvance);
+              const allowPayThisSplit = canEditCashierFor(effectiveCompId);
+
               return (
                 <div
-                  key={rec.id}
+                  key={key}
                   className="border border-indigo-200/80 bg-indigo-50/20 rounded-xl p-3.5 hover:shadow-xs transition-all flex flex-col justify-between"
                 >
                   <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800">
-                        {rec.reconciliationNumber}
-                      </span>
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800">
+                          {rec.reconciliationNumber}
+                        </span>
+                        {split && activeSplitCount > 1 && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-600 text-white">
+                            第 {split.seqIndex}/{activeSplitCount} 筆憑證
+                          </span>
+                        )}
+                      </div>
                       <span className="text-[11px] text-slate-500 font-mono">
-                        帳務參考日: {rec.paymentDueDate}
+                        參考日: {rec.paymentDueDate}
                       </span>
                     </div>
                     {rec.bouncedCheckNumber && (
@@ -212,24 +265,24 @@ export const TreasuryPaymentMiniApp: React.FC<TreasuryPaymentMiniAppProps> = ({
                     )}
                     <h4 className="text-sm font-bold text-slate-900 mt-2 truncate">{rec.vendorName}</h4>
                     <div className="text-xs text-slate-500 mt-0.5">
-                      期別: {rec.billingPeriod} · 發票: {rec.invoiceNumber === 'NONE' ? '免用發票' : rec.invoiceNumber === 'PENDING_NEXT' ? '下期補票' : rec.invoiceNumber || '無'}
+                      期別: {rec.billingPeriod} · 發票: <b className={split && !split.hasInvoice ? 'text-emerald-700' : 'text-indigo-700'}>{effectiveInvoice}</b>
                     </div>
 
                     <div className="mt-2 p-2 rounded-lg bg-white/90 border border-slate-200/80 space-y-1 text-[11px]">
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-500">立帳公司:</span>
-                        <span className="font-bold text-purple-900">{payComp?.name || '未指定公司'}</span>
+                        <span className="text-slate-500">買受／出款法人:</span>
+                        <span className="font-bold text-purple-900">{payComp?.name || effectiveCompId}</span>
                       </div>
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-500">進貨原額{rec.discountAmount > 0 ? ' (已扣折讓)' : ''}:</span>
+                        <span className="text-slate-500">本筆未稅淨額:</span>
                         <span className="font-mono text-slate-700">
-                          NT$ {Math.max(0, rec.inboundTotalAmount - (rec.discountAmount || 0)).toLocaleString()}
+                          NT$ {effectiveNet.toLocaleString()}
                         </span>
                       </div>
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-500">會計核定稅金 ({taxModeLabel}):</span>
+                        <span className="text-slate-500">本筆營業稅 ({taxModeLabel}):</span>
                         <span className="font-mono font-bold text-indigo-700">
-                          NT$ {rec.taxAmount.toLocaleString()}
+                          NT$ {effectiveTax.toLocaleString()}
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2">
@@ -238,7 +291,7 @@ export const TreasuryPaymentMiniApp: React.FC<TreasuryPaymentMiniAppProps> = ({
                           {bp?.paymentMethodNotes?.trim() || '未特別約定（請依可用專戶付款）'}
                         </span>
                       </div>
-                      {rec.isBossAdvance && (
+                      {effectiveBossAdvance && (
                         <div className="text-[10px] text-amber-900 font-bold bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
                           👤 會計核可老闆私帳付款／代墊案件
                         </div>
@@ -251,34 +304,41 @@ export const TreasuryPaymentMiniApp: React.FC<TreasuryPaymentMiniAppProps> = ({
                     </div>
 
                     <div className="text-lg font-mono font-black text-indigo-700 mt-2">
-                      NT$ {rec.netPayableAmount.toLocaleString()}
+                      NT$ {effectiveTotal.toLocaleString()}
                     </div>
                     <div className="text-[11px] text-slate-400 mt-0.5">
+                      {split && activeSplitCount > 1
+                        ? `整張對帳單總計 NT$ ${rec.netPayableAmount.toLocaleString()} · `
+                        : ''}
                       匯費規則: {bp?.bankFeePayer === 'COMPANY' ? '公司外加吸收' : '廠商內扣 30 元'}
                     </div>
                   </div>
 
                   <div className="mt-3 pt-2.5 border-t border-indigo-200/50 flex items-center justify-between gap-2">
-                    {canEditCashier ? (
+                    {allowPayThisSplit ? (
                       <>
+                        {!hasPaidSplit ? (
+                          <button
+                            onClick={() => onOpenReturnModal(rec)}
+                            className="px-2.5 py-1.5 border border-rose-300 bg-white hover:bg-rose-50 text-rose-700 rounded-lg text-xs font-bold transition-colors cursor-pointer inline-flex items-center gap-1"
+                            title="金額、稅額或買受公司有誤時，退回會計水池重新核算"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>退回重算</span>
+                          </button>
+                        ) : (
+                          <span className="text-[10px] text-slate-400 font-semibold">同單已有已付項</span>
+                        )}
                         <button
-                          onClick={() => onOpenReturnModal(rec)}
-                          className="px-2.5 py-1.5 border border-rose-300 bg-white hover:bg-rose-50 text-rose-700 rounded-lg text-xs font-bold transition-colors cursor-pointer inline-flex items-center gap-1"
-                          title="金額、稅額或買受公司有誤時，退回會計水池重新核算"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          <span>退回重算</span>
-                        </button>
-                        <button
-                          onClick={() => onOpenPaymentModal(rec)}
+                          onClick={() => onOpenPaymentModal(rec, split)}
                           className="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs"
                         >
                           <Send className="w-3.5 h-3.5" />
-                          <span>選擇付款方式並出金</span>
+                          <span>{split && activeSplitCount > 1 ? `付款 (#${split.seqIndex})` : '選擇付款方式並出金'}</span>
                         </button>
                       </>
                     ) : (
-                      <span className="text-[11px] font-bold text-slate-400">僅出納人員可執行放款</span>
+                      <span className="text-[11px] font-bold text-slate-400">無此法人出款權限</span>
                     )}
                   </div>
                 </div>

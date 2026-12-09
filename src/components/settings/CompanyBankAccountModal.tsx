@@ -154,37 +154,24 @@ export const CompanyBankAccountModal: React.FC<CompanyBankAccountModalProps> = (
             </div>
           </div>
 
-          {/* 🏦 全國 414 家金融機構代碼與名稱共用小程式 + 分行輸入 */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-start">
-            <div className="md:col-span-2">
-              <TaiwanBankPickerWidget
-                bankCode={formData.bankCode || ''}
-                bankName={formData.bankName || ''}
-                onChange={b =>
-                  setFormData(prev => ({
-                    ...prev,
-                    bankCode: b.bankCode,
-                    bankName: b.bankName
-                  }))
-                }
-                label="銀行代碼與金融機構名稱"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                所屬分行名稱 (Branch)
-              </label>
-              <input
-                type="text"
-                value={formData.branchName || ''}
-                onChange={e => setFormData(prev => ({ ...prev, branchName: e.target.value }))}
-                placeholder="例: 營業部 / 板橋分行 / 敦南分行"
-                className="w-full bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </div>
-          </div>
+          {/* 🏦 全國金融機構與分行 7 碼代碼兩階層雙向查詢 */}
+          <TaiwanBankPickerWidget
+            bankCode={formData.bankCode || ''}
+            bankName={formData.bankName || ''}
+            branchCode={formData.branchCode || ''}
+            branchName={formData.branchName || ''}
+            onChange={b =>
+              setFormData(prev => ({
+                ...prev,
+                bankCode: b.bankCode,
+                bankName: b.bankName,
+                branchCode: b.branchCode || '',
+                branchName: b.branchName || ''
+              }))
+            }
+            label="銀行代碼、所屬分行與 7 碼通匯代碼"
+            required
+          />
 
           {/* 帳號與戶名 */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

@@ -489,6 +489,7 @@ export function getAllCompanyBankAccounts(): CompanyBankAccount[] {
   const dbInstance = getDbInstance();
   if (!dbInstance) return [];
 
+  try { dbInstance.run(`ALTER TABLE company_bank_accounts ADD COLUMN branchCode TEXT;`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE company_bank_accounts ADD COLUMN checkPrefix TEXT DEFAULT 'CQ';`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE company_bank_accounts ADD COLUMN nextCheckNumber INTEGER DEFAULT 1001;`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE company_bank_accounts ADD COLUMN checkDigits INTEGER DEFAULT 6;`); } catch (_) {}
@@ -529,7 +530,7 @@ export function getAllCompanyBankAccounts(): CompanyBankAccount[] {
   } catch (_) {}
 
   try {
-    const res = dbInstance.exec(`SELECT id, companyId, bankCode, bankName, branchName, accountNumber, accountName, isVirtualAccount, initialBalance, currentBalance, currency, status, checkPrefix, nextCheckNumber, checkDigits, supportsCheck, supportsTransfer, paymentScheduleDays FROM company_bank_accounts ORDER BY isVirtualAccount ASC, bankName ASC;`);
+    const res = dbInstance.exec(`SELECT id, companyId, bankCode, bankName, branchName, accountNumber, accountName, isVirtualAccount, initialBalance, currentBalance, currency, status, checkPrefix, nextCheckNumber, checkDigits, supportsCheck, supportsTransfer, paymentScheduleDays, branchCode FROM company_bank_accounts ORDER BY isVirtualAccount ASC, bankName ASC;`);
     if (!res.length) return [];
     return res[0].values.map(v => ({
       id: String(v[0]),
@@ -550,6 +551,7 @@ export function getAllCompanyBankAccounts(): CompanyBankAccount[] {
       supportsCheck: v[15] !== null && v[15] !== undefined ? Boolean(v[15]) : true,
       supportsTransfer: v[16] !== null && v[16] !== undefined ? Boolean(v[16]) : true,
       paymentScheduleDays: v[17] ? String(v[17]) : undefined,
+      branchCode: v[18] ? String(v[18]) : undefined,
     }));
   } catch (e) {
     try {
@@ -622,12 +624,14 @@ export function saveCompanyBankAccount(
 ): CompanyBankAccount {
   const dbInstance = getDbInstance();
   if (!dbInstance) throw new Error('資料庫尚未初始化');
+  try { dbInstance.run(`ALTER TABLE company_bank_accounts ADD COLUMN branchCode TEXT;`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE company_bank_accounts ADD COLUMN supportsCheck INTEGER DEFAULT 1;`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE company_bank_accounts ADD COLUMN supportsTransfer INTEGER DEFAULT 1;`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE company_bank_accounts ADD COLUMN paymentScheduleDays TEXT;`); } catch (_) {}
 
   const id = data.id || `BANK-${Date.now().toString().slice(-6)}`;
   const cleanBankName = data.bankName.replace(/'/g, "''");
+  const cleanBranchCode = (data.branchCode || '').replace(/'/g, "''");
   const cleanBranch = (data.branchName || '').replace(/'/g, "''");
   const cleanAccNo = data.accountNumber.replace(/'/g, "''");
   const cleanAccName = (data.accountName || data.bankName).replace(/'/g, "''");
@@ -648,11 +652,11 @@ export function saveCompanyBankAccount(
 
   dbInstance.run(`
     INSERT INTO company_bank_accounts (
-      id, companyId, bankCode, bankName, branchName, accountNumber, accountName,
+      id, companyId, bankCode, bankName, branchCode, branchName, accountNumber, accountName,
       isVirtualAccount, initialBalance, currentBalance, currency, status,
       checkPrefix, nextCheckNumber, checkDigits, supportsCheck, supportsTransfer, paymentScheduleDays
     ) VALUES (
-      '${id}', '${data.companyId}', '${bankCode}', '${cleanBankName}', '${cleanBranch}',
+      '${id}', '${data.companyId}', '${bankCode}', '${cleanBankName}', '${cleanBranchCode}', '${cleanBranch}',
       '${cleanAccNo}', '${cleanAccName}', ${isVirt}, ${initBal}, ${currBal},
       '${currency}', '${status}', '${prefix}', ${nextCheck}, ${digits},
       ${supCheck}, ${supTransfer}, ${schedDays}
@@ -661,6 +665,7 @@ export function saveCompanyBankAccount(
       companyId = excluded.companyId,
       bankCode = excluded.bankCode,
       bankName = excluded.bankName,
+      branchCode = excluded.branchCode,
       branchName = excluded.branchName,
       accountNumber = excluded.accountNumber,
       accountName = excluded.accountName,
@@ -699,6 +704,7 @@ export function saveCompanyBankAccount(
     companyId: data.companyId,
     bankCode,
     bankName: data.bankName,
+    branchCode: data.branchCode,
     branchName: data.branchName,
     accountNumber: data.accountNumber,
     accountName: data.accountName || data.bankName,

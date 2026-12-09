@@ -9,17 +9,23 @@ import {
   Calendar,
   Clock,
   CreditCard,
+  Eye,
+  Paperclip,
   Search,
 } from 'lucide-react';
 import {
   AccountReceivable,
   AccountsPayableReconciliation,
   BankCheck,
+  PartnerChequeRecord,
 } from '../../types/erp';
 import {
   relinkCheckToAp,
   updateBankCheckStatus,
 } from '../../db/sqlite';
+import { mapBankCheckToPartnerChequeRecord } from '../partners/partnerFundsUtils';
+import { ChequeDetailModal } from '../widgets/ChequeDetailModal';
+import { MediaPreviewLightbox, MediaPreviewItem } from '../widgets/MediaPreviewLightbox';
 import {
   CheckRelinkModal,
   CheckStatusActionModal,
@@ -69,6 +75,10 @@ export const CheckRadarMiniApp: React.FC<CheckRadarMiniAppProps> = ({
   const [relinkCheckTarget, setRelinkCheckTarget] = useState<BankCheck | null>(null);
   const [relinkApId, setRelinkApId] = useState<string>('');
   const [relinkReplacesCheckNo, setRelinkReplacesCheckNo] = useState<string>('');
+
+  // 支票票面詳情與影本預覽
+  const [detailCheque, setDetailCheque] = useState<{ record: PartnerChequeRecord; partnerName: string } | null>(null);
+  const [lightboxMedia, setLightboxMedia] = useState<MediaPreviewItem | null>(null);
 
   const filteredChecks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -536,7 +546,35 @@ export const CheckRadarMiniApp: React.FC<CheckRadarMiniAppProps> = ({
                   return (
                     <tr key={chk.id} className="hover:bg-slate-50">
                       <td className="p-2.5">
-                        <div className="font-bold text-slate-900">{chk.checkNumber}</div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-bold text-slate-900">{chk.checkNumber}</span>
+                          {chk.isCrossed && (
+                            <span className="text-[9px] font-sans font-bold px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                              畫線
+                            </span>
+                          )}
+                          {chk.isNonNegotiable && (
+                            <span className="text-[9px] font-sans font-bold px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                              禁背
+                            </span>
+                          )}
+                          {chk.chequeFiles && chk.chequeFiles.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDetailCheque({
+                                  record: mapBankCheckToPartnerChequeRecord(chk, ''),
+                                  partnerName: chk.counterpartyName
+                                })
+                              }
+                              className="text-[9px] font-sans font-bold px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-0.5 cursor-pointer hover:bg-emerald-100"
+                              title="點擊檢視支票影本與票面詳情"
+                            >
+                              <Paperclip className="w-2.5 h-2.5" />
+                              <span>{chk.chequeFiles.length}</span>
+                            </button>
+                          )}
+                        </div>
                         {chk.replacesCheckNumber && (
                           <div className="text-[10px] font-sans font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.2 rounded inline-block mt-0.5">
                             補換原票: {chk.replacesCheckNumber}
@@ -561,7 +599,14 @@ export const CheckRadarMiniApp: React.FC<CheckRadarMiniAppProps> = ({
                         </span>
                       </td>
                       <td className="p-2.5 font-sans font-bold text-slate-800">{chk.counterpartyName}</td>
-                      <td className="p-2.5 font-sans text-slate-600">{chk.bankName}</td>
+                      <td className="p-2.5 font-sans text-slate-600">
+                        <div>{[chk.bankName, chk.branchName].filter(Boolean).join(' · ')}</div>
+                        {chk.accountNumber && (
+                          <div className="text-[10px] font-mono text-slate-400">
+                            帳號: {chk.accountNumber}
+                          </div>
+                        )}
+                      </td>
                       <td className="p-2.5 text-right font-black text-slate-900">
                         NT$ {chk.amount.toLocaleString()}
                       </td>
@@ -591,8 +636,22 @@ export const CheckRadarMiniApp: React.FC<CheckRadarMiniAppProps> = ({
                           </div>
                         )}
                       </td>
-                      <td className="p-2.5 text-center font-sans space-x-1">
-                        {canEditCashier ? (
+                      <td className="p-2.5 text-center font-sans space-x-1 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDetailCheque({
+                              record: mapBankCheckToPartnerChequeRecord(chk, ''),
+                              partnerName: chk.counterpartyName
+                            })
+                          }
+                          className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-1 rounded text-[11px] font-bold transition-colors cursor-pointer inline-flex items-center gap-1"
+                          title="檢視票面完整欄位與影本附件"
+                        >
+                          <Eye className="w-3 h-3" />
+                          <span>詳情</span>
+                        </button>
+                        {canEditCashier && (
                           <>
                             {chk.status === 'ISSUED' && (
                               <>
@@ -636,8 +695,6 @@ export const CheckRadarMiniApp: React.FC<CheckRadarMiniAppProps> = ({
                               </button>
                             )}
                           </>
-                        ) : (
-                          <span className="text-[10px] text-slate-400">唯讀</span>
                         )}
                       </td>
                     </tr>
@@ -672,6 +729,20 @@ export const CheckRadarMiniApp: React.FC<CheckRadarMiniAppProps> = ({
         onClose={() => setRelinkCheckTarget(null)}
         onConfirm={handleConfirmRelinkCheck}
       />
+
+      {detailCheque && (
+        <ChequeDetailModal
+          cheque={detailCheque.record}
+          partnerName={detailCheque.partnerName}
+          onClose={() => setDetailCheque(null)}
+          onPreviewMedia={media => setLightboxMedia(media)}
+          canWrite={false}
+        />
+      )}
+
+      {lightboxMedia && (
+        <MediaPreviewLightbox media={lightboxMedia} onClose={() => setLightboxMedia(null)} />
+      )}
     </div>
   );
 };

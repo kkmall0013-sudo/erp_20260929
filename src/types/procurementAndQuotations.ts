@@ -129,6 +129,9 @@ export interface InboundReceipt {
   reconciliationId?: string; // 會計對帳單勾稽外鍵錨點 (未請款為空)
   reconciliationNumber?: string; // 對帳單號快照
   purchaseOrderId?: string; // 預留未來採購單關聯
+  parentReceiptId?: string; // 拆單來源母單 ID (明細層拆單血緣)
+  parentReceiptNumber?: string; // 拆單來源母單號快照 (如 INB-202612-0004)
+  splitGroupTag?: string; // 拆單／結算分組標籤 (如 現金免票拆單、甲公司帳)
   status: InboundReceiptStatus; // DRAFT | POSTED | VOIDED
   attachmentFileId?: string; // 現場紙本簽收單照片/PDF附件 ID
   attachmentFileName?: string;

@@ -1,14 +1,17 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Users2,
   Layers,
-  Lock,
-  Unlock,
-  AlertTriangle,
-  RotateCcw
+  RotateCcw,
+  Link2,
+  CopyPlus,
+  Unlink,
+  X
 } from 'lucide-react';
-import { BusinessPartner } from '../../../types/erp';
+import { BusinessPartner, PartnerAddress } from '../../../types/erp';
+import { formatTaiwanPhoneInput, stripTaiwanPhoneForStorage } from '../../../utils/phoneFormat';
 import { TaiwanIdTaxValidatorWidget } from '../../widgets/TaiwanIdTaxValidatorWidget';
+import { TaiwanAddressPicker, TaiwanAddressValue } from '../../widgets/TaiwanAddressPicker';
 
 export interface MappedCategoryItem {
   mainCategory: string;
@@ -18,39 +21,111 @@ export interface MappedCategoryItem {
 export interface PartnerBasicInfoTabProps {
   editingPartner: BusinessPartner;
   setEditingPartner: React.Dispatch<React.SetStateAction<BusinessPartner>>;
+  allPartners?: BusinessPartner[];
   categoryTree: MappedCategoryItem[];
   isClientOnly: boolean;
   isPerson: boolean;
   isTaxRequired: boolean;
-  isTagEditMode: boolean;
-  setIsTagEditMode: React.Dispatch<React.SetStateAction<boolean>>;
-  pendingDeleteTag: string | null;
-  setPendingDeleteTag: React.Dispatch<React.SetStateAction<string | null>>;
   lastRemovedTag: string | null;
   setLastRemovedTag: React.Dispatch<React.SetStateAction<string | null>>;
   showToast: (msg: string) => void;
+  hideFinanceFields?: boolean;
+  onLinkExistingPartner?: (targetPartnerId: string, groupName?: string) => void;
+  onUnlinkGroup?: () => void;
+  onCreateSisterPartner?: () => void;
 }
 
 export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
   editingPartner,
   setEditingPartner,
+  allPartners = [],
   categoryTree,
   isClientOnly,
   isPerson,
   isTaxRequired,
-  isTagEditMode,
-  setIsTagEditMode,
-  pendingDeleteTag,
-  setPendingDeleteTag,
   lastRemovedTag,
   setLastRemovedTag,
-  showToast
+  showToast,
+  hideFinanceFields = false,
+  onLinkExistingPartner,
+  onUnlinkGroup,
+  onCreateSisterPartner
 }) => {
+  const [linkSearchTerm, setLinkSearchTerm] = useState('');
+  const [selectedLinkId, setSelectedLinkId] = useState('');
+
   const defaultCat = categoryTree[0]?.mainCategory || '鋼材';
   const currentTags =
     editingPartner.categoryTags && editingPartner.categoryTags.length > 0
       ? editingPartner.categoryTags
       : [editingPartner.categoryMain || defaultCat];
+
+  const sisterMembers = useMemo(() => {
+    if (!editingPartner.partnerGroupId) return [];
+    return allPartners.filter(
+      p => !p.isDeleted && p.id !== editingPartner.id && p.partnerGroupId === editingPartner.partnerGroupId
+    );
+  }, [allPartners, editingPartner.id, editingPartner.partnerGroupId]);
+
+  const linkableCandidates = useMemo(() => {
+    const q = linkSearchTerm.trim().toLowerCase();
+    return allPartners
+      .filter(p => {
+        if (p.isDeleted || p.id === editingPartner.id) return false;
+        if (editingPartner.partnerGroupId && p.partnerGroupId === editingPartner.partnerGroupId) return false;
+        if (!q) return true;
+        return (
+          p.name.toLowerCase().includes(q) ||
+          (p.taxId || '').toLowerCase().includes(q) ||
+          (p.bpCode || '').toLowerCase().includes(q) ||
+          (p.representative || '').toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 60);
+  }, [allPartners, editingPartner.id, editingPartner.partnerGroupId, linkSearchTerm]);
+
+  const activeAddresses = useMemo(
+    () => (editingPartner.addresses || []).filter(a => !a.isHistorical && !a.isDeleted),
+    [editingPartner.addresses]
+  );
+  const primaryActiveAddr = activeAddresses[0];
+
+  const handlePrimaryAddressChange = (val: TaiwanAddressValue) => {
+    setEditingPartner(prev => {
+      const list = [...(prev.addresses || [])];
+      const idx = list.findIndex(a => !a.isHistorical && !a.isDeleted);
+      if (idx >= 0) {
+        list[idx] = {
+          ...list[idx],
+          postalCode: val.postalCode || '',
+          city: val.city || '',
+          district: val.district || '',
+          streetAddress: val.streetAddress || '',
+          fullAddress: val.fullAddress || ''
+        };
+      } else {
+        const fresh: PartnerAddress = {
+          id: `PADDR-${Date.now()}-1`,
+          partnerId: prev.id,
+          addressType: 'COMMUNICATION',
+          label: isClientOnly ? '主要通訊地址' : '公司本部地址',
+          postalCode: val.postalCode || '',
+          city: val.city || '',
+          district: val.district || '',
+          streetAddress: val.streetAddress || '',
+          fullAddress: val.fullAddress || '',
+          isHistorical: false,
+          isDeleted: false
+        };
+        list.unshift(fresh);
+      }
+      return {
+        ...prev,
+        addresses: list,
+        address: val.fullAddress || ''
+      };
+    });
+  };
 
   return (
     <div className="space-y-4">
@@ -62,7 +137,7 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
             <div>
               <span className="font-bold text-indigo-950">業主名冊專屬建檔版面</span>
               <span className="text-[11px] text-indigo-700 block">
-                個人自住業主免強制身分證，公司法人則自動連動統編驗證。
+                公司法人統編必填；自然人（個人業主／工班師傅）身分證字號均為選填免強制。
               </span>
             </div>
           </div>
@@ -75,7 +150,7 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
                 setEditingPartner({
                   ...editingPartner,
                   isIndividual: checked,
-                  entityType: checked ? 'NATURAL_PERSON' : editingPartner.entityType
+                  entityType: checked ? 'NATURAL_PERSON' : 'CORPORATION'
                 });
               }}
               className="rounded text-indigo-600"
@@ -91,7 +166,7 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
           <label className="block text-xs font-bold text-slate-700 mb-1">
             實體組織型態 (法人別)
           </label>
-          <div className="flex items-center gap-4 mt-2">
+          <div className="flex items-center gap-4 mt-2 flex-wrap">
             <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
               <input
                 type="radio"
@@ -106,7 +181,7 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
                 }
                 className="text-indigo-600"
               />
-              <span>公司法人 (營利事業)</span>
+              <span>公司法人 (統編必填)</span>
             </label>
             <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
               <input
@@ -117,12 +192,12 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
                   setEditingPartner({
                     ...editingPartner,
                     entityType: 'NATURAL_PERSON',
-                    isIndividual: Boolean(editingPartner.isCustomer)
+                    isIndividual: true
                   })
                 }
                 className="text-indigo-600"
               />
-              <span>自然人 (個人業主/工班師傅)</span>
+              <span>自然人 (個人業主/工班師傅，身分證選填)</span>
             </label>
           </div>
         </div>
@@ -183,58 +258,37 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
         </div>
       </div>
 
-      {/* 廠商多角化分類標籤 (防誤刪安全鎖 + 雙重確認 + 復原條) */}
+      {/* 廠商多角化分類標籤 (自由新增與刪除，僅剩 1 項時鎖定不可刪除) */}
       {editingPartner.isVendor && (
         <div className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-xl space-y-2.5">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <label className="block text-xs font-bold text-amber-950 flex items-center gap-1.5">
               <Layers className="w-4 h-4 text-amber-700" />
-              <span>廠商工料分類標籤 (多角化多標籤)</span>
+              <span>廠商供料／工料分類標籤 (多角化多標籤)</span>
               <span className="text-red-500">* (至少保留 1 項)</span>
             </label>
-            <button
-              type="button"
-              onClick={() => {
-                setIsTagEditMode(!isTagEditMode);
-                setPendingDeleteTag(null);
-              }}
-              className={`text-xs px-2.5 py-1 rounded-lg font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer ${
-                isTagEditMode
-                  ? 'bg-rose-100 text-rose-800 border border-rose-300'
-                  : 'bg-white hover:bg-amber-100 text-amber-900 border border-amber-300'
-              }`}
-            >
-              {isTagEditMode ? (
-                <>
-                  <Unlock className="w-3.5 h-3.5 text-rose-600" />
-                  <span>標籤解鎖編輯中 (點此鎖定)</span>
-                </>
-              ) : (
-                <>
-                  <Lock className="w-3.5 h-3.5 text-amber-600" />
-                  <span>🔒 標籤安全鎖定中 (防誤刪)</span>
-                </>
-              )}
-            </button>
+            {currentTags.length <= 1 && (
+              <span className="text-[11px] font-semibold text-amber-800 bg-amber-100/80 border border-amber-300 px-2.5 py-0.5 rounded-lg">
+                僅剩 1 個標籤時不可刪除
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2 flex-wrap p-2.5 bg-white border border-amber-300 rounded-xl min-h-[48px]">
             {currentTags.map((tag, tIdx) => {
-              const isPendingDelete = pendingDeleteTag === tag;
-              if (isPendingDelete) {
-                return (
-                  <span
-                    key={tIdx}
-                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-rose-50 border-2 border-rose-500 text-rose-950 text-xs font-bold"
-                  >
-                    <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                    <span>確定移除【{tag}】？</span>
+              const canDeleteTag = currentTags.length > 1;
+              return (
+                <span
+                  key={`${tag}-${tIdx}`}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold shadow-2xs bg-amber-50 text-amber-900 border border-amber-300"
+                >
+                  <span>🏷️ {tag}</span>
+                  {canDeleteTag && (
                     <button
                       type="button"
                       onClick={() => {
                         if (currentTags.length <= 1) {
                           showToast('⚠️ 至少須保留 1 個分類標籤！');
-                          setPendingDeleteTag(null);
                           return;
                         }
                         const newTags = currentTags.filter((_, idx) => idx !== tIdx);
@@ -244,42 +298,13 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
                           categoryMain: newTags[0] || '',
                           serviceCategoryMain: newTags[0] || ''
                         });
-                        setPendingDeleteTag(null);
                         setLastRemovedTag(tag);
-                        showToast(`✓ 已成功移除標籤「${tag}」`);
+                        showToast(`✓ 已移除標籤「${tag}」`);
                       }}
-                      className="px-2 py-0.5 rounded bg-rose-600 text-white font-bold text-xs cursor-pointer"
+                      title={`移除標籤「${tag}」`}
+                      className="ml-0.5 p-0.5 rounded-full text-amber-700 hover:bg-rose-100 hover:text-rose-700 transition-colors cursor-pointer"
                     >
-                      確認移除
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPendingDeleteTag(null)}
-                      className="px-2 py-0.5 rounded bg-white text-slate-700 border border-slate-300 font-medium text-xs cursor-pointer"
-                    >
-                      取消
-                    </button>
-                  </span>
-                );
-              }
-
-              return (
-                <span
-                  key={tIdx}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold shadow-2xs ${
-                    isTagEditMode
-                      ? 'bg-amber-100 text-amber-950 border border-amber-400'
-                      : 'bg-amber-50 text-amber-900 border border-amber-300'
-                  }`}
-                >
-                  <span>🏷️ {tag}</span>
-                  {isTagEditMode && currentTags.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => setPendingDeleteTag(tag)}
-                      className="ml-1 px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-200 hover:bg-rose-100 hover:text-rose-700 text-amber-800 border border-amber-300 cursor-pointer"
-                    >
-                      移除
+                      <X className="w-3.5 h-3.5" />
                     </button>
                   )}
                 </span>
@@ -323,6 +348,10 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
                 type="button"
                 onClick={() => {
                   const existing = editingPartner.categoryTags || [];
+                  if (existing.includes(lastRemovedTag)) {
+                    setLastRemovedTag(null);
+                    return;
+                  }
                   setEditingPartner({
                     ...editingPartner,
                     categoryTags: [...existing, lastRemovedTag]
@@ -361,18 +390,16 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
             onChange={val => setEditingPartner({ ...editingPartner, taxId: val })}
             label={
               isPerson
-                ? isTaxRequired
-                  ? '身分證字號 (10 碼)'
-                  : '身分證字號 (個人業主選填，免強制)'
-                : '公司統一編號 (8 碼)'
+                ? '身分證字號 (自然人／工班師傅選填，免強制)'
+                : '公司統一編號 (8 碼必填)'
             }
             required={isTaxRequired}
           />
         </div>
       </div>
 
-      {/* 負責人身分與收付款約定 */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      {/* 負責人與公司代表電話／傳真／信箱 */}
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div>
           <label className="block text-xs font-bold text-slate-700 mb-1">
             {isPerson ? '業主/聯絡代表姓名' : '負責人姓名'}
@@ -388,87 +415,189 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
 
         <div>
           <label className="block text-xs font-bold text-slate-700 mb-1">
-            {isClientOnly ? '付款方式約定' : '手續費/匯費負擔方'}
+            公司電話 / 主要電話
           </label>
-          {isClientOnly ? (
-            <select
-              value={editingPartner.bankFeePayer || 'COMPANY'}
-              onChange={e =>
-                setEditingPartner({
-                  ...editingPartner,
-                  bankFeePayer: e.target.value as any
-                })
-              }
-              className="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-lg font-bold"
-            >
-              <option value="COMPANY">🏦 銀行匯款轉帳 (公庫入帳)</option>
-              <option value="PARTNER">💵 支票或現金交付</option>
-            </select>
-          ) : (
-            <select
-              value={editingPartner.bankFeePayer || 'COMPANY'}
-              onChange={e =>
-                setEditingPartner({
-                  ...editingPartner,
-                  bankFeePayer: e.target.value as any
-                })
-              }
-              className="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-lg font-bold"
-            >
-              <option value="COMPANY">🏢 公司自行吸收 (請款 100 全額匯 100)</option>
-              <option value="PARTNER">👤 廠商自付 (匯款時內扣 30 元手續費)</option>
-            </select>
-          )}
+          <input
+            type="text"
+            value={formatTaiwanPhoneInput(editingPartner.phone || '')}
+            onChange={e =>
+              setEditingPartner({
+                ...editingPartner,
+                phone: stripTaiwanPhoneForStorage(e.target.value, true)
+              })
+            }
+            placeholder="06-2664306 / 0953-513597"
+            className="w-full text-xs p-2.5 font-mono bg-white border border-slate-300 rounded-lg"
+          />
         </div>
 
         <div>
           <label className="block text-xs font-bold text-slate-700 mb-1">
-            {isClientOnly ? '請款收款天數' : '付款條件天數 (票期)'}
+            傳真機號碼 (Fax)
           </label>
-          <select
-            value={editingPartner.paymentTermsDays || 30}
+          <input
+            type="text"
+            value={formatTaiwanPhoneInput(editingPartner.fax || '')}
             onChange={e =>
               setEditingPartner({
                 ...editingPartner,
-                paymentTermsDays: Number(e.target.value)
+                fax: stripTaiwanPhoneForStorage(e.target.value, true)
               })
             }
-            className="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-lg font-bold"
-          >
-            <option value={0}>0 天 (即期給付)</option>
-            <option value={30}>30 天 (月結 30 天)</option>
-            <option value={45}>45 天</option>
-            <option value={60}>60 天 (二個月票期)</option>
-            <option value={90}>90 天 (三個月票期)</option>
-          </select>
+            placeholder="06-2664306 / 02-23456789"
+            className="w-full text-xs p-2.5 font-mono bg-white border border-slate-300 rounded-lg"
+          />
+        </div>
+
+        <div>
+          <label className="block text-xs font-bold text-slate-700 mb-1">
+            公司電子信箱
+          </label>
+          <input
+            type="email"
+            value={editingPartner.email || ''}
+            onChange={e => setEditingPartner({ ...editingPartner, email: e.target.value })}
+            placeholder="service@company.com.tw"
+            className="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-lg"
+          />
         </div>
       </div>
 
-      <div>
-        <label className="block text-xs font-bold text-slate-700 mb-1">
-          慣用付款方式備註 (自由填寫，對帳／請款時自動提示會計與出納)
-        </label>
-        <input
-          type="text"
-          value={editingPartner.paymentMethodNotes || ''}
-          onChange={e => setEditingPartner({ ...editingPartner, paymentMethodNotes: e.target.value })}
-          placeholder="例：月結30天支票、每月7/17/27日對帳電匯、現場完工領現..."
-          className="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-lg"
+      {/* 主要公司／通訊住址（直接在基本身分完成，多廠區請至左側「多廠區與據點地址」維護） */}
+      <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+        <TaiwanAddressPicker
+          label={isClientOnly ? '主要通訊／聯絡住址' : '公司主要營業／聯絡住址'}
+          value={
+            primaryActiveAddr
+              ? {
+                  postalCode: primaryActiveAddr.postalCode,
+                  city: primaryActiveAddr.city,
+                  district: primaryActiveAddr.district,
+                  streetAddress: primaryActiveAddr.streetAddress,
+                  fullAddress: primaryActiveAddr.fullAddress
+                }
+              : editingPartner.address || ''
+          }
+          onChange={handlePrimaryAddressChange}
+          compact
+          showAutoParse={false}
         />
+        {activeAddresses.length > 1 && (
+          <div className="text-[11px] text-indigo-700 font-semibold">
+            📍 目前共有 {activeAddresses.length} 處廠區／據點地址（分廠專屬電話、傳真與駐廠窗口可於左側「多廠區與據點地址」頁籤管理）。
+          </div>
+        )}
       </div>
 
-      {/* 統一發票與高風險管制 */}
+      {/* 收付款方式、匯費約定與票期條件 */}
+      {!hideFinanceFields && (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              {isClientOnly ? '常見／預設收款方式' : '常見／預設付款方式'}
+            </label>
+            <select
+              value={editingPartner.preferredPaymentMethod || 'TRANSFER'}
+              onChange={e =>
+                setEditingPartner({
+                  ...editingPartner,
+                  preferredPaymentMethod: e.target.value as BusinessPartner['preferredPaymentMethod']
+                })
+              }
+              className="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-lg font-bold"
+            >
+              <option value="TRANSFER">🏦 銀行匯款轉帳</option>
+              <option value="CHECK">💳 開立／收受支票</option>
+              <option value="CASH">💵 現金交付</option>
+            </select>
+          </div>
+
+          {!isClientOnly && (
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                手續費／匯費負擔方 (僅匯款適用)
+              </label>
+              {(editingPartner.preferredPaymentMethod || 'TRANSFER') === 'TRANSFER' ? (
+                <select
+                  value={editingPartner.bankFeePayer || 'COMPANY'}
+                  onChange={e =>
+                    setEditingPartner({
+                      ...editingPartner,
+                      bankFeePayer: e.target.value as BusinessPartner['bankFeePayer']
+                    })
+                  }
+                  className="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-lg font-bold"
+                >
+                  <option value="COMPANY">🏢 公司自行吸收 (請款 100 全額匯 100)</option>
+                  <option value="PARTNER">👤 廠商自付 (匯款時內扣手續費)</option>
+                </select>
+              ) : (
+                <div className="w-full text-xs p-2.5 bg-slate-100 border border-slate-200 rounded-lg text-slate-500 font-medium">
+                  {editingPartner.preferredPaymentMethod === 'CHECK'
+                    ? '支票往來無跨行匯款手續費'
+                    : '現金交易無銀行匯款手續費'}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              {isClientOnly ? '請款收款天數' : '付款條件天數 (票期)'}
+            </label>
+            <select
+              value={editingPartner.paymentTermsDays ?? 30}
+              onChange={e =>
+                setEditingPartner({
+                  ...editingPartner,
+                  paymentTermsDays: Number(e.target.value)
+                })
+              }
+              className="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-lg font-bold"
+            >
+              <option value={-1}>未指定</option>
+              <option value={0}>0 天 (即期給付)</option>
+              <option value={30}>30 天 (月結 30 天)</option>
+              <option value={45}>45 天</option>
+              <option value={60}>60 天 (二個月票期)</option>
+              <option value={90}>90 天 (三個月票期)</option>
+            </select>
+          </div>
+        </div>
+      )}
+
+      {!hideFinanceFields && (
+        <div>
+          <label className="block text-xs font-bold text-slate-700 mb-1">
+            慣用付款方式備註 (自由填寫，對帳／請款時自動提示會計與出納)
+          </label>
+          <input
+            type="text"
+            value={editingPartner.paymentMethodNotes || ''}
+            onChange={e => setEditingPartner({ ...editingPartner, paymentMethodNotes: e.target.value })}
+            placeholder="例：月結30天支票、每月7/17/27日對帳電匯、現場完工領現..."
+            className="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-lg"
+          />
+        </div>
+      )}
+
+      {/* 免用統一發票 (僅合作廠商顯示) 與高風險管制 */}
       <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
         <div className="flex items-center justify-between flex-wrap gap-3">
-          <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-800">
-            <input
-              type="checkbox"
-              checked={editingPartner.hasInvoice !== false}
-              onChange={e => setEditingPartner({ ...editingPartner, hasInvoice: e.target.checked })}
-              className="rounded text-indigo-600"
-            />
-            <span>提供合法統一發票 (電子/三聯式發票)</span>
-          </label>
+          {!hideFinanceFields && !isClientOnly && (
+            <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-800 flex-wrap">
+              <input
+                type="checkbox"
+                checked={editingPartner.hasInvoice === false}
+                onChange={e => setEditingPartner({ ...editingPartner, hasInvoice: !e.target.checked })}
+                className="rounded text-amber-600 focus:ring-amber-500"
+              />
+              <span>免用統一發票</span>
+              <span className="text-[11px] font-normal text-slate-500">
+                （未勾選預設開立統一發票；個人工班／點工／免開收據者請勾選）
+              </span>
+            </label>
+          )}
 
           <label className="flex items-center gap-2 cursor-pointer">
             <input
@@ -491,6 +620,127 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
             placeholder="請述明風險原因（例：曾有工程逾期爭議紀錄，發包或計價前需副總核准）..."
             className="w-full text-xs p-2 bg-white border border-red-300 rounded-lg text-red-900"
           />
+        )}
+      </div>
+
+      {/* 同體系／多統編關聯企業（如：同老闆之新頂／頂響雙公司開票關聯） */}
+      <div className="p-4 rounded-xl bg-purple-50/50 border border-purple-200 space-y-3">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2">
+            <Link2 className="w-4 h-4 text-purple-700 shrink-0" />
+            <div>
+              <div className="text-xs font-bold text-purple-950">
+                同體系／多統編關聯企業（同一老闆／同窗口跨公司開發票）
+              </div>
+              <div className="text-[11px] text-purple-700">
+                各自保留獨立統編與銀行帳戶；綁定後搜尋、瀏覽往來、案場與月報皆可並列或合併查看。
+              </div>
+            </div>
+          </div>
+
+          {onCreateSisterPartner && (
+            <button
+              type="button"
+              onClick={onCreateSisterPartner}
+              className="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs cursor-pointer transition-colors shrink-0"
+              title="儲存目前夥伴後，自動複製窗口、電話與地址快速建立同一老闆的另一家公司統編"
+            >
+              <CopyPlus className="w-3.5 h-3.5" />
+              <span>＋ 複製建立關聯公司 (不同統編)</span>
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+              同體系群組簡稱（選填，例：新頂／頂響體系）
+            </label>
+            <input
+              type="text"
+              value={editingPartner.partnerGroupName || ''}
+              onChange={e =>
+                setEditingPartner({
+                  ...editingPartner,
+                  partnerGroupName: e.target.value
+                })
+              }
+              placeholder="例：新頂／頂響病媒防治體系"
+              className="w-full text-xs p-2 bg-white border border-purple-200 rounded-lg"
+            />
+          </div>
+
+          {onLinkExistingPartner && (
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                關聯既有公司進同一體系
+              </label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={linkSearchTerm}
+                  onChange={e => setLinkSearchTerm(e.target.value)}
+                  placeholder="篩選名稱/統編..."
+                  className="w-28 text-xs p-2 bg-white border border-purple-200 rounded-lg shrink-0"
+                />
+                <select
+                  value={selectedLinkId}
+                  onChange={e => setSelectedLinkId(e.target.value)}
+                  className="flex-1 min-w-0 text-xs p-2 bg-white border border-purple-200 rounded-lg"
+                >
+                  <option value="">選擇要關聯的夥伴...</option>
+                  {linkableCandidates.map(cand => (
+                    <option key={cand.id} value={cand.id}>
+                      {cand.name} ({cand.taxId || cand.bpCode})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={!selectedLinkId}
+                  onClick={() => {
+                    if (!selectedLinkId) return;
+                    onLinkExistingPartner(selectedLinkId, editingPartner.partnerGroupName);
+                    setSelectedLinkId('');
+                    setLinkSearchTerm('');
+                  }}
+                  className="px-3 py-2 rounded-lg bg-purple-100 hover:bg-purple-200 disabled:opacity-40 text-purple-900 font-bold text-xs cursor-pointer shrink-0 transition-colors"
+                >
+                  綁定
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {editingPartner.partnerGroupId && (
+          <div className="p-2.5 rounded-lg bg-white border border-purple-200 flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-[11px] font-bold text-purple-900">目前已關聯公司：</span>
+              <span className="text-[11px] px-2 py-0.5 rounded bg-purple-600 text-white font-bold">
+                {editingPartner.name || '目前編輯中夥伴'} ({editingPartner.taxId || '無統編'})
+              </span>
+              {sisterMembers.map(mem => (
+                <span
+                  key={mem.id}
+                  className="text-[11px] px-2 py-0.5 rounded bg-purple-100 text-purple-900 border border-purple-200 font-semibold"
+                >
+                  {mem.name} ({mem.taxId || mem.bpCode})
+                </span>
+              ))}
+            </div>
+
+            {onUnlinkGroup && (
+              <button
+                type="button"
+                onClick={onUnlinkGroup}
+                className="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 border border-slate-300 hover:border-rose-300 text-slate-600 hover:text-rose-700 text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+              >
+                <Unlink className="w-3 h-3" />
+                <span>退出此關聯群組</span>
+              </button>
+            )}
+          </div>
         )}
       </div>
     </div>

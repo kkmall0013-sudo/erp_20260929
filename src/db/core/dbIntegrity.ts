@@ -30,6 +30,9 @@ export function ensureDatabaseIntegrity(db: Database): void {
         reconciliationId TEXT,
         reconciliationNumber TEXT,
         purchaseOrderId TEXT,
+        parentReceiptId TEXT,
+        parentReceiptNumber TEXT,
+        splitGroupTag TEXT,
         status TEXT DEFAULT 'DRAFT',
         attachmentFileId TEXT,
         attachmentFileName TEXT,
@@ -54,9 +57,12 @@ export function ensureDatabaseIntegrity(db: Database): void {
     `);
   } catch (_) {}
 
-  // 🛡️ 保證現有快照平滑升級 inbound_receipts 擁有 projectCodeSnapshot 與 orderNumber 欄位
+  // 🛡️ 保證現有快照平滑升級 inbound_receipts 擁有 projectCodeSnapshot、orderNumber 與拆單欄位
   try { db.run(`ALTER TABLE inbound_receipts ADD COLUMN projectCodeSnapshot TEXT;`); } catch (e) {}
   try { db.run(`ALTER TABLE inbound_receipts ADD COLUMN orderNumber TEXT;`); } catch (e) {}
+  try { db.run(`ALTER TABLE inbound_receipts ADD COLUMN parentReceiptId TEXT;`); } catch (e) {}
+  try { db.run(`ALTER TABLE inbound_receipts ADD COLUMN parentReceiptNumber TEXT;`); } catch (e) {}
+  try { db.run(`ALTER TABLE inbound_receipts ADD COLUMN splitGroupTag TEXT;`); } catch (e) {}
 
   initializeTables(db);
 
@@ -116,7 +122,8 @@ export function ensureDatabaseIntegrity(db: Database): void {
           ('APP-CFG-14', 'APP_LOGO_TEXT', '田', '自訂 Logo 字首徽章文字 (1~2 個中英文字元)', 'STRING', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01'),
           ('APP-CFG-15', 'APP_LOGO_BG', '#4f46e5', '自訂 Logo 徽章底色色碼', 'STRING', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01'),
           ('APP-CFG-16', 'APP_SYSTEM_NAME', '田頭營造工程雲端 ERP 整合系統', '軟體系統完整中文全稱 (全域自訂品牌)', 'STRING', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01'),
-          ('APP-CFG-17', 'APP_CUSTOMER_BILLING_MODE', 'FINANCE_ONLY', '對外客戶請款／對帳明細表權限流程模式 (FINANCE_ONLY 會計統一 / PROJECT_AND_FINANCE 雙軌授權 / PROJECT_FIRST_HANDOFF 工務送交會計)', 'STRING', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01');
+          ('APP-CFG-17', 'APP_CUSTOMER_BILLING_MODE', 'FINANCE_ONLY', '對外客戶請款／對帳明細表權限流程模式 (FINANCE_ONLY 會計統一 / PROJECT_AND_FINANCE 雙軌授權 / PROJECT_FIRST_HANDOFF 工務送交會計)', 'STRING', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01'),
+          ('APP-CFG-19', 'APP_ENG_VIEW_INBOUND_AMOUNT', 'false', '工務人員於聯絡明細檢視廠商進料單價／金額開關（預設 false 隱藏金額；僅 BOSS / Superadmin 可調整）', 'BOOLEAN', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01');
       `);
     } else {
       db.run(`UPDATE app_configs SET configValue = '營造工程管理雲' WHERE configKey = 'APP_SUB_TITLE' AND (configValue LIKE '%A1%' OR configValue LIKE '%鼎新%');`);
@@ -151,6 +158,11 @@ export function ensureDatabaseIntegrity(db: Database): void {
       if (!sandboxPublicExists.length || !sandboxPublicExists[0].values.length) {
         db.run(`INSERT INTO app_configs (id, configKey, configValue, description, valueType, isDeleted, version, updatedBy, createdAt, updatedAt)
           VALUES ('APP-CFG-18', 'APP_TEST_SANDBOX_PUBLIC', 'false', '對全體帳號開放左側「測試區」開關（僅 Superadmin 可切換；關閉時僅 Superadmin 可見）', 'BOOLEAN', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01');`);
+      }
+      const engInboundAmtExists = db.exec(`SELECT id FROM app_configs WHERE configKey = 'APP_ENG_VIEW_INBOUND_AMOUNT';`);
+      if (!engInboundAmtExists.length || !engInboundAmtExists[0].values.length) {
+        db.run(`INSERT INTO app_configs (id, configKey, configValue, description, valueType, isDeleted, version, updatedBy, createdAt, updatedAt)
+          VALUES ('APP-CFG-19', 'APP_ENG_VIEW_INBOUND_AMOUNT', 'false', '工務人員於聯絡明細檢視廠商進料單價／金額開關（預設 false 隱藏金額；僅 BOSS / Superadmin 可調整）', 'BOOLEAN', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01');`);
       }
     }
   } catch (e) {}
@@ -258,12 +270,18 @@ export function ensureDatabaseIntegrity(db: Database): void {
     { name: 'isCustomer', type: 'INTEGER DEFAULT 0' },
     { name: 'isVendor', type: 'INTEGER DEFAULT 1' },
     { name: 'convertedFromVendorId', type: 'TEXT' },
+    { name: 'partnerGroupId', type: 'TEXT' },
+    { name: 'partnerGroupName', type: 'TEXT' },
     { name: 'serviceCategoryMain', type: 'TEXT' },
     { name: 'serviceCategorySub', type: 'TEXT' },
     { name: 'serviceCategories', type: 'TEXT' },
     { name: 'ownerIdNumber', type: 'TEXT' },
     { name: 'representative', type: 'TEXT' },
+    { name: 'fax', type: 'TEXT' },
+    { name: 'branchCode', type: 'TEXT' },
+    { name: 'branchName', type: 'TEXT' },
     { name: 'bankAccountName', type: 'TEXT' },
+    { name: 'preferredPaymentMethod', type: "TEXT DEFAULT 'TRANSFER'" },
     { name: 'bankFeePayer', type: "TEXT DEFAULT 'COMPANY'" },
     { name: 'hasInvoice', type: 'INTEGER DEFAULT 1' },
     { name: 'paymentMethodNotes', type: 'TEXT' },
@@ -379,9 +397,15 @@ export function ensureDatabaseIntegrity(db: Database): void {
   try { db.run(`ALTER TABLE partner_addresses ADD COLUMN city TEXT;`); } catch (e) {}
   try { db.run(`ALTER TABLE partner_addresses ADD COLUMN district TEXT;`); } catch (e) {}
   try { db.run(`ALTER TABLE partner_addresses ADD COLUMN streetAddress TEXT;`); } catch (e) {}
+  try { db.run(`ALTER TABLE partner_addresses ADD COLUMN phone TEXT;`); } catch (e) {}
+  try { db.run(`ALTER TABLE partner_addresses ADD COLUMN fax TEXT;`); } catch (e) {}
+  try { db.run(`ALTER TABLE partner_addresses ADD COLUMN contactPerson TEXT;`); } catch (e) {}
+  try { db.run(`ALTER TABLE partner_addresses ADD COLUMN notes TEXT;`); } catch (e) {}
   try { db.run(`ALTER TABLE partner_addresses ADD COLUMN isHistorical INTEGER DEFAULT 0;`); } catch (e) {}
   try { db.run(`ALTER TABLE partner_addresses ADD COLUMN archivedAt TEXT;`); } catch (e) {}
   try { db.run(`ALTER TABLE partner_addresses ADD COLUMN archiveNote TEXT;`); } catch (e) {}
+  try { db.run(`ALTER TABLE partner_contacts ADD COLUMN addressId TEXT;`); } catch (e) {}
+  try { db.run(`ALTER TABLE partner_contacts ADD COLUMN branchLabel TEXT;`); } catch (e) {}
   try { db.run(`ALTER TABLE partner_cheque_records ADD COLUMN branchName TEXT;`); } catch (e) {}
   try { db.run(`ALTER TABLE partner_cheque_records ADD COLUMN receivedDate TEXT;`); } catch (e) {}
   try { db.run(`ALTER TABLE partner_cheque_records ADD COLUMN statutoryExpiryDate TEXT;`); } catch (e) {}

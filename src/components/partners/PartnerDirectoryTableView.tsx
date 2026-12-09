@@ -1,23 +1,38 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   CheckCircle2,
   AlertTriangle,
-  Receipt,
   Contact,
   Plus,
-  CreditCard,
   HardHat,
   Edit,
   Trash2,
   ChevronsLeft,
   ChevronLeft,
   ChevronRight,
-  ChevronsRight
+  ChevronsRight,
+  Link2,
+  Wallet
 } from 'lucide-react';
 import { BusinessPartner, PartnerChequeRecord } from '../../types/erp';
 import { validateTaiwanTaxId } from '../../utils/taiwanValidation';
+import { formatTaiwanPhoneInput } from '../../utils/phoneFormat';
 import { MediaPreviewItem } from '../widgets/MediaPreviewLightbox';
 import { HoverMediaPreviewData } from '../widgets/HoverMediaPopover';
+import {
+  PartnerTabKey,
+  PartnerProjectSummary,
+  VendorSortMode,
+  CategoryPastelTheme,
+  UNIFORM_TAG_BADGE_CLASS,
+  UNIFORM_TAG_SELECTED_CLASS,
+  getPartnerPrimaryCategory,
+  getProjectStatusMeta
+} from './partnerWorkspaceUtils';
+import {
+  mapBankCheckToPartnerChequeRecord,
+  PartnerFundTransaction
+} from './partnerFundsUtils';
 
 export interface DeletePartnerRequest {
   type: 'PARTNER';
@@ -29,17 +44,24 @@ export interface DeletePartnerRequest {
 
 interface PartnerDirectoryTableViewProps {
   pagedPartners: BusinessPartner[];
+  allPartners?: BusinessPartner[];
   totalFilteredCount: number;
-  activeTab: 'CLIENTS' | 'VENDORS';
+  activeTab: PartnerTabKey;
+  partnerProjectMap: Map<string, PartnerProjectSummary>;
+  partnerFundsMap?: Map<string, PartnerFundTransaction[]>;
   selectedMainCategory: string;
   onSelectMainCategory: (tag: string) => void;
+  vendorSortMode?: VendorSortMode;
+  categoryColorMap?: Map<string, CategoryPastelTheme>;
+  recentPartnerId?: string | null;
   currentPage: number;
   totalPages: number;
   pageSize: number;
   onPageChange: (page: number) => void;
   canWrite: boolean;
+  canViewCheques: boolean;
+  onViewPartner: (p: BusinessPartner) => void;
   onEditPartner: (p: BusinessPartner) => void;
-  onOpenAddCheque: (partnerId: string) => void;
   onSelectChequeDetail: (cheque: PartnerChequeRecord) => void;
   onOpenAddCard: (partner: BusinessPartner) => void;
   onUpgradeClient: (partner: BusinessPartner) => void;
@@ -50,17 +72,24 @@ interface PartnerDirectoryTableViewProps {
 
 export const PartnerDirectoryTableView: React.FC<PartnerDirectoryTableViewProps> = ({
   pagedPartners,
+  allPartners = [],
   totalFilteredCount,
   activeTab,
+  partnerProjectMap,
+  partnerFundsMap,
   selectedMainCategory,
   onSelectMainCategory,
+  vendorSortMode = 'CODE',
+  categoryColorMap,
+  recentPartnerId,
   currentPage,
   totalPages,
   pageSize,
   onPageChange,
   canWrite,
+  canViewCheques,
+  onViewPartner,
   onEditPartner,
-  onOpenAddCheque,
   onSelectChequeDetail,
   onOpenAddCard,
   onUpgradeClient,
@@ -68,34 +97,49 @@ export const PartnerDirectoryTableView: React.FC<PartnerDirectoryTableViewProps>
   onOpenLightbox,
   onHoverPreview
 }) => {
+  const isClientView = activeTab === 'ACTIVE_CLIENTS' || activeTab === 'CLIENTS';
+  const useCategoryColors = !isClientView && vendorSortMode === 'CATEGORY';
+
+  const partnerGroupMap = useMemo(() => {
+    const map = new Map<string, BusinessPartner[]>();
+    const source = allPartners.length > 0 ? allPartners : pagedPartners;
+    source.forEach(item => {
+      if (!item.partnerGroupId) return;
+      const list = map.get(item.partnerGroupId) || [];
+      list.push(item);
+      map.set(item.partnerGroupId, list);
+    });
+    return map;
+  }, [allPartners, pagedPartners]);
+
   return (
     <div className="bg-white rounded-2xl shadow-xs border border-slate-200 overflow-hidden flex flex-col">
       <div className="overflow-x-auto">
-        <table className="w-full text-left border-collapse text-xs">
+        <table className="w-full min-w-[860px] table-fixed text-left border-collapse text-xs">
           <thead>
-            <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold select-none">
-              <th className="py-2.5 px-3 w-24">夥伴編號</th>
-              <th className="py-2.5 px-3 min-w-[180px]">夥伴名稱 / 身分</th>
-              <th className="py-2.5 px-3 w-32">統一編號</th>
-              <th className="py-2.5 px-3 min-w-[160px]">
-                {activeTab === 'VENDORS' ? '第一階分類 / 專長' : '接案工項 / 服務項目'}
+            <tr className="bg-slate-50/90 border-b border-slate-200 text-slate-600 font-bold select-none">
+              <th className="py-2.5 px-3 w-[25%]">夥伴名稱 / 編號統編</th>
+              <th className="py-2.5 px-3 w-[20%]">
+                {isClientView ? '進行中案場（未結算）' : '主要分類 / 專長'}
               </th>
-              <th className="py-2.5 px-3 w-28">負責人 / 窗口</th>
-              <th className="py-2.5 px-3 w-32">主要電話</th>
-              <th className="py-2.5 px-3 min-w-[200px]">通訊地址 (拆分)</th>
-              <th className="py-2.5 px-3 w-24 text-center">手續費</th>
-              <th className="py-2.5 px-3 w-28 text-center">票據往來</th>
-              <th className="py-2.5 px-3 w-20 text-center">名片</th>
-              <th className="py-2.5 px-3 w-20 text-center">風控</th>
-              <th className="py-2.5 px-3 w-36 text-right">操作功能</th>
+              <th className="py-2.5 px-3 w-[12%]">負責人 / 窗口</th>
+              <th className="py-2.5 px-3 w-[12%]">主要電話</th>
+              <th className="py-2.5 px-3">通訊地址</th>
+              <th className="py-2.5 px-2 w-[78px] text-center">
+                {canViewCheques ? '資金/片' : '名片'}
+              </th>
+              <th className="py-2.5 px-2.5 w-[84px] text-right">操作</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody className="divide-y divide-slate-200/70">
             {pagedPartners.map(p => {
-              const isTaxValid = validateTaiwanTaxId(p.taxId).isValid;
-              const chkCount = p.chequeRecords?.length || 0;
+              const isTaxValid = p.taxId ? validateTaiwanTaxId(p.taxId).isValid : false;
+              const partnerFunds = partnerFundsMap?.get(p.id) || [];
+              const fundCount = partnerFunds.length;
+              const firstCheckTx = partnerFunds.find(f => f.linkedBankCheck);
               const cardCount = p.businessCards?.length || 0;
               const primaryCard = p.businessCards?.[0];
+              const ongoingProjects = partnerProjectMap.get(p.id)?.ongoingProjects || [];
               const tags =
                 p.categoryTags && p.categoryTags.length > 0
                   ? p.categoryTags
@@ -103,218 +147,303 @@ export const PartnerDirectoryTableView: React.FC<PartnerDirectoryTableViewProps>
                   ? [p.categoryMain || p.serviceCategoryMain!]
                   : [];
 
-              return (
-                <tr key={p.id} className="hover:bg-indigo-50/30 transition-colors group">
-                  <td className="py-2.5 px-3 font-mono font-bold text-slate-700">{p.bpCode}</td>
+              const primaryCategory = getPartnerPrimaryCategory(p);
+              const catTheme = useCategoryColors ? categoryColorMap?.get(primaryCategory) : undefined;
+              const isRecent = recentPartnerId === p.id;
 
-                  <td className="py-2.5 px-3">
-                    <div className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
-                      <span className="truncate max-w-[180px]" title={p.name}>
+              const groupMembers = p.partnerGroupId ? partnerGroupMap.get(p.partnerGroupId) || [] : [];
+              const sisterMembers = groupMembers.filter(m => m.id !== p.id);
+              const activeBranchCount = (p.addresses || []).filter(
+                a => !a.isHistorical && !a.isDeleted
+              ).length;
+
+              const rowBgClass = isRecent
+                ? 'bg-emerald-50/90 hover:bg-emerald-100/70 ring-1 ring-inset ring-emerald-400'
+                : catTheme
+                ? catTheme.rowClass
+                : 'bg-white hover:bg-indigo-50/40';
+
+              return (
+                <tr
+                  key={p.id}
+                  onClick={() => onViewPartner(p)}
+                  className={`${rowBgClass} transition-colors group cursor-pointer`}
+                  title="點擊瀏覽完整夥伴資訊"
+                >
+                  {/* 1. 夥伴名稱 / 身分 / 編號與統編合併顯示 */}
+                  <td className="py-2.5 px-3 align-top">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span
+                        className="font-bold text-slate-900 group-hover:text-indigo-700 transition-colors truncate max-w-full"
+                        title={p.name}
+                      >
                         {p.name}
                       </span>
                       {p.isCustomer && p.isVendor ? (
-                        <span className="text-[10px] px-1.5 py-0.2 rounded font-bold bg-purple-100 text-purple-800 shrink-0">
-                          雙重身分
+                        <span className="text-[10px] px-1.5 py-0.2 rounded font-bold bg-purple-100 text-purple-800 shrink-0 whitespace-nowrap">
+                          雙重
                         </span>
                       ) : p.isCustomer ? (
-                        <span className="text-[10px] px-1.5 py-0.2 rounded font-bold bg-indigo-100 text-indigo-800 shrink-0">
+                        <span className="text-[10px] px-1.5 py-0.2 rounded font-bold bg-indigo-100 text-indigo-800 shrink-0 whitespace-nowrap">
                           業主
                         </span>
+                      ) : null}
+                      {sisterMembers.length > 0 && (
+                        <span
+                          className="text-[10px] px-1.5 py-0.2 rounded font-bold bg-violet-100 text-violet-800 border border-violet-200 inline-flex items-center gap-0.5 shrink-0 whitespace-nowrap"
+                          title={`同體系／多統編關聯（共 ${groupMembers.length} 家）：${groupMembers
+                            .map(m => `${m.name}${m.taxId ? ` (${m.taxId})` : ''}`)
+                            .join('、')}`}
+                        >
+                          <Link2 className="w-2.5 h-2.5" />
+                          <span>體系{groupMembers.length}</span>
+                        </span>
+                      )}
+                      {p.isHighRisk && (
+                        <span className="text-[10px] bg-red-100 text-red-700 px-1.5 py-0.2 rounded font-bold shrink-0 whitespace-nowrap">
+                          高風險
+                        </span>
+                      )}
+                      {isRecent && (
+                        <span className="text-[10px] bg-emerald-600 text-white px-1.5 py-0.2 rounded font-bold shrink-0 whitespace-nowrap">
+                          剛儲存
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-mono text-slate-500 min-w-0 flex-wrap">
+                      <span className="font-semibold text-slate-600">{p.bpCode}</span>
+                      <span>·</span>
+                      <span className="inline-flex items-center gap-0.5 text-slate-700">
+                        <span>{p.taxId || '無統編'}</span>
+                        {p.taxId ? (
+                          isTaxValid ? (
+                            <span
+                              className="w-3 h-3 text-emerald-600 inline-flex items-center justify-center shrink-0"
+                              title="統一編號邏輯檢核正確"
+                            >
+                              <CheckCircle2 className="w-3 h-3" />
+                            </span>
+                          ) : (
+                            <span
+                              className="w-3 h-3 text-amber-500 inline-flex items-center justify-center shrink-0"
+                              title="統編待驗證或為自然人身分證"
+                            >
+                              <AlertTriangle className="w-3 h-3" />
+                            </span>
+                          )
+                        ) : null}
+                      </span>
+                    </div>
+
+                    {sisterMembers.length > 0 && (
+                      <div
+                        className="text-[10px] text-violet-700 mt-0.5 truncate"
+                        title={sisterMembers.map(s => `${s.name}${s.taxId ? ` (${s.taxId})` : ''}`).join('、')}
+                      >
+                        關聯：{sisterMembers.map(s => s.name).join('、')}
+                      </div>
+                    )}
+                  </td>
+
+                  {/* 2. 進行中案場 / 主要業務分類與專長 */}
+                  <td className="py-2.5 px-3 align-top">
+                    {isClientView ? (
+                      ongoingProjects.length > 0 ? (
+                        <div className="flex items-center gap-1 flex-wrap">
+                          {ongoingProjects.slice(0, 2).map(proj => {
+                            const meta = getProjectStatusMeta(proj.status);
+                            return (
+                              <span
+                                key={proj.id}
+                                className={`text-[10px] px-1.5 py-0.5 rounded border font-bold inline-flex items-center gap-1 max-w-full ${meta.badgeClass}`}
+                                title={`[${meta.label}] ${proj.name}`}
+                              >
+                                <span className="shrink-0">{meta.label}</span>
+                                <span className="truncate font-semibold">{proj.name}</span>
+                              </span>
+                            );
+                          })}
+                          {ongoingProjects.length > 2 && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono font-bold">
+                              +{ongoingProjects.length - 2} 案
+                            </span>
+                          )}
+                        </div>
                       ) : (
-                        <span className="text-[10px] px-1.5 py-0.2 rounded font-bold bg-amber-100 text-amber-800 shrink-0">
-                          廠商
-                        </span>
-                      )}
-                    </div>
+                        <span className="text-[11px] text-slate-400">尚無進行中案場</span>
+                      )
+                    ) : (
+                      <div className="flex items-center gap-1 flex-wrap">
+                        {tags.map((tag, tIdx) => {
+                          const isSelectedTag = selectedMainCategory === tag;
+                          const tagColorObj = useCategoryColors ? categoryColorMap?.get(tag) : undefined;
+                          const tagCls = useCategoryColors
+                            ? isSelectedTag
+                              ? tagColorObj?.selectedBadgeClass || UNIFORM_TAG_SELECTED_CLASS
+                              : tagColorObj?.badgeClass || UNIFORM_TAG_BADGE_CLASS
+                            : isSelectedTag
+                            ? UNIFORM_TAG_SELECTED_CLASS
+                            : UNIFORM_TAG_BADGE_CLASS;
+
+                          return (
+                            <button
+                              key={tIdx}
+                              type="button"
+                              onClick={e => {
+                                e.stopPropagation();
+                                onSelectMainCategory(tag === selectedMainCategory ? 'ALL' : tag);
+                              }}
+                              className={`text-[10px] px-1.5 py-0.5 rounded font-bold inline-flex items-center gap-0.5 shrink-0 cursor-pointer transition-colors max-w-full truncate ${tagCls}`}
+                              title={`點擊快速篩選標籤「${tag}」 (再次點擊取消)`}
+                            >
+                              {tag}
+                            </button>
+                          );
+                        })}
+                        {(p.categorySub || p.serviceCategorySub) && (
+                          <span
+                            className="text-[10px] bg-white/80 text-slate-700 px-1.5 py-0.5 rounded border border-slate-200 font-medium truncate max-w-full"
+                            title={`細部專長/叫料項目：${p.categorySub || p.serviceCategorySub}`}
+                          >
+                            {p.categorySub || p.serviceCategorySub}
+                          </span>
+                        )}
+                        {tags.length === 0 && !(p.categorySub || p.serviceCategorySub) && (
+                          <span className="text-[10px] text-slate-400">-</span>
+                        )}
+                      </div>
+                    )}
                   </td>
 
-                  <td className="py-2.5 px-3 font-mono">
-                    <div className="flex items-center gap-1">
-                      <span className="text-slate-800 font-bold">{p.taxId}</span>
-                      {isTaxValid ? (
-                        <span
-                          className="w-3.5 h-3.5 text-emerald-600 inline-flex items-center justify-center shrink-0"
-                          title="統一編號邏輯檢核正確"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                        </span>
-                      ) : (
-                        <span
-                          className="w-3.5 h-3.5 text-amber-500 inline-flex items-center justify-center shrink-0"
-                          title="統編待驗證或為非標準自然人"
-                        >
-                          <AlertTriangle className="w-3.5 h-3.5" />
-                        </span>
-                      )}
-                    </div>
-                  </td>
-
-                  <td className="py-2.5 px-3">
-                    <div className="flex items-center gap-1 flex-wrap max-w-[220px]">
-                      {tags.map((tag, tIdx) => (
-                        <button
-                          key={tIdx}
-                          type="button"
-                          onClick={e => {
-                            e.stopPropagation();
-                            onSelectMainCategory(tag === selectedMainCategory ? 'ALL' : tag);
-                          }}
-                          className={`text-[10px] px-1.5 py-0.5 rounded font-bold flex items-center gap-0.5 shadow-2xs shrink-0 cursor-pointer transition-colors ${
-                            selectedMainCategory === tag
-                              ? 'bg-amber-600 text-white'
-                              : 'bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300'
-                          }`}
-                          title={`點擊快速篩選標籤「${tag}」 (再次點擊取消)`}
-                        >
-                          🏷️ {tag}
-                        </button>
-                      ))}
-                      {(p.categorySub || p.serviceCategorySub) && (
-                        <span
-                          className="text-[10px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded border border-slate-200 font-medium truncate max-w-[120px]"
-                          title={`細部專長/叫料項目：${p.categorySub || p.serviceCategorySub}`}
-                        >
-                          {p.categorySub || p.serviceCategorySub}
-                        </span>
-                      )}
-                      {tags.length === 0 && !(p.categorySub || p.serviceCategorySub) && (
-                        <span className="text-[10px] text-slate-400">-</span>
-                      )}
-                    </div>
-                  </td>
-
-                  <td className="py-2.5 px-3 text-slate-700">
+                  {/* 3. 負責人 / 窗口 */}
+                  <td className="py-2.5 px-3 align-top text-slate-700">
                     <div className="truncate font-medium" title={p.representative || p.contactPerson}>
                       {p.representative ? p.representative : p.contactPerson || '-'}
                     </div>
                     {p.representative && p.contactPerson && p.representative !== p.contactPerson && (
-                      <div className="text-[10px] text-slate-400 truncate">窗: {p.contactPerson}</div>
+                      <div className="text-[10px] text-slate-500 truncate" title={`窗口: ${p.contactPerson}`}>
+                        窗: {p.contactPerson}
+                      </div>
                     )}
                   </td>
 
-                  <td className="py-2.5 px-3 font-mono text-slate-700">{p.phone || '-'}</td>
+                  {/* 4. 主要電話 */}
+                  <td className="py-2.5 px-3 align-top font-mono text-slate-700 truncate" title={p.phone ? formatTaiwanPhoneInput(p.phone) : ''}>
+                    {p.phone ? formatTaiwanPhoneInput(p.phone) : '-'}
+                  </td>
 
-                  <td className="py-2.5 px-3 text-slate-600">
-                    <div className="truncate max-w-[220px]" title={p.address}>
-                      {p.address || '-'}
+                  {/* 5. 通訊地址 */}
+                  <td className="py-2.5 px-3 align-top text-slate-600">
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className="truncate flex-1" title={p.address}>
+                        {p.address || '-'}
+                      </span>
+                      {activeBranchCount > 1 && (
+                        <span className="text-[10px] px-1 py-0.2 rounded bg-white/80 text-slate-700 border border-slate-200 font-bold shrink-0 whitespace-nowrap">
+                          {activeBranchCount}處
+                        </span>
+                      )}
                     </div>
                   </td>
 
-                  <td className="py-2.5 px-3 text-center">
-                    <span
-                      className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
-                        p.bankFeePayer === 'PARTNER'
-                          ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                          : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                      }`}
-                    >
-                      {p.bankFeePayer === 'PARTNER' ? '自付' : '公司吸收'}
-                    </span>
-                  </td>
+                  {/* 6. 資金往來 / 名片 */}
+                  <td className="py-2.5 px-2 align-top text-center whitespace-nowrap">
+                    <div className="inline-flex items-center justify-center gap-1">
+                      {canViewCheques && (
+                        fundCount > 0 ? (
+                          <button
+                            type="button"
+                            onClick={e => {
+                              e.stopPropagation();
+                              if (firstCheckTx?.linkedBankCheck) {
+                                onSelectChequeDetail(
+                                  mapBankCheckToPartnerChequeRecord(firstCheckTx.linkedBankCheck, p.id)
+                                );
+                              } else {
+                                onViewPartner(p);
+                              }
+                            }}
+                            className="inline-flex items-center gap-0.5 text-[10px] font-mono font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-1.5 py-0.5 rounded-full border border-indigo-200 transition-colors cursor-pointer"
+                            title="點擊查看唯讀資金往來紀錄（同步財務收支模組）"
+                          >
+                            <Wallet className="w-2.5 h-2.5" />
+                            <span>{fundCount}</span>
+                          </button>
+                        ) : null
+                      )}
 
-                  <td className="py-2.5 px-3 text-center">
-                    {chkCount > 0 ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const chk = p.chequeRecords?.[0];
-                          if (chk) onSelectChequeDetail(chk);
-                        }}
-                        className="inline-flex items-center gap-1 text-[11px] font-mono font-bold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded-full border border-indigo-200 transition-colors cursor-pointer"
-                        title="點擊查看支票明細與備註"
-                      >
-                        <Receipt className="w-3 h-3" />
-                        <span>{chkCount} 張</span>
-                      </button>
-                    ) : (
-                      <span className="text-slate-300 text-[11px]">-</span>
-                    )}
-                  </td>
-
-                  <td className="py-2.5 px-3 text-center">
-                    {cardCount > 0 ? (
-                      <div className="inline-flex items-center">
+                      {cardCount > 0 ? (
                         <button
                           type="button"
-                          onClick={() => {
-                            if (primaryCard?.cardFrontUrl) {
+                          onClick={e => {
+                            e.stopPropagation();
+                            const frontUrl = primaryCard?.cardFrontUrl || primaryCard?.cardBackUrl;
+                            if (frontUrl && primaryCard) {
                               onOpenLightbox({
-                                url: primaryCard.cardFrontUrl,
+                                url: frontUrl,
                                 title: `名片：${p.name} - ${primaryCard.name}`,
-                                isPdf: primaryCard.cardFileType === 'PDF'
+                                isPdf: primaryCard.cardFrontUrl
+                                  ? primaryCard.cardFileType === 'PDF' ||
+                                    primaryCard.cardFrontUrl.startsWith('data:application/pdf')
+                                  : Boolean(primaryCard.cardBackUrl?.startsWith('data:application/pdf')),
+                                backUrl: primaryCard.cardFrontUrl ? primaryCard.cardBackUrl : undefined,
+                                backIsPdf: Boolean(primaryCard.cardBackUrl?.startsWith('data:application/pdf'))
                               });
                             } else {
                               onOpenAddCard(p);
                             }
                           }}
                           onMouseEnter={e => {
-                            if (!primaryCard?.cardFrontUrl) return;
+                            const frontUrl = primaryCard?.cardFrontUrl || primaryCard?.cardBackUrl;
+                            if (!frontUrl || !primaryCard) return;
                             const rect = e.currentTarget.getBoundingClientRect();
                             onHoverPreview({
-                              url: primaryCard.cardFrontUrl,
+                              url: frontUrl,
                               title: `名片：${primaryCard.name} (${primaryCard.title || ''})`,
-                              isPdf: primaryCard.cardFileType === 'PDF',
+                              isPdf: primaryCard.cardFrontUrl
+                                ? primaryCard.cardFileType === 'PDF' ||
+                                  primaryCard.cardFrontUrl.startsWith('data:application/pdf')
+                                : Boolean(primaryCard.cardBackUrl?.startsWith('data:application/pdf')),
                               x: rect.left - 400,
                               y: rect.top - 80
                             });
                           }}
                           onMouseLeave={() => onHoverPreview(null)}
                           className="p-1 text-indigo-600 hover:bg-indigo-50 rounded cursor-pointer"
-                          title="移入看名片大圖，點擊全螢幕預覽"
-                        >
-                          <Contact className="w-4 h-4" />
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => onOpenAddCard(p)}
-                        className="text-slate-300 hover:text-indigo-600 p-1 rounded cursor-pointer"
-                        title="上傳名片圖檔/PDF"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </td>
-
-                  <td className="py-2.5 px-3 text-center">
-                    {p.isHighRisk ? (
-                      <span className="text-[10px] bg-red-100 text-red-700 px-1.5 py-0.5 rounded font-bold">
-                        高風險
-                      </span>
-                    ) : (
-                      <span className="text-[10px] text-slate-500 font-mono">{p.currentScore || 85}分</span>
-                    )}
-                  </td>
-
-                  <td className="py-2.5 px-3 text-right">
-                    <div className="flex items-center justify-end gap-1">
-                      {canWrite && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenAddCheque(p.id)}
-                          className="p-1 rounded text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer"
-                          title="登記支票"
-                        >
-                          <CreditCard className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-
-                      {canWrite && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenAddCard(p)}
-                          className="p-1 rounded text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer"
-                          title="交換/上傳名片"
+                          title={`名片 (${cardCount}張)：移入看大圖，點擊全螢幕預覽`}
                         >
                           <Contact className="w-3.5 h-3.5" />
                         </button>
-                      )}
-
-                      {activeTab === 'CLIENTS' && !p.isVendor && canWrite && (
+                      ) : canWrite ? (
                         <button
                           type="button"
-                          onClick={() => onUpgradeClient(p)}
+                          onClick={e => {
+                            e.stopPropagation();
+                            onOpenAddCard(p);
+                          }}
+                          className="text-slate-400 hover:text-indigo-600 p-1 rounded cursor-pointer"
+                          title="上傳名片圖檔/PDF"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      ) : (
+                        !canViewCheques && <span className="text-slate-300">-</span>
+                      )}
+                    </div>
+                  </td>
+
+                  {/* 7. 精簡操作按鈕 */}
+                  <td className="py-2.5 px-2.5 align-top text-right whitespace-nowrap">
+                    <div className="inline-flex items-center justify-end gap-0.5">
+
+                      {isClientView && !p.isVendor && canWrite && (
+                        <button
+                          type="button"
+                          onClick={e => {
+                            e.stopPropagation();
+                            onUpgradeClient(p);
+                          }}
                           className="p-1 rounded text-amber-600 hover:text-amber-800 hover:bg-amber-50 transition-colors cursor-pointer"
                           title="兼具合作廠商：啟動補填廠商工料分類與銀行帳戶流程"
                         >
@@ -325,8 +454,11 @@ export const PartnerDirectoryTableView: React.FC<PartnerDirectoryTableViewProps>
                       {canWrite && (
                         <button
                           type="button"
-                          onClick={() => onEditPartner(p)}
-                          className="p-1 rounded text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer"
+                          onClick={e => {
+                            e.stopPropagation();
+                            onEditPartner(p);
+                          }}
+                          className="p-1 rounded text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer"
                           title="編輯夥伴主檔"
                         >
                           <Edit className="w-3.5 h-3.5" />
@@ -336,7 +468,8 @@ export const PartnerDirectoryTableView: React.FC<PartnerDirectoryTableViewProps>
                       {canWrite && (
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={e => {
+                            e.stopPropagation();
                             onRequestDeletePartner({
                               type: 'PARTNER',
                               id: p.id,
@@ -346,8 +479,8 @@ export const PartnerDirectoryTableView: React.FC<PartnerDirectoryTableViewProps>
                                 p.isCustomer && p.isVendor
                                   ? '此夥伴同時具備業主與合作廠商雙重身分。您可以選擇僅移除業主身分，或完全刪除。'
                                   : '執行刪除後將對商業夥伴執行軟刪除，相關歷史估驗與報價單據仍完整保留備查。'
-                            })
-                          }
+                            });
+                          }}
                           className="p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
                           title="刪除夥伴"
                         >
@@ -364,7 +497,7 @@ export const PartnerDirectoryTableView: React.FC<PartnerDirectoryTableViewProps>
       </div>
 
       {/* 表格底部翻頁控制列 */}
-      <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs text-slate-600">
+      <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
         <div>
           顯示第 <strong className="font-mono">{(currentPage - 1) * pageSize + 1}</strong> 至{' '}
           <strong className="font-mono">{Math.min(currentPage * pageSize, totalFilteredCount)}</strong> 筆，共{' '}

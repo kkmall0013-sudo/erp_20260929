@@ -16,6 +16,7 @@ import { SystemFile, ExternalFolderLink } from '../../types/erp';
 import {
   getAllSystemFiles,
   saveSystemFileRecord,
+  updateSystemFileMetadata,
   markFileObsolete,
   softDeleteSystemFile,
   restoreSystemFile,
@@ -31,6 +32,7 @@ import { VaultNasBrowserPanel } from './VaultNasBrowserPanel';
 import { VaultTriageInboxPanel } from './VaultTriageInboxPanel';
 import { VaultModals, VaultTrashPanel } from './VaultModalsAndTrash';
 import { copyTextToClipboard } from '../../utils/fileIO';
+import { triggerDataUrlDownload } from '../../utils/mediaUtils';
 
 interface UniversalVaultWorkspaceProps {
   onNotify?: (msg: string) => void;
@@ -193,16 +195,48 @@ export const UniversalVaultWorkspace: React.FC<UniversalVaultWorkspaceProps> = (
     showToast('✅ 已成功建立 NAS 圖紙工作桌連結！');
   };
 
+  const handleDownloadFile = (file: SystemFile) => {
+    if (!file.fileData) {
+      showToast('⚠️ 此筆為舊版示範索引資料（無實體檔案內容），請重新上傳後再下載');
+      return;
+    }
+    const downloadName =
+      file.mimeType === 'image/webp' ? file.fileName : file.originalName || file.fileName;
+    triggerDataUrlDownload(file.fileData, downloadName, file.mimeType);
+    showToast(`📥 已開始下載原檔【${downloadName}】`);
+  };
+
   const handleOpenPreview = (file: SystemFile) => {
-    const isPdf = file.mimeType.includes('pdf');
-    const placeholderSvg = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600"><rect width="800" height="600" fill="%23f8fafc"/><rect x="40" y="40" width="720" height="520" rx="16" fill="%23ffffff" stroke="%23cbd5e1" stroke-width="2"/><text x="400" y="270" font-family="sans-serif" font-size="28" font-weight="bold" fill="%231e293b" text-anchor="middle">金庫存摺／憑證安全沙盒預覽</text><text x="400" y="320" font-family="monospace" font-size="18" fill="%234f46e5" text-anchor="middle">${encodeURIComponent(file.fileName)}</text><text x="400" y="370" font-family="sans-serif" font-size="14" fill="%2364748b" text-anchor="middle">容量：${(file.fileSizeBytes / 1024).toFixed(1)} KB | 分類：${encodeURIComponent(file.fileCategory)}</text></svg>`;
+    if (!file.fileData) {
+      const legacyNoticeSvg = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500"><rect width="800" height="500" fill="%23f8fafc"/><rect x="40" y="40" width="720" height="420" rx="16" fill="%23ffffff" stroke="%23cbd5e1" stroke-width="2"/><text x="400" y="210" font-family="sans-serif" font-size="24" font-weight="bold" fill="%231e293b" text-anchor="middle">此筆為早期系統示範索引資料</text><text x="400" y="260" font-family="monospace" font-size="16" fill="%234f46e5" text-anchor="middle">${encodeURIComponent(file.fileName)}</text><text x="400" y="310" font-family="sans-serif" font-size="14" fill="%2364748b" text-anchor="middle">尚未存入實體檔案內容，請於明細中重新上傳後即可預覽與下載</text></svg>`;
+      setSelectedPreviewMedia({
+        url: legacyNoticeSvg,
+        title: file.originalName || file.fileName,
+        isPdf: false,
+        sizeBytes: file.fileSizeBytes,
+        uploadedAt: file.uploadTime
+      });
+      return;
+    }
+
+    const isPdf =
+      file.mimeType.includes('pdf') ||
+      file.fileName.toLowerCase().endsWith('.pdf') ||
+      file.fileData.startsWith('data:application/pdf');
+    const isImage =
+      file.mimeType.startsWith('image/') || file.fileData.startsWith('data:image/');
+
+    if (!isPdf && !isImage) {
+      handleDownloadFile(file);
+      return;
+    }
 
     setSelectedPreviewMedia({
-      url: placeholderSvg,
-      title: file.fileName,
+      url: file.fileData,
+      title: file.originalName || file.fileName,
       isPdf,
       sizeBytes: file.fileSizeBytes,
-      uploadedAt: file.uploadTime,
+      uploadedAt: file.uploadTime
     });
   };
 
@@ -389,7 +423,14 @@ export const UniversalVaultWorkspace: React.FC<UniversalVaultWorkspaceProps> = (
           moduleFilter={moduleFilter}
           onChangeModuleFilter={setModuleFilter}
           onPreviewFile={handleOpenPreview}
-          onDownloadFile={(file) => showToast(`📥 已開始下載【${file.fileName}】`)}
+          onDownloadFile={handleDownloadFile}
+          onUpdateFileMetadata={(file, updates) => {
+            const updated = updateSystemFileMetadata(file.id, updates, operatorName);
+            if (updated) {
+              loadAllData();
+              showToast(`✅ 已將【${updated.fileName}】分類更新為「${updated.fileCategory}」`);
+            }
+          }}
           onMarkObsolete={(file) => {
             markFileObsolete(file.id, operatorName);
             loadAllData();

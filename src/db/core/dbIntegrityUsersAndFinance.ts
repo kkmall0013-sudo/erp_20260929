@@ -156,6 +156,28 @@ export function ensureUsersAndFinanceIntegrity(db: Database): void {
         updatedAt TEXT
       );
 
+      CREATE TABLE IF NOT EXISTS ap_reconciliation_splits (
+        id TEXT PRIMARY KEY,
+        reconciliationId TEXT NOT NULL,
+        seqIndex INTEGER NOT NULL DEFAULT 1,
+        buyerCompanyId TEXT NOT NULL,
+        hasInvoice INTEGER DEFAULT 1,
+        invoiceNumber TEXT,
+        invoiceDate TEXT,
+        taxType TEXT DEFAULT 'TAX_EXCLUSIVE',
+        netAmount REAL DEFAULT 0,
+        taxAmount REAL DEFAULT 0,
+        totalAmount REAL DEFAULT 0,
+        isBossAdvance INTEGER DEFAULT 0,
+        status TEXT DEFAULT 'APPROVED',
+        paymentId TEXT,
+        disbursedAt TEXT,
+        notes TEXT,
+        createdAt TEXT,
+        updatedAt TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_ap_rec_splits_rec_id ON ap_reconciliation_splits (reconciliationId);
+
       CREATE TABLE IF NOT EXISTS fin_payment_records (
         id TEXT PRIMARY KEY,
         paymentNo TEXT UNIQUE NOT NULL,
@@ -198,7 +220,8 @@ export function ensureUsersAndFinanceIntegrity(db: Database): void {
         withholdingTaxAmt REAL DEFAULT 0,
         nhiAmt REAL DEFAULT 0,
         projectId TEXT,
-        notes TEXT
+        notes TEXT,
+        splitId TEXT
       );
 
       CREATE TABLE IF NOT EXISTS fin_invoices (
@@ -293,6 +316,7 @@ export function ensureUsersAndFinanceIntegrity(db: Database): void {
   try { db.run(`ALTER TABLE ap_reconciliations ADD COLUMN returnedBy TEXT;`); } catch (e) {}
   try { db.run(`ALTER TABLE ap_reconciliations ADD COLUMN returnedAt TEXT;`); } catch (e) {}
   try { db.run(`ALTER TABLE fin_payment_records ADD COLUMN isBossAdvance INTEGER DEFAULT 0;`); } catch (e) {}
+  try { db.run(`ALTER TABLE fin_payment_line_items ADD COLUMN splitId TEXT;`); } catch (e) {}
   ensureArTablesAndColumns(db);
 
   // 補齊 company_bank_accounts 種子資料
@@ -396,11 +420,41 @@ export function ensureUsersAndFinanceIntegrity(db: Database): void {
         `);
       }
     }
+
+    const auditReadExists = db.exec(`SELECT id FROM user_groups WHERE id = 'GRP-AUDIT-READ';`);
+    if (!auditReadExists.length || !auditReadExists[0].values.length) {
+      db.run(`
+        INSERT INTO user_groups (id, groupCode, groupName, description, isSystem, approvalLimit, canExport, createdAt, updatedAt)
+        VALUES ('GRP-AUDIT-READ', 'FIN_AUDIT_READ', '廠長／管理查帳組（財務唯讀）', '工廠管理層與查帳專員：可唯讀檢視商業夥伴資金往來與財務收支帳務以利稽核查帳，嚴禁新增、修改或出納異動', 1, 0, 1, '2026-01-01', '2026-01-01');
+      `);
+      const auditReadPerms: Record<ModuleKey, { r: number; w: number; a: number; e: number }> = {
+        COMPANIES: { r: 1, w: 0, a: 0, e: 0 },
+        PROJECTS: { r: 1, w: 1, a: 0, e: 0 },
+        PARTNERS: { r: 1, w: 0, a: 0, e: 0 },
+        QUOTATIONS: { r: 1, w: 0, a: 0, e: 0 },
+        INBOUND_RECEIPTS: { r: 1, w: 0, a: 0, e: 1 },
+        PURCHASE_ORDERS: { r: 1, w: 0, a: 0, e: 0 },
+        SUBCONTRACTS: { r: 1, w: 0, a: 0, e: 0 },
+        VALUATIONS: { r: 1, w: 0, a: 0, e: 0 },
+        FINANCE_AP: { r: 1, w: 0, a: 0, e: 1 },
+        FINANCE_AR: { r: 1, w: 0, a: 0, e: 1 },
+        BANK_CHECKS: { r: 1, w: 0, a: 0, e: 1 },
+        SYSTEM_CONFIGS: { r: 0, w: 0, a: 0, e: 0 },
+        AUDIT_LOGS: { r: 1, w: 0, a: 0, e: 0 },
+      };
+      for (const mod of SYSTEM_MODULES) {
+        const perm = auditReadPerms[mod.key] || { r: 0, w: 0, a: 0, e: 0 };
+        db.run(`
+          INSERT OR IGNORE INTO group_module_permissions (id, groupId, moduleKey, canRead, canWrite, canApprove, canExport)
+          VALUES ('PERM-GRP-AUDIT-READ-${mod.key}', 'GRP-AUDIT-READ', '${mod.key}', ${perm.r}, ${perm.w}, ${perm.a}, ${perm.e});
+        `);
+      }
+    }
   } catch (e) {
     console.error('ensure split finance groups error', e);
   }
 
-  // 補齊三組財務視角測試帳號：A會計 (純會計)、B出納 (純出納)、C會計出納 (會計兼出納)
+  // 補齊財務與查帳測試帳號：A會計、B出納、C會計出納、王廠長（唯讀查帳）
   try {
     const compRows = db.exec(`SELECT id FROM companies WHERE isDeleted = 0;`);
     const activeCompIds = compRows.length && compRows[0].values.length
@@ -436,6 +490,15 @@ export function ensureUsersAndFinanceIntegrity(db: Database): void {
         groupId: 'GRP-ACC',
         groupIds: '["GRP-ACC"]',
         title: '會計兼出納（一人兼任全流程：對帳＋立即放款）',
+      },
+      {
+        id: 'USR-PLANT-MGR',
+        username: 'plant_mgr',
+        fullName: '王廠長（查帳唯讀）',
+        email: 'plant.mgr@mega-build.com.tw',
+        groupId: 'GRP-AUDIT-READ',
+        groupIds: '["GRP-AUDIT-READ"]',
+        title: '廠長／管理查帳人員（僅唯讀查閱資金往來，無財務異動權限）',
       },
     ];
 

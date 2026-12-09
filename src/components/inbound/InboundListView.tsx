@@ -13,6 +13,7 @@ import {
   ChevronUp,
   Printer,
   FileSpreadsheet,
+  Scissors,
 } from 'lucide-react';
 import { InboundReceipt } from '../../types/erp';
 import { ReceiptProjectInfo } from './inboundWorkspaceUtils';
@@ -31,6 +32,7 @@ export interface InboundListViewProps {
   onPostReceipt: (r: InboundReceipt) => void;
   onOpenDeleteModal: (r: InboundReceipt) => void;
   onOpenVoidModal: (r: InboundReceipt) => void;
+  onOpenSplitModal?: (r: InboundReceipt) => void;
 }
 
 export const InboundListView: React.FC<InboundListViewProps> = ({
@@ -47,6 +49,7 @@ export const InboundListView: React.FC<InboundListViewProps> = ({
   onPostReceipt,
   onOpenDeleteModal,
   onOpenVoidModal,
+  onOpenSplitModal,
 }) => {
   return (
     <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
@@ -130,6 +133,16 @@ export const InboundListView: React.FC<InboundListViewProps> = ({
                             </button>
                           )}
                           <span>{r.receiptNumber}</span>
+                          {r.parentReceiptNumber && (
+                            <span className="px-1 py-0.2 rounded text-[10px] bg-amber-50 text-amber-800 border border-amber-200 font-normal">
+                              拆自 {r.parentReceiptNumber}
+                            </span>
+                          )}
+                          {r.splitGroupTag && (
+                            <span className="px-1 py-0.2 rounded text-[10px] bg-purple-50 text-purple-700 border border-purple-200 font-sans font-semibold">
+                              {r.splitGroupTag}
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
@@ -238,6 +251,22 @@ export const InboundListView: React.FC<InboundListViewProps> = ({
                               <span>修改</span>
                             </button>
                           )}
+
+                          {canWrite &&
+                            r.status !== 'VOIDED' &&
+                            r.billingStatus === 'PENDING_BILLING' &&
+                            itemsCount > 1 &&
+                            onOpenSplitModal && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenSplitModal(r)}
+                                className="px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 font-semibold text-xs border border-amber-300 flex items-center gap-1 cursor-pointer transition-colors"
+                                title="將指定物料明細拆出為獨立子單（加後綴）以便分開請款／現金支付"
+                              >
+                                <Scissors className="w-3 h-3 text-amber-700" />
+                                <span>拆單</span>
+                              </button>
+                            )}
 
                           <button
                             type="button"

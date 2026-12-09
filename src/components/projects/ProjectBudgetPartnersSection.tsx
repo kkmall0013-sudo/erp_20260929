@@ -19,6 +19,7 @@ interface ProjectBudgetPartnersSectionProps {
   onAddBudgetPartner: () => void;
   onUpdateBudgetPartner: (id: string, updates: Partial<ProjectBudgetPartner>) => void;
   onRemoveBudgetPartner: (id: string) => void;
+  hideEstimatedAmount?: boolean;
 }
 
 export const ProjectBudgetPartnersSection: React.FC<ProjectBudgetPartnersSectionProps> = ({
@@ -34,6 +35,7 @@ export const ProjectBudgetPartnersSection: React.FC<ProjectBudgetPartnersSection
   onAddBudgetPartner,
   onUpdateBudgetPartner,
   onRemoveBudgetPartner,
+  hideEstimatedAmount = false,
 }) => {
   return (
     <div className="space-y-4">
@@ -141,7 +143,9 @@ export const ProjectBudgetPartnersSection: React.FC<ProjectBudgetPartnersSection
                   <tr className="bg-slate-100/80 text-slate-600 font-semibold border-b border-slate-200">
                     <th className="py-2 px-3 w-60">協力廠商公司名稱 (二階懸浮選單)</th>
                     <th className="py-2 px-3 w-40">承攬工料類別 / 工項</th>
-                    <th className="py-2 px-3 w-36 text-right">預估發包金額 (NT$)</th>
+                    {!hideEstimatedAmount && (
+                      <th className="py-2 px-3 w-36 text-right">預估發包金額 (NT$)</th>
+                    )}
                     <th className="py-2 px-3">備註說明</th>
                     <th className="py-2 px-2 w-12 text-center">操作</th>
                   </tr>
@@ -171,16 +175,18 @@ export const ProjectBudgetPartnersSection: React.FC<ProjectBudgetPartnersSection
                           className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded text-slate-800 text-xs focus:bg-white focus:ring-1 focus:ring-indigo-500 outline-none"
                         />
                       </td>
-                      <td className="py-2 px-3 text-right">
-                        <input
-                          type="number"
-                          min="0"
-                          step="1000"
-                          value={bp.estimatedAmount || 0}
-                          onChange={(e) => onUpdateBudgetPartner(bp.id, { estimatedAmount: Number(e.target.value) || 0 })}
-                          className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded text-slate-800 font-mono font-bold text-right text-xs focus:bg-white focus:ring-1 focus:ring-indigo-500 outline-none"
-                        />
-                      </td>
+                      {!hideEstimatedAmount && (
+                        <td className="py-2 px-3 text-right">
+                          <input
+                            type="number"
+                            min="0"
+                            step="1000"
+                            value={bp.estimatedAmount || 0}
+                            onChange={(e) => onUpdateBudgetPartner(bp.id, { estimatedAmount: Number(e.target.value) || 0 })}
+                            className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded text-slate-800 font-mono font-bold text-right text-xs focus:bg-white focus:ring-1 focus:ring-indigo-500 outline-none"
+                          />
+                        </td>
+                      )}
                       <td className="py-2 px-3">
                         <input
                           type="text"
@@ -210,12 +216,14 @@ export const ProjectBudgetPartnersSection: React.FC<ProjectBudgetPartnersSection
               <span className="text-[11px] text-slate-500">
                 共登錄 <span className="font-bold text-indigo-700">{budgetPartners.length}</span> 家協力廠商
               </span>
-              <div className="text-xs font-medium text-slate-700">
-                預計發包總金額合計：
-                <span className="font-mono font-bold text-indigo-700 text-sm ml-1">
-                  NT$ {totalEstimatedPartnerBudget.toLocaleString()}
-                </span>
-              </div>
+              {!hideEstimatedAmount && (
+                <div className="text-xs font-medium text-slate-700">
+                  預計發包總金額合計：
+                  <span className="font-mono font-bold text-indigo-700 text-sm ml-1">
+                    NT$ {totalEstimatedPartnerBudget.toLocaleString()}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         )}

@@ -3,6 +3,7 @@ import {
   Users2,
   Building2,
   HardHat,
+  FolderGit2,
   Plus,
   ArrowRightLeft,
   Upload,
@@ -10,23 +11,34 @@ import {
   Download
 } from 'lucide-react';
 import {
+  AccountReceivable,
+  ArCollectionRecord,
+  BankCheck,
   BusinessPartner,
   PartnerChequeRecord,
+  PaymentRecord,
+  ProjectAdvanceReceipt,
   StoredMediaFile,
-  PartnerBusinessCard
+  PartnerBusinessCard,
+  Project
 } from '../types/erp';
-import { getBankByCode } from '../utils/taiwanBanks';
 import { ENGINEERING_CATEGORIES } from '../utils/engineeringCategories';
 import { processUploadedMediaFiles } from '../utils/mediaUtils';
+import { stripTaiwanPhoneForStorage, isTaiwanMobilePhone } from '../utils/phoneFormat';
 import {
   getAllBusinessPartners,
   getBusinessPartnerById,
   getAllCompanies,
+  getAllProjects,
+  getAllPaymentRecords,
+  getAllAccountsReceivable,
+  getAllArCollections,
+  getAllProjectAdvances,
+  getAllBankChecks,
+  subscribeToDatabase,
   saveBusinessPartner,
   deleteBusinessPartner,
   convertVendorToClient,
-  savePartnerChequeRecord,
-  deletePartnerChequeRecord,
   savePartnerBusinessCard,
   deletePartnerBusinessCard,
   getSubcontractorCategoryTree
@@ -44,28 +56,40 @@ import { SubcontractorCategoryManagerModal } from './partners/SubcontractorCateg
 import { ClientUpgradeVendorModal } from './partners/ClientUpgradeVendorModal';
 import { PartnerImportModal } from './partners/PartnerImportModal';
 import { PartnerEditorModal } from './partners/PartnerEditorModal';
+import { PartnerDetailModal } from './partners/PartnerDetailModal';
 import {
   PartnerDirectoryTableView,
   DeletePartnerRequest
 } from './partners/PartnerDirectoryTableView';
 import { PartnerDirectoryCardView } from './partners/PartnerDirectoryCardView';
-import { PartnerChequeModal } from './partners/PartnerChequeModal';
 import { PartnerBusinessCardModal } from './partners/PartnerBusinessCardModal';
 import { PartnerVendorToClientModal } from './partners/PartnerVendorToClientModal';
 import {
+  computePartnerFundsMap,
+  resolvePartnerFundsAccess
+} from './partners/partnerFundsUtils';
+import {
+  PartnerTabKey,
+  VendorSortMode,
+  UNIFORM_TAG_BADGE_CLASS,
+  UNIFORM_TAG_SELECTED_CLASS,
+  buildCategoryColorMap,
   buildNewPartnerDraft,
+  buildPartnerProjectMap,
   exportPartnersToCsv,
-  normalizePartnerForEditor
+  normalizePartnerForEditor,
+  sortPartnersForDisplay
 } from './partners/partnerWorkspaceUtils';
 
 interface BusinessPartnerWorkspaceProps {
   onNotify?: (message: string) => void;
+  onNavigateToFinance?: () => void;
 }
 
 type DeleteConfirmTarget =
   | DeletePartnerRequest
   | {
-      type: 'CHEQUE' | 'CARD';
+      type: 'CARD';
       id: string;
       partnerId?: string;
       name: string;
@@ -74,10 +98,14 @@ type DeleteConfirmTarget =
     };
 
 export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> = ({
-  onNotify
+  onNotify,
+  onNavigateToFinance
 }) => {
-  const { currentUser, isSuperadmin, can } = useAuth();
+  const { currentUser, isSuperadmin, isBoss, can } = useAuth();
   const canWrite = isSuperadmin || can('PARTNERS', 'write');
+  const fundsAccess = resolvePartnerFundsAccess({ isSuperadmin, isBoss, can });
+  const canViewCheques = fundsAccess.canViewPartnerFunds;
+  const canNavigateToFinance = fundsAccess.canEditFinance && Boolean(onNavigateToFinance);
   const canManageCategories =
     isSuperadmin ||
     currentUser?.role === 'BOSS' ||
@@ -85,24 +113,31 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
     currentUser?.role === 'ADMIN';
 
   const [partners, setPartners] = useState<BusinessPartner[]>([]);
-  const [activeTab, setActiveTab] = useState<'CLIENTS' | 'VENDORS'>('CLIENTS');
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  const [arList, setArList] = useState<AccountReceivable[]>([]);
+  const [arCollections, setArCollections] = useState<ArCollectionRecord[]>([]);
+  const [projectAdvances, setProjectAdvances] = useState<ProjectAdvanceReceipt[]>([]);
+  const [bankChecks, setBankChecks] = useState<BankCheck[]>([]);
+  const [activeTab, setActiveTab] = useState<PartnerTabKey>('ACTIVE_CLIENTS');
   const [viewMode, setViewMode] = useState<'TABLE' | 'CARDS'>('TABLE');
   const [pageSize, setPageSize] = useState<number>(25);
   const [currentPage, setCurrentPage] = useState<number>(1);
 
-  // 篩選條件（主分類標籤 + UniversalSearchBar 多欄位權限過濾結果）
+  // 篩選與排序條件（主分類標籤 + 排序模式 + UniversalSearchBar 多欄位權限過濾結果）
   const [selectedMainCategory, setSelectedMainCategory] = useState<string>('ALL');
+  const [vendorSortMode, setVendorSortMode] = useState<VendorSortMode>('CATEGORY');
+  const [recentPartnerId, setRecentPartnerId] = useState<string | null>(null);
   const [searchFilteredPartners, setSearchFilteredPartners] = useState<BusinessPartner[] | null>(null);
   const [searchActiveCount, setSearchActiveCount] = useState<number>(0);
 
   // 子彈窗狀態
+  const [viewingPartner, setViewingPartner] = useState<BusinessPartner | null>(null);
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [editingPartner, setEditingPartner] = useState<BusinessPartner | null>(null);
   const [isCardModalOpen, setIsCardModalOpen] = useState(false);
   const [editingCard, setEditingCard] = useState<Partial<PartnerBusinessCard>>({});
   const [cardTargetPartner, setCardTargetPartner] = useState<BusinessPartner | null>(null);
-  const [isChequeModalOpen, setIsChequeModalOpen] = useState(false);
-  const [editingCheque, setEditingCheque] = useState<Partial<PartnerChequeRecord>>({});
   const [selectedChequeForDetail, setSelectedChequeForDetail] = useState<PartnerChequeRecord | null>(null);
   const [isConvertModalOpen, setIsConvertModalOpen] = useState(false);
   const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<DeleteConfirmTarget | null>(null);
@@ -113,9 +148,51 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [categoryTree, setCategoryTree] = useState(ENGINEERING_CATEGORIES);
 
+  const loadFinanceReadOnlySnapshots = (allowViewFunds: boolean) => {
+    if (!allowViewFunds) {
+      setPayments([]);
+      setArList([]);
+      setArCollections([]);
+      setProjectAdvances([]);
+      setBankChecks([]);
+      return;
+    }
+    try {
+      setPayments(getAllPaymentRecords());
+    } catch {
+      setPayments([]);
+    }
+    try {
+      setArList(getAllAccountsReceivable());
+    } catch {
+      setArList([]);
+    }
+    try {
+      setArCollections(getAllArCollections());
+    } catch {
+      setArCollections([]);
+    }
+    try {
+      setProjectAdvances(getAllProjectAdvances());
+    } catch {
+      setProjectAdvances([]);
+    }
+    try {
+      setBankChecks(getAllBankChecks());
+    } catch {
+      setBankChecks([]);
+    }
+  };
+
   const reloadData = () => {
     const list = getAllBusinessPartners();
     setPartners(list);
+    try {
+      setProjects(getAllProjects());
+    } catch {
+      setProjects([]);
+    }
+    loadFinanceReadOnlySnapshots(fundsAccess.canViewPartnerFunds);
     try {
       const tree = getSubcontractorCategoryTree();
       if (tree && tree.length > 0) {
@@ -132,11 +209,63 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
 
   useEffect(() => {
     reloadData();
-  }, []);
+    const unsubscribe = subscribeToDatabase(() => {
+      setPartners(getAllBusinessPartners());
+      try {
+        setProjects(getAllProjects());
+      } catch {
+        // ignore
+      }
+      loadFinanceReadOnlySnapshots(fundsAccess.canViewPartnerFunds);
+    });
+    return () => unsubscribe();
+  }, [fundsAccess.canViewPartnerFunds]);
 
   const showToast = (msg: string) => {
     onNotify?.(msg);
   };
+
+  const partnerProjectMap = useMemo(
+    () => buildPartnerProjectMap(partners, projects),
+    [partners, projects]
+  );
+
+  const partnerFundsMap = useMemo(() => {
+    if (!fundsAccess.canViewPartnerFunds) return new Map();
+    return computePartnerFundsMap({
+      partners,
+      payments,
+      arList,
+      arCollections,
+      projectAdvances,
+      bankChecks,
+      access: {
+        includeAp: fundsAccess.canReadAp,
+        includeAr: fundsAccess.canReadAr,
+        includeChecks: fundsAccess.canReadChecks
+      }
+    });
+  }, [
+    fundsAccess.canViewPartnerFunds,
+    fundsAccess.canReadAp,
+    fundsAccess.canReadAr,
+    fundsAccess.canReadChecks,
+    partners,
+    payments,
+    arList,
+    arCollections,
+    projectAdvances,
+    bankChecks
+  ]);
+
+  const activeClientsCount = useMemo(
+    () => partners.filter(p => (partnerProjectMap.get(p.id)?.ongoingProjects.length || 0) > 0).length,
+    [partners, partnerProjectMap]
+  );
+  const resolvedViewingPartner = useMemo(
+    () => (viewingPartner ? partners.find(p => p.id === viewingPartner.id) || viewingPartner : null),
+    [viewingPartner, partners]
+  );
 
   const clientsCount = useMemo(() => partners.filter(p => p.isCustomer).length, [partners]);
   const vendorsCount = useMemo(() => partners.filter(p => p.isVendor).length, [partners]);
@@ -150,8 +279,13 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
 
   const tabAndCategoryPartners = useMemo(() => {
     return partners.filter(p => {
-      if (activeTab === 'CLIENTS' && !p.isCustomer) return false;
-      if (activeTab === 'VENDORS' && !p.isVendor) return false;
+      if (activeTab === 'ACTIVE_CLIENTS') {
+        if ((partnerProjectMap.get(p.id)?.ongoingProjects.length || 0) === 0) return false;
+      } else if (activeTab === 'CLIENTS' && !p.isCustomer) {
+        return false;
+      } else if (activeTab === 'VENDORS' && !p.isVendor) {
+        return false;
+      }
       if (selectedMainCategory !== 'ALL') {
         const hasMain =
           (p.categoryTags || []).includes(selectedMainCategory) ||
@@ -162,12 +296,22 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
       }
       return true;
     });
-  }, [partners, activeTab, selectedMainCategory]);
+  }, [partners, activeTab, selectedMainCategory, partnerProjectMap]);
 
-  const filteredPartners = useMemo(
-    () => searchFilteredPartners ?? tabAndCategoryPartners,
-    [searchFilteredPartners, tabAndCategoryPartners]
-  );
+  const filteredPartners = useMemo(() => {
+    const base = searchFilteredPartners ?? tabAndCategoryPartners;
+    if (activeTab === 'VENDORS') {
+      return sortPartnersForDisplay(base, vendorSortMode, categoryTree);
+    }
+    return base;
+  }, [searchFilteredPartners, tabAndCategoryPartners, activeTab, vendorSortMode, categoryTree]);
+
+  const categoryColorMap = useMemo(() => {
+    if (activeTab !== 'VENDORS' || vendorSortMode !== 'CATEGORY') {
+      return undefined;
+    }
+    return buildCategoryColorMap(filteredPartners);
+  }, [activeTab, vendorSortMode, filteredPartners]);
 
   const totalPages = useMemo(
     () => (pageSize >= 9999 ? 1 : Math.max(1, Math.ceil(filteredPartners.length / pageSize))),
@@ -182,7 +326,7 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [activeTab, selectedMainCategory, filteredPartners.length]);
+  }, [activeTab, selectedMainCategory, vendorSortMode, filteredPartners.length]);
 
   const tagQuickItems = useMemo(() => {
     return categoryTree.map(cat => {
@@ -239,6 +383,9 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
       setPartners(prev =>
         prev.filter(p => (onlyRemoveCustomer ? p.id !== id || p.isVendor : p.id !== id))
       );
+      if (viewingPartner?.id === id) {
+        setViewingPartner(null);
+      }
       reloadData();
       setDeleteConfirmTarget(null);
     } catch (err: any) {
@@ -258,112 +405,50 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
     }
   };
 
-  const handleOpenAddCheque = (partnerId: string) => {
-    const p = partners.find(item => item.id === partnerId) || editingPartner;
-    const defaultDirection = activeTab === 'CLIENTS' ? 'RECEIPT' : 'PAYMENT';
-    const bCode = p?.bankCode || '004';
-    const bInfo = getBankByCode(bCode);
-    const today = new Date().toISOString().slice(0, 10);
-
-    setEditingCheque({
-      direction: defaultDirection,
-      partnerId,
-      bankCode: bCode,
-      bankName: bInfo?.name || p?.bankName || '臺灣銀行',
-      branchName: '',
-      accountNumber: p?.bankAccount || '',
-      checkNumber: '',
-      amount: 0,
-      payeeName: defaultDirection === 'RECEIPT' ? '本公司' : p?.name || '',
-      receivedDate: today,
-      issueDate: today,
-      dueDate: today,
-      isNonNegotiable: true,
-      status: 'RECEIVED',
-      notes: '',
-      chequeFiles: []
-    });
-    setIsChequeModalOpen(true);
-  };
-
-  const handleSaveCheque = () => {
-    if (!editingCheque.partnerId) return showToast('⚠️ 未指定商業夥伴！');
-    if (!editingCheque.checkNumber?.trim()) return showToast('⚠️ 請填寫支票號碼！');
-    if (!editingCheque.amount || editingCheque.amount <= 0) {
-      return showToast('⚠️ 支票金額必須為大於 0 之正數！');
-    }
-
-    try {
-      const operator = currentUser?.fullName || '系統管理員';
-      const today = new Date().toISOString().slice(0, 10);
-      const recordToSave: PartnerChequeRecord = {
-        id: editingCheque.id || `PCHK-${Date.now().toString().slice(-6)}`,
-        partnerId: editingCheque.partnerId,
-        direction: editingCheque.direction || 'RECEIPT',
-        bankCode: editingCheque.bankCode || '004',
-        bankName: editingCheque.bankName || '臺灣銀行',
-        branchName: editingCheque.branchName || '',
-        accountNumber: editingCheque.accountNumber || '',
-        checkNumber: editingCheque.checkNumber.trim().toUpperCase(),
-        receivedDate: editingCheque.receivedDate || today,
-        issueDate: editingCheque.issueDate || today,
-        dueDate: editingCheque.dueDate || today,
-        amount: Number(editingCheque.amount),
-        payeeName: editingCheque.payeeName || '',
-        isNonNegotiable: Boolean(editingCheque.isNonNegotiable),
-        status: editingCheque.status || 'RECEIVED',
-        notes: editingCheque.notes || '',
-        chequeFileData: editingCheque.chequeFiles?.[0]?.dataUrl || editingCheque.chequeFileData,
-        chequeFiles: editingCheque.chequeFiles || [],
-        createdAt: editingCheque.createdAt || new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      };
-
-      savePartnerChequeRecord(recordToSave, operator);
-      reloadData();
-
-      if (editingPartner && editingPartner.id === editingCheque.partnerId) {
-        const fresh = getBusinessPartnerById(editingCheque.partnerId);
-        if (fresh) setEditingPartner(fresh);
-      }
-
-      setIsChequeModalOpen(false);
-      showToast(`💳 已成功記錄支票往來：${editingCheque.checkNumber}`);
-    } catch (err: any) {
-      showToast('❌ 支票記錄儲存失敗：' + (err.message || '未知錯誤'));
-    }
-  };
-
-  const handleExecuteDeleteCheque = (chequeId: string, partnerId?: string) => {
-    try {
-      deletePartnerChequeRecord(chequeId, currentUser?.fullName || '系統管理員');
-      reloadData();
-      if (partnerId && editingPartner && editingPartner.id === partnerId) {
-        const fresh = getBusinessPartnerById(partnerId);
-        if (fresh) setEditingPartner(fresh);
-      }
-      setDeleteConfirmTarget(null);
-      if (selectedChequeForDetail?.id === chequeId) setSelectedChequeForDetail(null);
-      showToast('🗑️ 已成功刪除支票記錄');
-    } catch (err: any) {
-      showToast('❌ 刪除失敗：' + (err.message || '未知錯誤'));
-    }
-  };
-
   const handleOpenAddCard = (partner: BusinessPartner) => {
+    const activeContacts = (partner.contacts || []).filter(c => !c.isDeleted);
+    const primaryContact = activeContacts.find(c => c.contactType === 'PRIMARY') || activeContacts[0];
+    const partnerPhoneRaw = (partner.phone || '').trim();
+    const contactPhoneRaw = (primaryContact?.phone || '').trim();
+    const contactMobileRaw = (primaryContact?.mobile || '').trim();
+
+    // 若夥伴代表電話或聯絡人市話不小心填入手機（09 開頭），自動歸類為手機，避免誤植到「總機/公司電話」
+    const resolvedMobile =
+      contactMobileRaw ||
+      (isTaiwanMobilePhone(contactPhoneRaw) ? contactPhoneRaw : '') ||
+      (isTaiwanMobilePhone(partnerPhoneRaw) ? partnerPhoneRaw : '');
+    const resolvedLandline =
+      (!isTaiwanMobilePhone(partnerPhoneRaw) ? partnerPhoneRaw : '') ||
+      (!isTaiwanMobilePhone(contactPhoneRaw) ? contactPhoneRaw : '');
+
+    const primaryAddr =
+      (partner.addresses || []).find(a => !a.isHistorical && !a.isDeleted)?.fullAddress ||
+      partner.address ||
+      '';
+
     setCardTargetPartner(partner);
     setEditingCard({
       partnerId: partner.id,
-      name: partner.contactPerson || partner.name,
-      title: '專案聯絡窗口',
+      name: primaryContact?.name?.trim() || partner.contactPerson || partner.name,
+      title: primaryContact?.title?.trim() || '專案聯絡窗口',
       companyName: partner.name,
-      phone: partner.phone || '',
-      mobile: '',
-      email: partner.email || '',
-      address: partner.address || '',
+      phone: stripTaiwanPhoneForStorage(resolvedLandline),
+      mobile: stripTaiwanPhoneForStorage(resolvedMobile),
+      email: primaryContact?.email?.trim() || partner.email || '',
+      address: primaryAddr,
       exchangeDate: new Date().toISOString().slice(0, 10),
       notes: '',
       cardFileType: 'IMAGE'
+    });
+    setIsCardModalOpen(true);
+  };
+
+  const handleOpenEditCard = (partner: BusinessPartner, card: PartnerBusinessCard) => {
+    setCardTargetPartner(partner);
+    setEditingCard({
+      ...card,
+      phone: stripTaiwanPhoneForStorage(card.phone || ''),
+      mobile: stripTaiwanPhoneForStorage(card.mobile || '')
     });
     setIsCardModalOpen(true);
   };
@@ -379,8 +464,8 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
         name: editingCard.name.trim(),
         title: editingCard.title?.trim() || '',
         companyName: editingCard.companyName?.trim() || cardTargetPartner.name,
-        phone: editingCard.phone?.trim() || '',
-        mobile: editingCard.mobile?.trim() || '',
+        phone: stripTaiwanPhoneForStorage(editingCard.phone || ''),
+        mobile: stripTaiwanPhoneForStorage(editingCard.mobile || ''),
         email: editingCard.email?.trim() || '',
         address: editingCard.address?.trim() || '',
         exchangeDate: editingCard.exchangeDate || new Date().toISOString().slice(0, 10),
@@ -474,33 +559,41 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
               <Download className="w-4 h-4 text-slate-600" />
               <span>匯出 CSV</span>
             </button>
-            {activeTab === 'CLIENTS' && canWrite && (
+            {(activeTab === 'ACTIVE_CLIENTS' || activeTab === 'CLIENTS') && canWrite && (
               <button
                 type="button"
                 onClick={() => setIsConvertModalOpen(true)}
-                className="px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50/80 hover:bg-amber-100 text-amber-900 text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs active:scale-95 cursor-pointer"
+                className="px-3 py-2 rounded-xl border border-amber-300 bg-amber-50/80 hover:bg-amber-100 text-amber-900 text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs active:scale-95 cursor-pointer whitespace-nowrap"
                 title="從既有合作廠商快速轉換或引薦為業主"
               >
                 <ArrowRightLeft className="w-4 h-4 text-amber-600" />
-                <span>一鍵從廠商引薦加入業主</span>
+                <span>從廠商引薦業主</span>
               </button>
             )}
             {canWrite && (
               <button
                 type="button"
                 onClick={handleOpenCreatePartner}
-                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-md transition-transform active:scale-95 cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-md transition-transform active:scale-95 cursor-pointer whitespace-nowrap"
               >
                 <Plus className="w-4 h-4" />
-                <span>{activeTab === 'CLIENTS' ? '新增業主資料' : '新增合作廠商'}</span>
+                <span>{activeTab === 'VENDORS' ? '新增合作廠商' : '新增業主資料'}</span>
               </button>
             )}
           </>
         }
         tabs={[
           {
+            key: 'ACTIVE_CLIENTS',
+            label: '進行中業主',
+            icon: <FolderGit2 className="w-4 h-4" />,
+            count: activeClientsCount,
+            activeTabClass: 'border-emerald-600 text-emerald-700 bg-emerald-50/30',
+            activeBadgeClass: 'bg-emerald-600 text-white'
+          },
+          {
             key: 'CLIENTS',
-            label: '業主名冊 (客戶 / 發包方)',
+            label: '業主名冊',
             icon: <Users2 className="w-4 h-4" />,
             count: clientsCount,
             activeTabClass: 'border-indigo-600 text-indigo-600 bg-indigo-50/30',
@@ -508,7 +601,7 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
           },
           {
             key: 'VENDORS',
-            label: '合作廠商名冊 (協力包商 / 材料商)',
+            label: '合作廠商',
             icon: <HardHat className="w-4 h-4" />,
             count: vendorsCount,
             activeTabClass: 'border-amber-600 text-amber-600 bg-amber-50/30',
@@ -517,7 +610,7 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
         ]}
         activeTab={activeTab}
         onTabChange={tab => {
-          setActiveTab(tab as 'CLIENTS' | 'VENDORS');
+          setActiveTab(tab as PartnerTabKey);
           setSelectedMainCategory('ALL');
           setSearchFilteredPartners(null);
         }}
@@ -530,9 +623,11 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
             records={tabAndCategoryPartners}
             lookup={searchLookup}
             placeholder={
-              activeTab === 'CLIENTS'
-                ? '輸入關鍵字快速搜尋業主（名稱、統編、窗口、電話、地址／台臺別名、名片...）'
-                : '輸入關鍵字快速搜尋合作廠商（名稱、統編、工種分類、地區／台臺別名、名片...）'
+              activeTab === 'ACTIVE_CLIENTS'
+                ? '搜尋進行中未結案業主（名稱、統編、窗口、電話、地址、名片...）'
+                : activeTab === 'CLIENTS'
+                ? '搜尋全部業主（名稱、統編、窗口、電話、地址／台臺別名、名片...）'
+                : '搜尋全部合作廠商（名稱、統編、工種分類、地區／台臺別名、名片...）'
             }
             onResultsChange={(results, meta) => {
               if (meta.hasDatasetAccess) {
@@ -551,6 +646,19 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
               items={tagQuickItems}
               selectedKey={selectedMainCategory}
               onSelect={setSelectedMainCategory}
+              getBadgeClass={(key, isSelected) => {
+                if (vendorSortMode === 'CATEGORY') {
+                  const theme = categoryColorMap?.get(key);
+                  if (theme) {
+                    return `text-xs px-2.5 py-1 rounded-lg font-bold transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                      isSelected ? theme.selectedBadgeClass : theme.badgeClass
+                    }`;
+                  }
+                }
+                return `text-xs px-2.5 py-1 rounded-lg font-bold transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                  isSelected ? UNIFORM_TAG_SELECTED_CLASS : UNIFORM_TAG_BADGE_CLASS
+                }`;
+              }}
             />
           )}
 
@@ -576,24 +684,55 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
               )}
             </div>
 
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] text-slate-400">每頁顯示：</span>
-              <select
-                value={pageSize}
-                onChange={e => setPageSize(Number(e.target.value))}
-                className="text-xs bg-slate-50 border border-slate-200 rounded px-2 py-1 font-mono font-bold"
-              >
-                {[
-                  { value: 25, label: '25 筆' },
-                  { value: 50, label: '50 筆' },
-                  { value: 100, label: '100 筆' },
-                  { value: 9999, label: '全部顯示' }
-                ].map(opt => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              {activeTab === 'VENDORS' && (
+                <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setVendorSortMode('CATEGORY')}
+                    className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      vendorSortMode === 'CATEGORY'
+                        ? 'bg-white text-indigo-700 shadow-2xs'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                    title="依主要業務分類分群排序，並以淡雅色塊區隔（同體系公司相鄰呈現）"
+                  >
+                    依主要業務排序 (分色)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVendorSortMode('CODE')}
+                    className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      vendorSortMode === 'CODE'
+                        ? 'bg-white text-indigo-700 shadow-2xs'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                    title="依建立時間／編號順序排列，採用統一純白底色避免視覺疲勞"
+                  >
+                    依建立編號排序 (純色)
+                  </button>
+                </div>
+              )}
+
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] text-slate-400">每頁顯示：</span>
+                <select
+                  value={pageSize}
+                  onChange={e => setPageSize(Number(e.target.value))}
+                  className="text-xs bg-slate-50 border border-slate-200 rounded px-2 py-1 font-mono font-bold"
+                >
+                  {[
+                    { value: 25, label: '25 筆' },
+                    { value: 50, label: '50 筆' },
+                    { value: 100, label: '100 筆' },
+                    { value: 9999, label: '全部顯示' }
+                  ].map(opt => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
         </div>
@@ -612,17 +751,24 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
         ) : viewMode === 'TABLE' ? (
           <PartnerDirectoryTableView
             pagedPartners={pagedPartners}
+            allPartners={partners}
             totalFilteredCount={filteredPartners.length}
             activeTab={activeTab}
+            partnerProjectMap={partnerProjectMap}
+            partnerFundsMap={partnerFundsMap}
             selectedMainCategory={selectedMainCategory}
             onSelectMainCategory={setSelectedMainCategory}
+            vendorSortMode={vendorSortMode}
+            categoryColorMap={categoryColorMap}
+            recentPartnerId={recentPartnerId}
             currentPage={currentPage}
             totalPages={totalPages}
             pageSize={pageSize}
             onPageChange={setCurrentPage}
             canWrite={canWrite}
+            canViewCheques={canViewCheques}
+            onViewPartner={setViewingPartner}
             onEditPartner={handleEditPartner}
-            onOpenAddCheque={handleOpenAddCheque}
             onSelectChequeDetail={setSelectedChequeForDetail}
             onOpenAddCard={handleOpenAddCard}
             onUpgradeClient={setUpgradeClientTarget}
@@ -633,12 +779,19 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
         ) : (
           <PartnerDirectoryCardView
             pagedPartners={pagedPartners}
+            allPartners={partners}
             activeTab={activeTab}
+            partnerProjectMap={partnerProjectMap}
+            partnerFundsMap={partnerFundsMap}
             selectedMainCategory={selectedMainCategory}
             onSelectMainCategory={setSelectedMainCategory}
+            vendorSortMode={vendorSortMode}
+            categoryColorMap={categoryColorMap}
+            recentPartnerId={recentPartnerId}
             canWrite={canWrite}
+            canViewCheques={canViewCheques}
+            onViewPartner={setViewingPartner}
             onEditPartner={handleEditPartner}
-            onOpenAddCheque={handleOpenAddCheque}
             onSelectChequeDetail={setSelectedChequeForDetail}
             onOpenAddCard={handleOpenAddCard}
             onUpgradeClient={setUpgradeClientTarget}
@@ -647,27 +800,48 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
         )}
       </div>
 
-      {/* 唯一商業夥伴主檔編輯器 (已整併消滅重複實作) */}
+      {/* 唯讀夥伴/業主資訊瀏覽視窗（點擊列或卡片開啟） */}
+      <PartnerDetailModal
+        isOpen={Boolean(resolvedViewingPartner)}
+        partner={resolvedViewingPartner}
+        allPartners={partners}
+        projectSummary={
+          resolvedViewingPartner ? partnerProjectMap.get(resolvedViewingPartner.id) : undefined
+        }
+        partnerProjectMap={partnerProjectMap}
+        partnerFundsMap={partnerFundsMap}
+        canWrite={canWrite}
+        canNavigateToFinance={canNavigateToFinance}
+        onNavigateToFinance={onNavigateToFinance}
+        onClose={() => setViewingPartner(null)}
+        onEdit={handleEditPartner}
+        onSwitchPartner={p => setViewingPartner(p)}
+        onSelectChequeDetail={setSelectedChequeForDetail}
+        onOpenLightbox={setLightboxMedia}
+        onNotify={showToast}
+      />
+
+      {/* 唯一商業夥伴主檔編輯器 (資金往來轉為唯讀，所有收支與票據皆由財務收支統一作業) */}
       <PartnerEditorModal
         isOpen={isEditorOpen}
         onClose={() => setIsEditorOpen(false)}
         partner={editingPartner}
-        defaultType={activeTab === 'CLIENTS' ? 'CUSTOMER' : 'VENDOR'}
+        defaultType={activeTab === 'VENDORS' ? 'VENDOR' : 'CUSTOMER'}
         onSaved={saved => {
           reloadData();
+          setEditingPartner(saved);
+          setRecentPartnerId(saved.id);
+          setTimeout(() => {
+            setRecentPartnerId(prev => (prev === saved.id ? null : prev));
+          }, 8000);
           showToast(`🎉 成功儲存商業夥伴主檔：${saved.name}`);
         }}
-        onOpenAddCheque={handleOpenAddCheque}
+        partnerFunds={editingPartner ? partnerFundsMap.get(editingPartner.id) || [] : []}
+        canNavigateToFinance={canNavigateToFinance}
+        onNavigateToFinance={onNavigateToFinance}
         onSelectChequeDetail={setSelectedChequeForDetail}
-        onRequestDeleteCheque={chk =>
-          setDeleteConfirmTarget({
-            type: 'CHEQUE',
-            id: chk.id,
-            partnerId: editingPartner?.id,
-            name: `支票 ${chk.checkNumber}`
-          })
-        }
         onOpenAddCard={handleOpenAddCard}
+        onOpenEditCard={handleOpenEditCard}
         onRequestDeleteCard={card =>
           setDeleteConfirmTarget({
             type: 'CARD',
@@ -679,43 +853,13 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
         onNotify={showToast}
       />
 
-      <PartnerChequeModal
-        isOpen={isChequeModalOpen}
-        editingCheque={editingCheque}
-        setEditingCheque={setEditingCheque}
-        onClose={() => setIsChequeModalOpen(false)}
-        onSave={handleSaveCheque}
-        onProcessFiles={handleProcessUploadedFiles}
-        onOpenLightbox={setLightboxMedia}
-      />
-
       {selectedChequeForDetail && (
         <ChequeDetailModal
           cheque={selectedChequeForDetail}
           partnerName={partners.find(p => p.id === selectedChequeForDetail.partnerId)?.name}
           onClose={() => setSelectedChequeForDetail(null)}
-          onEdit={chk => {
-            setEditingCheque(chk);
-            setSelectedChequeForDetail(null);
-            setIsChequeModalOpen(true);
-          }}
-          onDelete={id => {
-            setDeleteConfirmTarget({
-              type: 'CHEQUE',
-              id,
-              partnerId: selectedChequeForDetail.partnerId,
-              name: `支票 ${selectedChequeForDetail.checkNumber}`
-            });
-          }}
           onPreviewMedia={media => setLightboxMedia(media)}
-          onStatusChange={(id, newStatus) => {
-            const updated = { ...selectedChequeForDetail, status: newStatus };
-            savePartnerChequeRecord(updated, currentUser?.fullName || '系統管理員');
-            setSelectedChequeForDetail(updated);
-            reloadData();
-            showToast(`✅ 支票狀態已更新為：${newStatus}`);
-          }}
-          canWrite={canWrite}
+          canWrite={false}
         />
       )}
 
@@ -742,9 +886,7 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
         message={
           deleteConfirmTarget?.type === 'PARTNER'
             ? '此操作將對商業夥伴執行軟刪除，相關報價、估驗與歷史合約紀錄仍完整保留。'
-            : deleteConfirmTarget?.type === 'CARD'
-            ? '此操作將自該商業夥伴檔案中移除此張名片。'
-            : '此操作將自該商業夥伴檔案中移除此筆支票交易記錄。'
+            : '此操作將自該商業夥伴檔案中移除此張名片。'
         }
         variant="danger"
         extraNotice={deleteConfirmTarget?.extraNotice}
@@ -765,8 +907,6 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
             handleExecuteDeletePartner(deleteConfirmTarget.id, deleteConfirmTarget.name, false);
           } else if (deleteConfirmTarget.type === 'CARD') {
             handleExecuteDeleteCard(deleteConfirmTarget.id, deleteConfirmTarget.partnerId);
-          } else {
-            handleExecuteDeleteCheque(deleteConfirmTarget.id, deleteConfirmTarget.partnerId);
           }
         }}
         onCancel={() => setDeleteConfirmTarget(null)}

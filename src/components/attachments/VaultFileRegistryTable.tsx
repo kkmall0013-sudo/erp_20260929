@@ -1,11 +1,13 @@
 // src/components/attachments/VaultFileRegistryTable.tsx
 // 🗄️ 保險箱檔案清冊與多維搜尋篩選表格
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Archive,
+  Check,
   CheckCircle2,
   Download,
+  Edit3,
   Eye,
   FileText,
   Image as ImageIcon,
@@ -26,9 +28,21 @@ interface VaultFileRegistryTableProps {
   onChangeModuleFilter: (val: string) => void;
   onPreviewFile: (file: SystemFile) => void;
   onDownloadFile: (file: SystemFile) => void;
+  onUpdateFileMetadata?: (file: SystemFile, updates: { fileCategory: string; fileName: string }) => void;
   onMarkObsolete: (file: SystemFile) => void;
   onSoftDelete: (file: SystemFile) => void;
 }
+
+const VAULT_CATEGORY_OPTIONS = [
+  { value: '正式合約', label: '正式合約' },
+  { value: '補充條款', label: '補充條款' },
+  { value: '會計發票', label: '會計發票' },
+  { value: '存摺影本', label: '存摺影本' },
+  { value: '支票影本', label: '支票影本' },
+  { value: '現場施工照', label: '現場施工照' },
+  { value: '官方執照', label: '官方執照' },
+  { value: '一般憑證', label: '一般憑證' },
+];
 
 export const VaultFileRegistryTable: React.FC<VaultFileRegistryTableProps> = ({
   files,
@@ -40,9 +54,28 @@ export const VaultFileRegistryTable: React.FC<VaultFileRegistryTableProps> = ({
   onChangeModuleFilter,
   onPreviewFile,
   onDownloadFile,
+  onUpdateFileMetadata,
   onMarkObsolete,
   onSoftDelete,
 }) => {
+  const [editingFileId, setEditingFileId] = useState<string | null>(null);
+  const [editCategory, setEditCategory] = useState<string>('');
+  const [editFileName, setEditFileName] = useState<string>('');
+
+  const startEditing = (file: SystemFile) => {
+    setEditingFileId(file.id);
+    setEditCategory(file.fileCategory || '一般憑證');
+    setEditFileName(file.fileName || '');
+  };
+
+  const confirmEditing = (file: SystemFile) => {
+    onUpdateFileMetadata?.(file, {
+      fileCategory: editCategory.trim() || file.fileCategory,
+      fileName: editFileName.trim() || file.fileName,
+    });
+    setEditingFileId(null);
+  };
+
   return (
     <div className="space-y-4">
       <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-3 text-xs">
@@ -75,12 +108,11 @@ export const VaultFileRegistryTable: React.FC<VaultFileRegistryTableProps> = ({
               className="bg-slate-50 border border-slate-300 rounded px-2.5 py-1 text-xs font-semibold text-slate-800 outline-none"
             >
               <option value="ALL">全部分類</option>
-              <option value="正式合約">正式合約</option>
-              <option value="補充條款">補充條款</option>
-              <option value="會計發票">會計發票</option>
-              <option value="存摺影本">存摺影本</option>
-              <option value="官方執照">官方執照</option>
-              <option value="一般憑證">一般憑證</option>
+              {VAULT_CATEGORY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -129,12 +161,17 @@ export const VaultFileRegistryTable: React.FC<VaultFileRegistryTableProps> = ({
                 files.map((file) => {
                   const isImage = file.mimeType.startsWith('image/');
                   const isPdf = file.mimeType.includes('pdf');
+                  const isEditing = editingFileId === file.id;
 
                   return (
                     <tr
                       key={file.id}
-                      className={`hover:bg-slate-50/70 transition-colors ${
-                        file.isObsolete ? 'bg-slate-50/60 opacity-80' : ''
+                      className={`transition-colors ${
+                        isEditing
+                          ? 'bg-indigo-50/40'
+                          : file.isObsolete
+                          ? 'bg-slate-50/60 opacity-80 hover:bg-slate-50/70'
+                          : 'hover:bg-slate-50/70'
                       }`}
                     >
                       <td className="py-3 px-3.5">
@@ -151,13 +188,22 @@ export const VaultFileRegistryTable: React.FC<VaultFileRegistryTableProps> = ({
                             {isImage ? <ImageIcon className="w-4 h-4" /> : <FileText className="w-4 h-4" />}
                           </div>
                           <div className="min-w-0">
-                            <div
-                              className={`font-bold truncate max-w-[260px] ${
-                                file.isObsolete ? 'line-through text-slate-500' : 'text-slate-800'
-                              }`}
-                            >
-                              {file.fileName}
-                            </div>
+                            {isEditing ? (
+                              <input
+                                type="text"
+                                value={editFileName}
+                                onChange={(e) => setEditFileName(e.target.value)}
+                                className="w-full min-w-[180px] bg-white border border-indigo-300 rounded px-2 py-1 text-xs font-bold text-slate-800 outline-none"
+                              />
+                            ) : (
+                              <div
+                                className={`font-bold truncate max-w-[260px] ${
+                                  file.isObsolete ? 'line-through text-slate-500' : 'text-slate-800'
+                                }`}
+                              >
+                                {file.fileName}
+                              </div>
+                            )}
                             <div
                               className="text-[10px] text-slate-400 font-mono truncate max-w-[240px]"
                               title={file.fileHash}
@@ -169,9 +215,33 @@ export const VaultFileRegistryTable: React.FC<VaultFileRegistryTableProps> = ({
                       </td>
 
                       <td className="py-3 px-3">
-                        <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-700">
-                          {file.fileCategory}
-                        </span>
+                        {isEditing ? (
+                          <select
+                            value={editCategory}
+                            onChange={(e) => setEditCategory(e.target.value)}
+                            className="bg-white border border-indigo-300 rounded px-2 py-1 text-xs font-bold text-indigo-800 outline-none"
+                          >
+                            {VAULT_CATEGORY_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onUpdateFileMetadata && startEditing(file)}
+                            title={onUpdateFileMetadata ? '點擊修改分類或檔名' : undefined}
+                            className={`px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-700 inline-flex items-center gap-1 ${
+                              onUpdateFileMetadata
+                                ? 'hover:bg-indigo-50 hover:text-indigo-700 cursor-pointer transition-colors'
+                                : ''
+                            }`}
+                          >
+                            <span>{file.fileCategory}</span>
+                            {onUpdateFileMetadata && <Edit3 className="w-2.5 h-2.5 opacity-60" />}
+                          </button>
+                        )}
                       </td>
 
                       <td className="py-3 px-3">
@@ -220,45 +290,76 @@ export const VaultFileRegistryTable: React.FC<VaultFileRegistryTableProps> = ({
                       </td>
 
                       <td className="py-3 px-3 text-center whitespace-nowrap">
-                        <div className="flex items-center justify-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => onPreviewFile(file)}
-                            title="預覽"
-                            className="p-1.5 rounded hover:bg-slate-100 text-slate-600 hover:text-indigo-600 transition-colors cursor-pointer"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => onDownloadFile(file)}
-                            title="下載"
-                            className="p-1.5 rounded hover:bg-slate-100 text-slate-600 hover:text-emerald-600 transition-colors cursor-pointer"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                          </button>
-
-                          {!file.isObsolete && (
+                        {isEditing ? (
+                          <div className="flex items-center justify-center gap-1">
                             <button
                               type="button"
-                              onClick={() => onMarkObsolete(file)}
-                              title="作廢"
-                              className="p-1.5 rounded hover:bg-amber-50 text-slate-400 hover:text-amber-600 transition-colors cursor-pointer"
+                              onClick={() => confirmEditing(file)}
+                              className="px-2 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                             >
-                              <Archive className="w-3.5 h-3.5" />
+                              <Check className="w-3 h-3" />
+                              <span>儲存</span>
                             </button>
-                          )}
+                            <button
+                              type="button"
+                              onClick={() => setEditingFileId(null)}
+                              className="px-2 py-1 rounded bg-white border border-slate-300 text-slate-600 hover:bg-slate-100 text-[11px] font-semibold cursor-pointer"
+                            >
+                              取消
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => onPreviewFile(file)}
+                              title="預覽"
+                              className="p-1.5 rounded hover:bg-slate-100 text-slate-600 hover:text-indigo-600 transition-colors cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </button>
 
-                          <button
-                            type="button"
-                            onClick={() => onSoftDelete(file)}
-                            title="刪除憑證"
-                            className="p-1.5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                            <button
+                              type="button"
+                              onClick={() => onDownloadFile(file)}
+                              title="下載"
+                              className="p-1.5 rounded hover:bg-slate-100 text-slate-600 hover:text-emerald-600 transition-colors cursor-pointer"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                            </button>
+
+                            {onUpdateFileMetadata && (
+                              <button
+                                type="button"
+                                onClick={() => startEditing(file)}
+                                title="修改憑證分類／檔名"
+                                className="p-1.5 rounded hover:bg-indigo-50 text-slate-500 hover:text-indigo-600 transition-colors cursor-pointer"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+
+                            {!file.isObsolete && (
+                              <button
+                                type="button"
+                                onClick={() => onMarkObsolete(file)}
+                                title="作廢"
+                                className="p-1.5 rounded hover:bg-amber-50 text-slate-400 hover:text-amber-600 transition-colors cursor-pointer"
+                              >
+                                <Archive className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => onSoftDelete(file)}
+                              title="刪除憑證"
+                              className="p-1.5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );

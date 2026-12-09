@@ -8,6 +8,7 @@ import {
   normalizeTaiwanCity,
   parseTaiwanAddress
 } from '../../utils/taiwanPostalCodes';
+import { stripTaiwanPhoneForStorage } from '../../utils/phoneFormat';
 import {
   getDbInstance,
   notifyListeners,
@@ -127,7 +128,7 @@ export function batchImportBusinessPartners(
         bankAccountName: row.bankAccountName || cleanName,
         bankFeePayer: row.bankFeePayer || 'COMPANY',
         hasInvoice: row.hasInvoice !== false,
-        paymentTermsDays: row.paymentTermsDays || 30,
+        paymentTermsDays: row.paymentTermsDays ?? 30,
         isHighRisk: Boolean(row.isHighRisk),
         currentScore: row.currentScore ?? 85,
         status: row.status || 'ACTIVE',
@@ -330,8 +331,14 @@ export function getDeletedBusinessPartners(): BusinessPartner[] {
       bankAccount: String(getVal(row, 'bankAccount') || ''),
       bankAccountName: String(getVal(row, 'bankAccountName') || ''),
       bankFeePayer: (getVal(row, 'bankFeePayer') || 'COMPANY') as any,
-      hasInvoice: Boolean(getVal(row, 'hasInvoice')),
-      paymentTermsDays: Number(getVal(row, 'paymentTermsDays') || 30),
+      hasInvoice:
+        getVal(row, 'hasInvoice') !== null && getVal(row, 'hasInvoice') !== undefined
+          ? Boolean(Number(getVal(row, 'hasInvoice')))
+          : true,
+      paymentTermsDays:
+        getVal(row, 'paymentTermsDays') !== null && getVal(row, 'paymentTermsDays') !== undefined
+          ? Number(getVal(row, 'paymentTermsDays'))
+          : 30,
       isHighRisk: Boolean(getVal(row, 'isHighRisk')),
       status: (getVal(row, 'status') as BusinessPartner['status']) || 'ACTIVE',
       companyId: String(getVal(row, 'companyId') || 'COMP-01'),
@@ -485,6 +492,8 @@ export function savePartnerBusinessCard(
   if (!dbInstance) throw new Error('資料庫尚未就緒');
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
   const targetId = card.id || `PBC-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6)}`;
+  const cleanPhone = stripTaiwanPhoneForStorage(card.phone || '');
+  const cleanMobile = stripTaiwanPhoneForStorage(card.mobile || '');
 
   dbInstance.run(`
     INSERT INTO partner_business_cards (
@@ -496,8 +505,8 @@ export function savePartnerBusinessCard(
       '${(card.name || '').replace(/'/g, "''")}',
       ${card.title ? `'${card.title.replace(/'/g, "''")}'` : 'NULL'},
       ${card.companyName ? `'${card.companyName.replace(/'/g, "''")}'` : 'NULL'},
-      ${card.phone ? `'${card.phone.replace(/'/g, "''")}'` : 'NULL'},
-      ${card.mobile ? `'${card.mobile.replace(/'/g, "''")}'` : 'NULL'},
+      ${cleanPhone ? `'${cleanPhone.replace(/'/g, "''")}'` : 'NULL'},
+      ${cleanMobile ? `'${cleanMobile.replace(/'/g, "''")}'` : 'NULL'},
       ${card.email ? `'${card.email.replace(/'/g, "''")}'` : 'NULL'},
       ${card.address ? `'${card.address.replace(/'/g, "''")}'` : 'NULL'},
       ${card.exchangeDate ? `'${card.exchangeDate.replace(/'/g, "''")}'` : 'NULL'},

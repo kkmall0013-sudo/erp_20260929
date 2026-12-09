@@ -69,9 +69,9 @@ export const WorkspaceHeaderShell: React.FC<WorkspaceHeaderShellProps> = ({
       </div>
 
       {((tabs && tabs.length > 0) || onViewModeChange) && (
-        <div className="flex items-center justify-between border-b border-slate-200">
+        <div className="flex flex-wrap items-end justify-between gap-2 border-b border-slate-200">
           {tabs && tabs.length > 0 ? (
-            <div className="flex items-center">
+            <div className="flex items-center flex-wrap gap-x-1">
               {tabs.map(tab => {
                 const isActive = activeTab === tab.key;
                 const activeTabCls =
@@ -83,7 +83,7 @@ export const WorkspaceHeaderShell: React.FC<WorkspaceHeaderShellProps> = ({
                     key={tab.key}
                     type="button"
                     onClick={() => onTabChange?.(tab.key)}
-                    className={`pb-3 px-5 text-sm font-bold flex items-center gap-2 border-b-2 transition-all cursor-pointer ${
+                    className={`pb-3 px-4 text-xs sm:text-sm font-bold flex items-center gap-1.5 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
                       isActive
                         ? activeTabCls
                         : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -93,7 +93,7 @@ export const WorkspaceHeaderShell: React.FC<WorkspaceHeaderShellProps> = ({
                     <span>{tab.label}</span>
                     {tab.count !== undefined && (
                       <span
-                        className={`text-xs px-2 py-0.5 rounded-full font-mono ${
+                        className={`text-[11px] px-2 py-0.5 rounded-full font-mono ${
                           isActive ? activeBadgeCls : 'bg-slate-200 text-slate-600'
                         }`}
                       >
@@ -109,12 +109,12 @@ export const WorkspaceHeaderShell: React.FC<WorkspaceHeaderShellProps> = ({
           )}
 
           {viewMode && onViewModeChange && (
-            <div className="flex items-center gap-2 pb-2">
-              <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
+            <div className="flex items-center gap-2 pb-2 shrink-0">
+              <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs whitespace-nowrap">
                 <button
                   type="button"
                   onClick={() => onViewModeChange('TABLE')}
-                  className={`px-3 py-1 rounded-lg font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                  className={`px-3 py-1 rounded-lg font-bold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
                     viewMode === 'TABLE'
                       ? 'bg-white text-indigo-700 shadow-2xs'
                       : 'text-slate-500 hover:text-slate-900'
@@ -128,7 +128,7 @@ export const WorkspaceHeaderShell: React.FC<WorkspaceHeaderShellProps> = ({
                 <button
                   type="button"
                   onClick={() => onViewModeChange('CARDS')}
-                  className={`px-3 py-1 rounded-lg font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                  className={`px-3 py-1 rounded-lg font-bold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
                     viewMode === 'CARDS'
                       ? 'bg-white text-indigo-700 shadow-2xs'
                       : 'text-slate-500 hover:text-slate-900'

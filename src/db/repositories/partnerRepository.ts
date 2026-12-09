@@ -11,6 +11,7 @@ import {
   normalizeTaiwanDistrict,
   parseTaiwanAddress
 } from '../../utils/taiwanPostalCodes';
+import { stripTaiwanPhoneForStorage } from '../../utils/phoneFormat';
 import {
   getDbInstance,
   notifyListeners,
@@ -36,7 +37,7 @@ export function quickCreateVendor(
   const bpCode = `VEND-${Date.now().toString().slice(-4)}`;
   const cleanName = name.trim();
   const cleanTaxId = (taxId || '').trim();
-  const cleanPhone = (phone || '').trim();
+  const cleanPhone = stripTaiwanPhoneForStorage(phone || '');
   const cleanContact = (contactPerson || '').trim();
   const cleanAddress = (address || '').trim();
   const cleanCategory = (category || '現場材料供料商').trim();
@@ -140,6 +141,12 @@ export function getAllBusinessPartners(): BusinessPartner[] {
   if (!dbInstance) return [];
 
   try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN paymentMethodNotes TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN partnerGroupId TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN partnerGroupName TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN fax TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN preferredPaymentMethod TEXT DEFAULT 'TRANSFER';`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN branchCode TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN branchName TEXT;`); } catch (_) {}
 
   const bpRes = dbInstance.exec(`
     SELECT 
@@ -148,7 +155,8 @@ export function getAllBusinessPartners(): BusinessPartner[] {
       phone, email, address, bankName, bankCode, bankAccount, bankAccountName, bankFeePayer,
       hasInvoice, paymentTermsDays, isHighRisk, riskReason, currentScore, status, companyId,
       isDeleted, version, createdAt, updatedAt, serviceCategories,
-      isIndividual, categoryMain, categorySub, categoryTags, paymentMethodNotes
+      isIndividual, categoryMain, categorySub, categoryTags, paymentMethodNotes,
+      partnerGroupId, partnerGroupName, fax, preferredPaymentMethod, branchCode, branchName
     FROM business_partners
     WHERE isDeleted = 0
     ORDER BY bpCode;
@@ -156,9 +164,16 @@ export function getAllBusinessPartners(): BusinessPartner[] {
 
   if (!bpRes.length) return [];
 
+  try { dbInstance.run(`ALTER TABLE partner_addresses ADD COLUMN phone TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE partner_addresses ADD COLUMN fax TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE partner_addresses ADD COLUMN contactPerson TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE partner_addresses ADD COLUMN notes TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE partner_contacts ADD COLUMN addressId TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE partner_contacts ADD COLUMN branchLabel TEXT;`); } catch (_) {}
+
   const addressesMap = new Map<string, PartnerAddress[]>();
   try {
-    const addrRes = dbInstance.exec(`SELECT id, partnerId, addressType, label, fullAddress, isDeleted, postalCode, city, district, streetAddress, isHistorical, archivedAt, archiveNote FROM partner_addresses WHERE isDeleted = 0;`);
+    const addrRes = dbInstance.exec(`SELECT id, partnerId, addressType, label, fullAddress, isDeleted, postalCode, city, district, streetAddress, isHistorical, archivedAt, archiveNote, phone, fax, contactPerson, notes FROM partner_addresses WHERE isDeleted = 0;`);
     if (addrRes.length && addrRes[0].values) {
       for (const row of addrRes[0].values) {
         const pId = String(row[1]);
@@ -175,7 +190,11 @@ export function getAllBusinessPartners(): BusinessPartner[] {
           streetAddress: row[9] ? String(row[9]) : undefined,
           isHistorical: Number(row[10]) === 1,
           archivedAt: row[11] ? String(row[11]) : undefined,
-          archiveNote: row[12] ? String(row[12]) : undefined
+          archiveNote: row[12] ? String(row[12]) : undefined,
+          phone: row[13] ? String(row[13]) : undefined,
+          fax: row[14] ? String(row[14]) : undefined,
+          contactPerson: row[15] ? String(row[15]) : undefined,
+          notes: row[16] ? String(row[16]) : undefined
         };
         const list = addressesMap.get(pId) || [];
         list.push(addr);
@@ -186,7 +205,7 @@ export function getAllBusinessPartners(): BusinessPartner[] {
 
   const contactsMap = new Map<string, PartnerContact[]>();
   try {
-    const conRes = dbInstance.exec(`SELECT id, partnerId, contactType, name, title, phone, mobile, extension, email, notes, isDeleted FROM partner_contacts WHERE isDeleted = 0;`);
+    const conRes = dbInstance.exec(`SELECT id, partnerId, contactType, name, title, phone, mobile, extension, email, notes, isDeleted, addressId, branchLabel FROM partner_contacts WHERE isDeleted = 0;`);
     if (conRes.length && conRes[0].values) {
       for (const row of conRes[0].values) {
         const pId = String(row[1]);
@@ -201,7 +220,9 @@ export function getAllBusinessPartners(): BusinessPartner[] {
           extension: row[7] ? String(row[7]) : undefined,
           email: row[8] ? String(row[8]) : undefined,
           notes: row[9] ? String(row[9]) : undefined,
-          isDeleted: Boolean(row[10])
+          isDeleted: Boolean(row[10]),
+          addressId: row[11] ? String(row[11]) : undefined,
+          branchLabel: row[12] ? String(row[12]) : undefined
         };
         const list = contactsMap.get(pId) || [];
         list.push(con);
@@ -274,54 +295,9 @@ export function getAllBusinessPartners(): BusinessPartner[] {
 
   const chequesMap = new Map<string, PartnerChequeRecord[]>();
   try {
-    const chkRes = dbInstance.exec(`SELECT * FROM partner_cheque_records ORDER BY dueDate DESC;`);
-    if (chkRes.length && chkRes[0].values) {
-      const cols = chkRes[0].columns;
-      const colIdx: Record<string, number> = {};
-      cols.forEach((c, idx) => { colIdx[c] = idx; });
-      const getVal = (row: any[], cName: string) => colIdx[cName] !== undefined ? row[colIdx[cName]] : undefined;
-
-      for (const row of chkRes[0].values) {
-        const pId = String(getVal(row, 'partnerId') || '');
-        if (!pId) continue;
-        let cFiles: any[] = [];
-        try {
-          const rawFiles = getVal(row, 'chequeFiles');
-          if (rawFiles) cFiles = JSON.parse(String(rawFiles));
-        } catch (e) {}
-
-        const chk: PartnerChequeRecord = {
-          id: String(getVal(row, 'id') || ''),
-          partnerId: pId,
-          direction: (getVal(row, 'direction') as PartnerChequeRecord['direction']) || 'RECEIPT',
-          bankCode: String(getVal(row, 'bankCode') || ''),
-          bankName: String(getVal(row, 'bankName') || ''),
-          branchName: getVal(row, 'branchName') ? String(getVal(row, 'branchName')) : undefined,
-          accountNumber: String(getVal(row, 'accountNumber') || ''),
-          checkNumber: String(getVal(row, 'checkNumber') || ''),
-          receivedDate: getVal(row, 'receivedDate') ? String(getVal(row, 'receivedDate')) : undefined,
-          issueDate: String(getVal(row, 'issueDate') || ''),
-          dueDate: String(getVal(row, 'dueDate') || ''),
-          statutoryExpiryDate: getVal(row, 'statutoryExpiryDate') ? String(getVal(row, 'statutoryExpiryDate')) : undefined,
-          amount: Number(getVal(row, 'amount') || 0),
-          payeeName: String(getVal(row, 'payeeName') || ''),
-          isNonNegotiable: Boolean(getVal(row, 'isNonNegotiable')),
-          chequeFileId: getVal(row, 'chequeFileId') ? String(getVal(row, 'chequeFileId')) : undefined,
-          chequeFileData: getVal(row, 'chequeFileData') ? String(getVal(row, 'chequeFileData')) : undefined,
-          chequeFiles: cFiles,
-          status: (getVal(row, 'status') as PartnerChequeRecord['status']) || 'RECEIVED',
-          notes: getVal(row, 'notes') ? String(getVal(row, 'notes')) : undefined,
-          createdAt: String(getVal(row, 'createdAt') || ''),
-          updatedAt: String(getVal(row, 'updatedAt') || '')
-        };
-        const list = chequesMap.get(pId) || [];
-        list.push(chk);
-        chequesMap.set(pId, list);
-      }
-    }
-  } catch (e) {
-    console.error('Failed to load partner_cheque_records:', e);
-  }
+    // 清理測試階段遺留於商業夥伴副表的舊支票髒資料，統一以財務收支模組正式帳務為準
+    dbInstance.run(`DELETE FROM partner_cheque_records;`);
+  } catch (e) {}
 
   return bpRes[0].values.map(v => {
     const id = String(v[0]);
@@ -345,6 +321,8 @@ export function getAllBusinessPartners(): BusinessPartner[] {
       isCustomer: isCust,
       isVendor: isVend,
       convertedFromVendorId: v[8] ? String(v[8]) : undefined,
+      partnerGroupId: v[39] ? String(v[39]) : undefined,
+      partnerGroupName: v[40] ? String(v[40]) : undefined,
       serviceCategoryMain: v[9] ? String(v[9]) : undefined,
       categoryMain: v[35] ? String(v[35]) : (v[9] ? String(v[9]) : undefined),
       categorySub: v[36] ? String(v[36]) : (v[10] ? String(v[10]) : undefined),
@@ -367,15 +345,19 @@ export function getAllBusinessPartners(): BusinessPartner[] {
       representative: v[12] ? String(v[12]) : undefined,
       contactPerson: String(v[13] || ''),
       phone: String(v[14] || ''),
+      fax: v[41] ? String(v[41]) : '',
       email: String(v[15] || ''),
       address: String(v[16] || ''),
       bankName: String(v[17] || ''),
       bankCode: String(v[18] || ''),
+      branchCode: v[43] ? String(v[43]) : (banksMap.get(id)?.[0]?.branchCode || ''),
+      branchName: v[44] ? String(v[44]) : (banksMap.get(id)?.[0]?.branchName || ''),
       bankAccount: String(v[19] || ''),
       bankAccountName: v[20] ? String(v[20]) : undefined,
+      preferredPaymentMethod: ((v[42] ? String(v[42]) : 'TRANSFER') as BusinessPartner['preferredPaymentMethod']),
       bankFeePayer: (v[21] as BusinessPartner['bankFeePayer']) || 'COMPANY',
-      hasInvoice: v[22] !== null ? Boolean(v[22]) : true,
-      paymentTermsDays: Number(v[23] || 30),
+      hasInvoice: v[22] !== null && v[22] !== undefined ? Boolean(Number(v[22])) : true,
+      paymentTermsDays: v[23] !== null && v[23] !== undefined ? Number(v[23]) : 30,
       paymentMethodNotes: v[38] ? String(v[38]) : undefined,
       isHighRisk: Boolean(v[24]),
       riskReason: v[25] ? String(v[25]) : undefined,
@@ -447,22 +429,30 @@ export function saveBusinessPartner(
     ? activeFirstAddr.fullAddress
     : partner.address || '';
 
-  const primaryContact = partner.contacts && partner.contacts.length > 0
+  const primaryContact = partner.contactPerson?.trim()
+    ? partner.contactPerson.trim()
+    : partner.contacts && partner.contacts.length > 0
     ? partner.contacts[0].name
-    : partner.contactPerson || '';
+    : '';
 
-  const primaryPhone = partner.contacts && partner.contacts.length > 0
-    ? (partner.contacts[0].mobile || partner.contacts[0].phone || '')
-    : partner.phone || '';
+  const rawPrimaryPhone = partner.phone?.trim()
+    ? partner.phone.trim()
+    : partner.contacts && partner.contacts.length > 0
+    ? (partner.contacts[0].phone || partner.contacts[0].mobile || '')
+    : '';
+  const primaryPhone = stripTaiwanPhoneForStorage(rawPrimaryPhone);
+  const cleanFax = stripTaiwanPhoneForStorage(partner.fax || '');
 
   const primaryBank = partner.bankAccounts && partner.bankAccounts.length > 0
     ? partner.bankAccounts[0]
     : null;
 
-  const bankName = primaryBank ? primaryBank.bankName : (partner.bankName || '');
-  const bankCode = primaryBank ? primaryBank.bankCode : (partner.bankCode || '');
-  const bankAccount = primaryBank ? primaryBank.accountNumber : (partner.bankAccount || '');
-  const bankAccountName = primaryBank ? primaryBank.accountName : (partner.bankAccountName || partner.name);
+  const bankName = partner.bankName || primaryBank?.bankName || '';
+  const bankCode = partner.bankCode || primaryBank?.bankCode || '';
+  const branchCode = partner.branchCode || primaryBank?.branchCode || '';
+  const branchName = partner.branchName || primaryBank?.branchName || '';
+  const bankAccount = partner.bankAccount || primaryBank?.accountNumber || '';
+  const bankAccountName = partner.bankAccountName || primaryBank?.accountName || partner.name;
 
   const tagsToSave = Array.isArray(partner.categoryTags) && partner.categoryTags.length > 0
     ? Array.from(new Set(partner.categoryTags.map(s => String(s).trim()).filter(Boolean)))
@@ -470,12 +460,25 @@ export function saveBusinessPartner(
   const primaryCategory = tagsToSave[0] || partner.categoryMain || partner.serviceCategoryMain || '';
 
   try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN paymentMethodNotes TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN partnerGroupId TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN partnerGroupName TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN fax TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN preferredPaymentMethod TEXT DEFAULT 'TRANSFER';`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN branchCode TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN branchName TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE partner_addresses ADD COLUMN phone TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE partner_addresses ADD COLUMN fax TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE partner_addresses ADD COLUMN contactPerson TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE partner_addresses ADD COLUMN notes TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE partner_contacts ADD COLUMN addressId TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE partner_contacts ADD COLUMN branchLabel TEXT;`); } catch (_) {}
 
   dbInstance.run(`
     INSERT INTO business_partners (
       id, bpCode, name, taxId, entityType, type, isCustomer, isVendor, convertedFromVendorId,
+      partnerGroupId, partnerGroupName,
       serviceCategoryMain, serviceCategorySub, serviceCategories, ownerIdNumber, representative, contactPerson,
-      phone, email, address, bankName, bankCode, bankAccount, bankAccountName, bankFeePayer,
+      phone, fax, email, address, bankName, bankCode, branchCode, branchName, bankAccount, bankAccountName, preferredPaymentMethod, bankFeePayer,
       hasInvoice, paymentTermsDays, paymentMethodNotes, isHighRisk, riskReason, currentScore, status, companyId,
       isDeleted, version, createdAt, updatedAt, isIndividual, categoryMain, categorySub, categoryTags
     ) VALUES (
@@ -488,6 +491,8 @@ export function saveBusinessPartner(
       ${partner.isCustomer ? 1 : 0},
       ${partner.isVendor ? 1 : 0},
       ${partner.convertedFromVendorId ? `'${partner.convertedFromVendorId.replace(/'/g, "''")}'` : 'NULL'},
+      ${partner.partnerGroupId ? `'${partner.partnerGroupId.replace(/'/g, "''")}'` : 'NULL'},
+      ${partner.partnerGroupName ? `'${partner.partnerGroupName.replace(/'/g, "''")}'` : 'NULL'},
       ${primaryCategory ? `'${primaryCategory.replace(/'/g, "''")}'` : 'NULL'},
       ${partner.serviceCategorySub ? `'${partner.serviceCategorySub.replace(/'/g, "''")}'` : 'NULL'},
       ${partner.serviceCategories && partner.serviceCategories.length > 0 ? `'${JSON.stringify(partner.serviceCategories).replace(/'/g, "''")}'` : 'NULL'},
@@ -495,15 +500,19 @@ export function saveBusinessPartner(
       ${partner.representative ? `'${partner.representative.replace(/'/g, "''")}'` : 'NULL'},
       '${primaryContact.replace(/'/g, "''")}',
       '${primaryPhone.replace(/'/g, "''")}',
+      ${cleanFax ? `'${cleanFax.replace(/'/g, "''")}'` : 'NULL'},
       '${(partner.email || '').replace(/'/g, "''")}',
       '${primaryAddress.replace(/'/g, "''")}',
       '${bankName.replace(/'/g, "''")}',
       '${bankCode.replace(/'/g, "''")}',
+      ${branchCode ? `'${branchCode.replace(/'/g, "''")}'` : 'NULL'},
+      ${branchName ? `'${branchName.replace(/'/g, "''")}'` : 'NULL'},
       '${bankAccount.replace(/'/g, "''")}',
       '${bankAccountName.replace(/'/g, "''")}',
+      '${partner.preferredPaymentMethod || 'TRANSFER'}',
       '${partner.bankFeePayer || 'COMPANY'}',
       ${partner.hasInvoice !== false ? 1 : 0},
-      ${partner.paymentTermsDays || 30},
+      ${partner.paymentTermsDays ?? 30},
       ${partner.paymentMethodNotes ? `'${partner.paymentMethodNotes.replace(/'/g, "''")}'` : 'NULL'},
       ${partner.isHighRisk ? 1 : 0},
       ${partner.riskReason ? `'${partner.riskReason.replace(/'/g, "''")}'` : 'NULL'},
@@ -528,6 +537,8 @@ export function saveBusinessPartner(
       isCustomer = excluded.isCustomer,
       isVendor = excluded.isVendor,
       convertedFromVendorId = excluded.convertedFromVendorId,
+      partnerGroupId = excluded.partnerGroupId,
+      partnerGroupName = excluded.partnerGroupName,
       serviceCategoryMain = excluded.serviceCategoryMain,
       serviceCategorySub = excluded.serviceCategorySub,
       serviceCategories = excluded.serviceCategories,
@@ -539,12 +550,16 @@ export function saveBusinessPartner(
       representative = excluded.representative,
       contactPerson = excluded.contactPerson,
       phone = excluded.phone,
+      fax = excluded.fax,
       email = excluded.email,
       address = excluded.address,
       bankName = excluded.bankName,
       bankCode = excluded.bankCode,
+      branchCode = excluded.branchCode,
+      branchName = excluded.branchName,
       bankAccount = excluded.bankAccount,
       bankAccountName = excluded.bankAccountName,
+      preferredPaymentMethod = excluded.preferredPaymentMethod,
       bankFeePayer = excluded.bankFeePayer,
       hasInvoice = excluded.hasInvoice,
       paymentTermsDays = excluded.paymentTermsDays,
@@ -567,13 +582,18 @@ export function saveBusinessPartner(
         !a.postalCode?.trim() &&
         !a.city?.trim() &&
         !a.district?.trim() &&
-        !a.streetAddress?.trim()
+        !a.streetAddress?.trim() &&
+        !a.phone?.trim() &&
+        !a.fax?.trim() &&
+        !a.contactPerson?.trim()
       ) {
         continue;
       }
       const aId = a.id || `PADDR-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6)}`;
+      const addrPhone = stripTaiwanPhoneForStorage(a.phone || '');
+      const addrFax = stripTaiwanPhoneForStorage(a.fax || '');
       dbInstance.run(`
-        INSERT INTO partner_addresses (id, partnerId, addressType, label, postalCode, city, district, streetAddress, fullAddress, isHistorical, archivedAt, archiveNote, isDeleted)
+        INSERT INTO partner_addresses (id, partnerId, addressType, label, postalCode, city, district, streetAddress, fullAddress, phone, fax, contactPerson, notes, isHistorical, archivedAt, archiveNote, isDeleted)
         VALUES (
           '${aId}',
           '${targetId}',
@@ -584,6 +604,10 @@ export function saveBusinessPartner(
           ${a.district ? `'${a.district.replace(/'/g, "''")}'` : 'NULL'},
           ${a.streetAddress ? `'${a.streetAddress.replace(/'/g, "''")}'` : 'NULL'},
           '${(a.fullAddress || '').replace(/'/g, "''")}',
+          ${addrPhone ? `'${addrPhone.replace(/'/g, "''")}'` : 'NULL'},
+          ${addrFax ? `'${addrFax.replace(/'/g, "''")}'` : 'NULL'},
+          ${a.contactPerson ? `'${a.contactPerson.trim().replace(/'/g, "''")}'` : 'NULL'},
+          ${a.notes ? `'${a.notes.trim().replace(/'/g, "''")}'` : 'NULL'},
           ${a.isHistorical ? 1 : 0},
           ${a.archivedAt ? `'${a.archivedAt.replace(/'/g, "''")}'` : 'NULL'},
           ${a.archiveNote ? `'${a.archiveNote.replace(/'/g, "''")}'` : 'NULL'},
@@ -598,16 +622,24 @@ export function saveBusinessPartner(
     for (const c of partner.contacts) {
       if (!c.name || !c.name.trim()) continue;
       const cId = c.id || `PCON-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6)}`;
+      const conPhone = stripTaiwanPhoneForStorage(c.phone || '');
+      const conMobile = stripTaiwanPhoneForStorage(c.mobile || '');
+      const matchedBranch = c.addressId
+        ? (partner.addresses || []).find(a => a.id === c.addressId)
+        : undefined;
+      const resolvedBranchLabel = matchedBranch?.label?.trim() || c.branchLabel?.trim() || '';
       dbInstance.run(`
-        INSERT INTO partner_contacts (id, partnerId, contactType, name, title, phone, mobile, extension, email, notes, isDeleted)
+        INSERT INTO partner_contacts (id, partnerId, contactType, addressId, branchLabel, name, title, phone, mobile, extension, email, notes, isDeleted)
         VALUES (
           '${cId}',
           '${targetId}',
           '${c.contactType || 'PRIMARY'}',
+          ${c.addressId ? `'${c.addressId.replace(/'/g, "''")}'` : 'NULL'},
+          ${resolvedBranchLabel ? `'${resolvedBranchLabel.replace(/'/g, "''")}'` : 'NULL'},
           '${c.name.replace(/'/g, "''")}',
           ${c.title ? `'${c.title.replace(/'/g, "''")}'` : 'NULL'},
-          ${c.phone ? `'${c.phone.replace(/'/g, "''")}'` : 'NULL'},
-          ${c.mobile ? `'${c.mobile.replace(/'/g, "''")}'` : 'NULL'},
+          ${conPhone ? `'${conPhone.replace(/'/g, "''")}'` : 'NULL'},
+          ${conMobile ? `'${conMobile.replace(/'/g, "''")}'` : 'NULL'},
           ${c.extension ? `'${c.extension.replace(/'/g, "''")}'` : 'NULL'},
           ${c.email ? `'${c.email.replace(/'/g, "''")}'` : 'NULL'},
           ${c.notes ? `'${c.notes.replace(/'/g, "''")}'` : 'NULL'},
@@ -620,7 +652,13 @@ export function saveBusinessPartner(
   if (partner.bankAccounts && partner.bankAccounts.length > 0) {
     dbInstance.run(`DELETE FROM bp_bank_accounts WHERE bpId = '${targetId}';`);
     for (const b of partner.bankAccounts) {
-      if (!b.accountNumber || !b.accountNumber.trim()) continue;
+      const hasBankDetail = Boolean(
+        b.accountNumber?.trim() ||
+          b.branchCode?.trim() ||
+          b.branchName?.trim() ||
+          (b.passbookFiles && b.passbookFiles.length > 0)
+      );
+      if (!hasBankDetail) continue;
       const bId = b.id || `BACC-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6)}`;
       dbInstance.run(`
         INSERT INTO bp_bank_accounts (id, bpId, bankCode, bankName, branchCode, branchName, accountNumber, accountName, isPrimary, passbookFileId, passbookFileData, passbookFiles, isDeleted)
@@ -631,7 +669,7 @@ export function saveBusinessPartner(
           '${(b.bankName || '').replace(/'/g, "''")}',
           ${b.branchCode ? `'${b.branchCode.replace(/'/g, "''")}'` : 'NULL'},
           ${b.branchName ? `'${b.branchName.replace(/'/g, "''")}'` : 'NULL'},
-          '${b.accountNumber.replace(/'/g, "''")}',
+          '${(b.accountNumber || '').replace(/'/g, "''")}',
           '${(b.accountName || partner.name).replace(/'/g, "''")}',
           ${b.isPrimary ? 1 : 0},
           ${b.passbookFileId ? `'${b.passbookFileId.replace(/'/g, "''")}'` : 'NULL'},
@@ -648,6 +686,8 @@ export function saveBusinessPartner(
     for (const card of partner.businessCards) {
       if (!card.name && !card.cardFrontUrl) continue;
       const cId = card.id || `PBC-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6)}`;
+      const cardPhone = stripTaiwanPhoneForStorage(card.phone || '');
+      const cardMobile = stripTaiwanPhoneForStorage(card.mobile || '');
       dbInstance.run(`
         INSERT INTO partner_business_cards (
           id, partnerId, name, title, companyName, phone, mobile, email, address,
@@ -658,8 +698,8 @@ export function saveBusinessPartner(
           '${(card.name || partner.name).replace(/'/g, "''")}',
           ${card.title ? `'${card.title.replace(/'/g, "''")}'` : 'NULL'},
           ${card.companyName ? `'${card.companyName.replace(/'/g, "''")}'` : `'${partner.name.replace(/'/g, "''")}'`},
-          ${card.phone ? `'${card.phone.replace(/'/g, "''")}'` : 'NULL'},
-          ${card.mobile ? `'${card.mobile.replace(/'/g, "''")}'` : 'NULL'},
+          ${cardPhone ? `'${cardPhone.replace(/'/g, "''")}'` : 'NULL'},
+          ${cardMobile ? `'${cardMobile.replace(/'/g, "''")}'` : 'NULL'},
           ${card.email ? `'${card.email.replace(/'/g, "''")}'` : 'NULL'},
           ${card.address ? `'${card.address.replace(/'/g, "''")}'` : 'NULL'},
           ${card.exchangeDate ? `'${card.exchangeDate.replace(/'/g, "''")}'` : 'NULL'},
@@ -691,3 +731,111 @@ export function saveBusinessPartner(
 
   return getBusinessPartnerById(targetId) || partner;
 }
+
+// 綁定多筆商業夥伴為同體系關聯企業（如：同一老闆或家族之多間開票公司）
+export function linkPartnersIntoGroup(
+  partnerIds: string[],
+  groupName?: string,
+  operatorName: string = '系統管理員',
+  existingGroupId?: string
+): string {
+  const dbInstance = getDbInstance();
+  if (!dbInstance) throw new Error('資料庫尚未就緒');
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN partnerGroupId TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN partnerGroupName TEXT;`); } catch (_) {}
+
+  const uniqueIds = Array.from(new Set(partnerIds.map(id => id.trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) return '';
+
+  const allPartners = getAllBusinessPartners();
+  const targetPartners = allPartners.filter(p => uniqueIds.includes(p.id));
+  const foundGroupId =
+    existingGroupId?.trim() ||
+    targetPartners.find(p => p.partnerGroupId)?.partnerGroupId ||
+    `PG-${Date.now().toString().slice(-6)}`;
+
+  // 若被選夥伴原本已在其他群組，一併併入共同群組確保雙向對等
+  const oldGroupIds = Array.from(
+    new Set(targetPartners.map(p => p.partnerGroupId).filter((g): g is string => Boolean(g && g !== foundGroupId)))
+  );
+  const allAffectedIds = Array.from(
+    new Set([
+      ...uniqueIds,
+      ...allPartners
+        .filter(p => p.partnerGroupId && (p.partnerGroupId === foundGroupId || oldGroupIds.includes(p.partnerGroupId)))
+        .map(p => p.id)
+    ])
+  );
+
+  const resolvedGroupName =
+    groupName?.trim() ||
+    targetPartners.find(p => p.partnerGroupName)?.partnerGroupName ||
+    '';
+
+  const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+  for (const id of allAffectedIds) {
+    dbInstance.run(`
+      UPDATE business_partners
+      SET partnerGroupId = '${foundGroupId.replace(/'/g, "''")}',
+          partnerGroupName = ${resolvedGroupName ? `'${resolvedGroupName.replace(/'/g, "''")}'` : 'partnerGroupName'},
+          updatedAt = '${now}'
+      WHERE id = '${id.replace(/'/g, "''")}';
+    `);
+  }
+
+  try {
+    recordAuditLog(operatorName, '關聯同體系企業', '商業夥伴', foundGroupId, {
+      群組名稱: resolvedGroupName || '(未命名體系)',
+      關聯夥伴ID: allAffectedIds.join(', ')
+    });
+  } catch (_) {}
+
+  saveDatabaseSnapshot();
+  notifyListeners();
+  return foundGroupId;
+}
+
+// 解除單一商業夥伴的同體系關聯（若原群組僅剩 1 家則自動清除孤立群組標記）
+export function unlinkPartnerFromGroup(
+  partnerId: string,
+  operatorName: string = '系統管理員'
+): void {
+  const dbInstance = getDbInstance();
+  if (!dbInstance) throw new Error('資料庫尚未就緒');
+  const target = getBusinessPartnerById(partnerId);
+  if (!target?.partnerGroupId) return;
+
+  const groupId = target.partnerGroupId;
+  const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+  dbInstance.run(`
+    UPDATE business_partners
+    SET partnerGroupId = NULL,
+        partnerGroupName = NULL,
+        updatedAt = '${now}'
+    WHERE id = '${partnerId.replace(/'/g, "''")}';
+  `);
+
+  const remaining = getAllBusinessPartners().filter(p => p.partnerGroupId === groupId && p.id !== partnerId);
+  if (remaining.length <= 1) {
+    for (const r of remaining) {
+      dbInstance.run(`
+        UPDATE business_partners
+        SET partnerGroupId = NULL,
+            partnerGroupName = NULL,
+            updatedAt = '${now}'
+        WHERE id = '${r.id.replace(/'/g, "''")}';
+      `);
+    }
+  }
+
+  try {
+    recordAuditLog(operatorName, '解除體系關聯', '商業夥伴', partnerId, {
+      原群組代碼: groupId,
+      夥伴名稱: target.name
+    });
+  } catch (_) {}
+
+  saveDatabaseSnapshot();
+  notifyListeners();
+}
+
