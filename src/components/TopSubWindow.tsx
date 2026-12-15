@@ -4,6 +4,7 @@ import {
   Menu,
   Bell,
   Building2,
+  EyeOff,
   KeyRound,
   ShieldAlert
 } from 'lucide-react';
@@ -75,6 +76,21 @@ export const TopSubWindow: React.FC<TopSubWindowProps> = ({
     const unsub = subscribeToDatabase(refreshConfigs);
     return () => unsub();
   }, []);
+
+  React.useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const isCtrlShiftL = (e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l';
+      const isAltShiftP = e.altKey && e.shiftKey && e.key.toLowerCase() === 'p';
+      if (isCtrlShiftL || isAltShiftP) {
+        if (!isSuperadmin) {
+          e.preventDefault();
+          setIsDevAuthModalOpen(true);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isSuperadmin]);
 
   const authorizedCompanies = React.useMemo(() => {
     if (!currentUser) return [];
@@ -209,13 +225,13 @@ export const TopSubWindow: React.FC<TopSubWindowProps> = ({
           <span className="font-semibold text-sm text-slate-100">{subTitle}</span>
           <button
             type="button"
-            onClick={() => {
+            onDoubleClick={() => {
               if (!isSuperadmin) {
                 setIsDevAuthModalOpen(true);
               }
             }}
-            title={!isSuperadmin ? '系統版本 (點擊驗證身分可切回架構師帳號)' : '系統版本'}
-            className="text-[10px] text-amber-300 bg-amber-500/20 border border-amber-500/40 px-1.5 py-0.2 rounded font-mono hidden sm:inline cursor-pointer hover:bg-amber-500/30 transition-colors"
+            title={`軟體版本 ${version}`}
+            className="text-[10px] text-amber-300 bg-amber-500/20 border border-amber-500/40 px-1.5 py-0.2 rounded font-mono inline-flex items-center cursor-default hover:bg-amber-500/30 transition-colors select-none"
           >
             {version}
           </button>
@@ -259,14 +275,29 @@ export const TopSubWindow: React.FC<TopSubWindowProps> = ({
       {/* 右區：長駐功能群 */}
       <div className="flex items-center gap-1.5 sm:gap-2.5 text-xs text-slate-300">
         {isSuperadmin && (
-          <button
-            onClick={() => setIsRecoveryCenterOpen(true)}
-            title="最高架構師軟刪除救援中心：檢視並救回被軟刪除的進貨單、廠內資產、專案與夥伴，並保留完整日誌軌跡"
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[11px] font-bold transition-all shadow-xs cursor-pointer"
-          >
-            <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
-            <span className="hidden sm:inline">軟刪除救援中心</span>
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                const bossTarget = allUsers.find(u => u.role === 'BOSS' && u.status === 'ACTIVE');
+                switchUser(bossTarget?.id || 'USR-BOSS');
+                triggerTopToast('🔒 已離開程式設計師模式，開發者帳號已重新隱蔽');
+              }}
+              title="收起程式設計師後門並切回企業負責人視角（程式設計師 ID 將全面隱藏）"
+              className="flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-500/40 text-[11px] font-bold transition-all shadow-xs cursor-pointer"
+            >
+              <EyeOff className="w-3.5 h-3.5 text-emerald-400" />
+              <span className="hidden lg:inline">收起後門・切回負責人</span>
+            </button>
+            <button
+              onClick={() => setIsRecoveryCenterOpen(true)}
+              title="程式設計師軟刪除救援中心：檢視並救回被軟刪除的進貨單、廠內資產、專案與夥伴，並保留完整日誌軌跡"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[11px] font-bold transition-all shadow-xs cursor-pointer"
+            >
+              <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
+              <span className="hidden sm:inline">軟刪除救援中心</span>
+            </button>
+          </>
         )}
 
         {(isSuperadmin || isBoss || isAdmin) && (
@@ -322,11 +353,11 @@ export const TopSubWindow: React.FC<TopSubWindowProps> = ({
                 .map(u => {
                   const roleCn =
                     u.role === 'SUPERADMIN'
-                      ? '最高架構師'
+                      ? '程式設計師 (隱密後門)'
                       : u.role === 'BOSS'
-                      ? '最高統裁 (BOSS)'
+                      ? '企業最高統帥 (BOSS)'
                       : u.role === 'ADMIN'
-                      ? '管理員'
+                      ? '公司 IT／管理員'
                       : '同仁';
                   const stageTag =
                     u.deleteStage === 'PENDING_DELETE'
@@ -395,10 +426,10 @@ export const TopSubWindow: React.FC<TopSubWindowProps> = ({
       <TopDevAuthModal
         isOpen={isDevAuthModalOpen}
         onClose={() => setIsDevAuthModalOpen(false)}
-        onUnlockSuperadmin={() => {
-          switchUser('USR-001');
+        onUnlockSuperadmin={uid => {
+          switchUser(uid || 'USR-001');
           setIsDevAuthModalOpen(false);
-          triggerTopToast('👑 已切換回系統最高架構師 (Superadmin) 權限！');
+          triggerTopToast('🔐 已驗證進入程式設計師隱密後門模式！');
         }}
       />
 
@@ -418,11 +449,11 @@ export const TopSubWindow: React.FC<TopSubWindowProps> = ({
             將永久清除所有<strong>使用者與測試業務資料</strong>（含公司法人、銀行專戶、工程案場、商業夥伴、報價、進貨、廠內資產、估驗請款、收支傳票發票、非核心測試帳號與暫存草稿），並寫入乾淨原廠旗標防止範例種子再次自動注入。
           </>
         }
-        extraNotice="✅ 完整保留系統中樞內程式設計師設定：軟體程式設定 (app_configs)、法規系統參數架構 (system_configs)、Superadmin 最高架構師帳密、標準群組權限範本、單據編碼規則及臺灣郵遞區號標準庫。"
+        extraNotice="✅ 完整保留系統中樞內程式設計師設定：軟體程式設定 (app_configs)、法規系統參數架構 (system_configs)、Superadmin 程式設計師帳密、標準群組權限範本、單據編碼規則及臺灣郵遞區號標準庫。"
         confirmText="確認清空並恢復原廠"
         onConfirm={() => {
           setPendingResetAction(null);
-          onCleanFactoryReset?.(currentUser?.fullName || '最高架構師');
+          onCleanFactoryReset?.(currentUser?.fullName || '程式設計師');
         }}
         onCancel={() => setPendingResetAction(null)}
       />

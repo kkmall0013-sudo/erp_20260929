@@ -4,6 +4,7 @@ import {
   getAllUsers,
   getAllUserGroups,
   getAllGroupPermissions,
+  isSystemHandedOff,
   subscribeToDatabase,
   recordAuditLog
 } from '../db/sqlite';
@@ -40,7 +41,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeCompanyId
   const [allGroups, setAllGroups] = useState<UserGroup[]>([]);
   const [allPermissions, setAllPermissions] = useState<GroupModulePermission[]>([]);
   const [currentUserId, setCurrentUserId] = useState<string>(() => {
-    return localStorage.getItem('engineering_erp_active_user_id') || 'USR-BOSS';
+    const saved = localStorage.getItem('engineering_erp_active_user_id');
+    const handedOff = isSystemHandedOff();
+    if (!handedOff) {
+      return saved || 'USR-001';
+    }
+    const hasBackdoorSession =
+      typeof sessionStorage !== 'undefined' &&
+      sessionStorage.getItem('erp_dev_backdoor_session') === '1';
+    if (saved === 'USR-001' && !hasBackdoorSession) {
+      localStorage.setItem('engineering_erp_active_user_id', 'USR-BOSS');
+      return 'USR-BOSS';
+    }
+    return saved || 'USR-BOSS';
   });
 
   useEffect(() => {
@@ -69,17 +82,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeCompanyId
     return () => unsubscribe();
   }, [reloadAuth]);
 
-  // 當前使用者 (安全防護：嚴禁靜默提權回退至 Superadmin)
+  // 當前使用者 (安全防護：已移交狀態下嚴禁未經後門驗證即靜默進入 SUPERADMIN)
   const currentUser = useMemo(() => {
     if (!allUsersState.length) return null;
+    const handedOff = isSystemHandedOff();
+    const hasBackdoorSession =
+      typeof sessionStorage !== 'undefined' &&
+      sessionStorage.getItem('erp_dev_backdoor_session') === '1';
+
     const matched = allUsersState.find(u => u.id === currentUserId);
     if (matched) {
-      return matched;
+      if (matched.role === 'SUPERADMIN' && handedOff && !hasBackdoorSession) {
+        const bossFallback = allUsersState.find(u => u.role === 'BOSS' && u.status === 'ACTIVE');
+        if (bossFallback) return bossFallback;
+      } else {
+        return matched;
+      }
+    }
+    if (!handedOff) {
+      const devUser = allUsersState.find(u => u.role === 'SUPERADMIN' && u.status === 'ACTIVE');
+      if (devUser) return devUser;
     }
     const bossUser = allUsersState.find(u => u.role === 'BOSS' && u.status === 'ACTIVE');
     if (bossUser) return bossUser;
-    const firstActive = allUsersState.find(u => u.status === 'ACTIVE');
-    return firstActive || null;
+    const firstActive = allUsersState.find(u => u.role !== 'SUPERADMIN' && u.status === 'ACTIVE');
+    return firstActive || allUsersState.find(u => u.status === 'ACTIVE') || null;
   }, [allUsersState, currentUserId]);
 
   const isSuperadmin = currentUser?.role === 'SUPERADMIN' && currentUser?.status === 'ACTIVE';
@@ -147,17 +174,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeCompanyId
 
   // 切換模擬身分與登入
   const switchUser = useCallback((userId: string) => {
+    const target = allUsersState.find(u => u.id === userId);
+    if (typeof sessionStorage !== 'undefined') {
+      if (target?.role === 'SUPERADMIN') {
+        sessionStorage.setItem('erp_dev_backdoor_session', '1');
+      } else {
+        sessionStorage.removeItem('erp_dev_backdoor_session');
+      }
+    }
     setCurrentUserId(userId);
     localStorage.setItem('engineering_erp_active_user_id', userId);
 
-    const target = allUsersState.find(u => u.id === userId);
     if (target) {
       const roleCn = target.role === 'SUPERADMIN'
-        ? '系統架構師 (Superadmin)'
+        ? '程式設計師 (系統隱密後門)'
         : target.role === 'BOSS'
-        ? '企業最高統裁 (集團董事長)'
+        ? '企業最高統帥 (負責人)'
         : target.role === 'ADMIN'
-        ? '系統管理員'
+        ? '公司 IT／系統管理員'
         : '一般同仁';
       recordAuditLog(
         target.fullName,
@@ -168,7 +202,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeCompanyId
           '權限身分': roleCn,
           '職務職稱': target.title || '無職稱',
         },
-        roleCn
+        target.role === 'SUPERADMIN' ? target.id : roleCn
       );
     }
   }, [allUsersState]);

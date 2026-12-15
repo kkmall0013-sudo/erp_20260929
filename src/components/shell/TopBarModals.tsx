@@ -18,7 +18,7 @@ import {
   X
 } from 'lucide-react';
 import { User as ErpUser } from '../../types/erp';
-import { changeSelfPassword } from '../../db/sqlite';
+import { changeSelfPassword, verifySuperadminCredentials } from '../../db/sqlite';
 import { BackupFilePreview } from '../../utils/sqliteBackupUtils';
 
 interface TopDbQuickMenuProps {
@@ -452,7 +452,7 @@ export const TopDbRestoreConfirmModal: React.FC<TopDbRestoreConfirmModalProps> =
 interface TopDevAuthModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onUnlockSuperadmin: () => void;
+  onUnlockSuperadmin: (superadminUserId: string) => void;
 }
 
 export const TopDevAuthModal: React.FC<TopDevAuthModalProps> = ({
@@ -460,10 +460,20 @@ export const TopDevAuthModal: React.FC<TopDevAuthModalProps> = ({
   onClose,
   onUnlockSuperadmin
 }) => {
+  const [devAccountInput, setDevAccountInput] = useState('');
   const [devPasswordInput, setDevPasswordInput] = useState('');
+  const [showDevPass, setShowDevPass] = useState(false);
   const [devAuthError, setDevAuthError] = useState<string | null>(null);
 
   if (!isOpen) return null;
+
+  const handleClose = () => {
+    setDevAccountInput('');
+    setDevPasswordInput('');
+    setShowDevPass(false);
+    setDevAuthError(null);
+    onClose();
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-2xs animate-in fade-in text-slate-800">
@@ -471,10 +481,11 @@ export const TopDevAuthModal: React.FC<TopDevAuthModalProps> = ({
         <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800">
           <div className="flex items-center gap-2">
             <Crown className="w-4 h-4 text-amber-400" />
-            <span className="font-bold text-xs tracking-wide">系統最高架構師 (Superadmin) 驗證登入</span>
+            <span className="font-bold text-xs tracking-wide">開發者維護後門驗證 (Programmer Backdoor)</span>
           </div>
           <button
-            onClick={onClose}
+            type="button"
+            onClick={handleClose}
             className="text-slate-400 hover:text-white cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -484,22 +495,25 @@ export const TopDevAuthModal: React.FC<TopDevAuthModalProps> = ({
         <form
           onSubmit={e => {
             e.preventDefault();
-            if (devPasswordInput === '888888' || devPasswordInput === 'admin888') {
+            const res = verifySuperadminCredentials(devAccountInput, devPasswordInput);
+            if (res.ok && res.user) {
+              setDevAccountInput('');
               setDevPasswordInput('');
+              setShowDevPass(false);
               setDevAuthError(null);
-              onUnlockSuperadmin();
+              onUnlockSuperadmin(res.user.id);
             } else {
-              setDevAuthError('驗證碼/密碼錯誤，拒絕存取！');
+              setDevAuthError(res.error || '開發者帳號或密碼錯誤，拒絕存取！');
             }
           }}
           className="p-5 space-y-3.5 text-xs"
         >
-          <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-amber-900 text-[11px] leading-relaxed">
-            <div className="font-bold mb-1 flex items-center gap-1 text-amber-800">
+          <div className="p-3 bg-slate-900 text-slate-100 rounded-xl border border-amber-500/40 text-[11px] leading-relaxed">
+            <div className="font-bold mb-1 flex items-center gap-1 text-amber-300">
               <ShieldCheck className="w-3.5 h-3.5" />
-              <span>架構師極致隱身防護作用中</span>
+              <span>程式設計師隱密維護通道</span>
             </div>
-            依企業最高治理規範，Superadmin 帳號對外完全隱身（清單、選單、統計卡全數隱藏）。請輸入架構師密碼即可切換回最高權杖身分。
+            依企業系統治理規範，程式設計師 ID 於正式移交後對一般使用者完全隱蔽（選單、清單、日常日誌皆不可見）。請輸入程式設計師帳號與驗證密碼進入維護。
           </div>
 
           {devAuthError && (
@@ -510,26 +524,53 @@ export const TopDevAuthModal: React.FC<TopDevAuthModalProps> = ({
 
           <div>
             <label className="block text-slate-700 font-bold mb-1">
-              架構師密碼 (預設: 888888) <span className="text-rose-500">*</span>
+              開發者帳號 / ID <span className="text-rose-500">*</span>
             </label>
             <input
-              type="password"
+              type="text"
               autoFocus
               required
-              value={devPasswordInput}
+              autoComplete="off"
+              value={devAccountInput}
               onChange={e => {
-                setDevPasswordInput(e.target.value);
+                setDevAccountInput(e.target.value);
                 setDevAuthError(null);
               }}
-              placeholder="請輸入架構師驗證密碼"
+              placeholder="請輸入開發者帳號"
               className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-800 font-mono text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
             />
+          </div>
+
+          <div>
+            <label className="block text-slate-700 font-bold mb-1">
+              後門驗證密碼 <span className="text-rose-500">*</span>
+            </label>
+            <div className="relative">
+              <input
+                type={showDevPass ? 'text' : 'password'}
+                required
+                value={devPasswordInput}
+                onChange={e => {
+                  setDevPasswordInput(e.target.value);
+                  setDevAuthError(null);
+                }}
+                placeholder="請輸入開發者驗證密碼"
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 pr-9 text-slate-800 font-mono text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+              />
+              <button
+                type="button"
+                onClick={() => setShowDevPass(prev => !prev)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                {showDevPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
           </div>
 
           <div className="pt-2 flex justify-end gap-2 border-t border-slate-100">
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleClose}
               className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer"
             >
               取消
@@ -539,7 +580,7 @@ export const TopDevAuthModal: React.FC<TopDevAuthModalProps> = ({
               className="px-4 py-1.5 rounded-lg text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white shadow-2xs flex items-center gap-1.5 cursor-pointer"
             >
               <Crown className="w-3.5 h-3.5 text-yellow-200" />
-              <span>解鎖切換</span>
+              <span>驗證進入後門</span>
             </button>
           </div>
         </form>

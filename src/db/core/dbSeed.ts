@@ -5,6 +5,7 @@ import { ensurePostalCatalogSeeded } from '../repositories/postalCatalogReposito
 import { clearAllInternalAssets, resetInternalAssetsToDefault } from '../../utils/internalAssetStore';
 import { clearAllSpeedDrafts } from '../../components/inbound/excelInboundEngine';
 import { TIANTAO_ENTITIES_APPLIED_KEY } from './tiantaoEntitiesPreset';
+import { TIANTAO_PARTNERS_APPLIED_KEY } from './tiantaoPartnersPreset';
 
 // 所有業務單據、組織、夥伴、財務與歷程資料表（乾淨原廠還原時將徹底清空）
 const BUSINESS_AND_USER_DATA_TABLES = [
@@ -64,7 +65,9 @@ export function seedInitialData(db: Database): void {
       ('APP-CFG-18', 'APP_TEST_SANDBOX_PUBLIC', 'false', '對全體帳號開放左側「測試區」開關（僅 Superadmin 可切換；關閉時僅 Superadmin 可見）', 'BOOLEAN', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01'),
       ('APP-CFG-19', 'APP_ENG_VIEW_INBOUND_AMOUNT', 'false', '工務人員於聯絡明細檢視廠商進料單價／金額開關（預設 false 隱藏金額；僅 BOSS / Superadmin 可調整）', 'BOOLEAN', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01'),
       ('APP-CFG-CLEAN-MODE', 'APP_FACTORY_CLEAN_MODE', 'false', '乾淨原廠模式旗標（true 時不自動補植任何測試範例資料）', 'BOOLEAN', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01'),
-      ('APP-CFG-TT-1112', '${TIANTAO_ENTITIES_APPLIED_KEY}', 'SKIPPED', '是否已套用測試用公司 11-12 月營運法人初始化資料', 'STRING', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01');
+      ('APP-CFG-HANDOFF', 'APP_SYSTEM_HANDED_OFF', 'true', '是否已完成程式設計師系統建置並移交給負責人/公司IT（true 時隱藏程式設計師帳號，僅保留隱密後門登入）', 'BOOLEAN', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01'),
+      ('APP-CFG-TT-1112', '${TIANTAO_ENTITIES_APPLIED_KEY}', 'SKIPPED', '是否已套用測試用公司 11-12 月營運法人初始化資料', 'STRING', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01'),
+      ('APP-CFG-TT-PARTNERS', '${TIANTAO_PARTNERS_APPLIED_KEY}', 'SKIPPED', '是否已套用正式「廠商及客戶」連絡明細名冊初始化資料', 'STRING', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01');
   `);
 
   // 1. 公司法人、集團與個人實體
@@ -338,7 +341,17 @@ export function resetToCleanFactoryState(operatorName: string = '系統架構師
     if (!superCheck.length || Number(superCheck[0].values[0][0]) === 0) {
       dbInstance.run(`
         INSERT INTO users (id, username, fullName, email, role, canManageUsers, canManageSystemConfigs, canManageAdmins, canManageAllCompanies, groupId, groupIds, companyGroupAssignments, status, title, allowedCompanies, defaultCompanyId, passwordHash, isPasswordReset, createdAt, updatedAt)
-        VALUES ('USR-001', 'superadmin', '黃副總經理', 'huang.gm@mega-build.com.tw', 'SUPERADMIN', 1, 1, 1, 1, NULL, '[]', '[]', 'ACTIVE', '系統架構師兼營運長 (SUPERADMIN)', '[]', '', 'admin888', 0, '${nowDate}', '${nowDate}');
+        VALUES ('USR-001', 'hughlsc', 'hughlsc', 'dev@system.local', 'SUPERADMIN', 1, 1, 1, 1, NULL, '[]', '[]', 'ACTIVE', '系統程式設計師（最高開發架構／隱密後門）', '[]', '', 'admin888', 0, '${nowDate}', '${nowDate}');
+      `);
+    } else {
+      dbInstance.run(`
+        UPDATE users
+        SET username = CASE WHEN username IN ('superadmin', '') OR username IS NULL THEN 'hughlsc' ELSE username END,
+            fullName = CASE WHEN fullName IN ('黃副總經理', '程式設計師', '') OR fullName IS NULL THEN 'hughlsc' ELSE fullName END,
+            title = CASE WHEN title LIKE '%黃%' OR title LIKE '%營運長%' OR title IS NULL OR title = '' THEN '系統程式設計師（最高開發架構／隱密後門）' ELSE title END,
+            email = CASE WHEN email = 'huang.gm@mega-build.com.tw' THEN 'dev@system.local' ELSE email END,
+            updatedAt = '${nowDate}'
+        WHERE id = 'USR-001';
       `);
     }
 
@@ -346,16 +359,36 @@ export function resetToCleanFactoryState(operatorName: string = '系統架構師
     if (!bossCheck.length || Number(bossCheck[0].values[0][0]) === 0) {
       dbInstance.run(`
         INSERT INTO users (id, username, fullName, email, role, canManageUsers, canManageSystemConfigs, canManageAdmins, canManageAllCompanies, groupId, groupIds, companyGroupAssignments, status, title, allowedCompanies, defaultCompanyId, passwordHash, isPasswordReset, createdAt, updatedAt)
-        VALUES ('USR-BOSS', 'boss', '最高負責人', '', 'BOSS', 1, 1, 1, 1, NULL, '[]', '[]', 'ACTIVE', '企業最高負責人 (BOSS)', '[]', '', '888888', 0, '${nowDate}', '${nowDate}');
+        VALUES ('USR-BOSS', 'boss', '最高負責人', '', 'BOSS', 1, 1, 1, 1, NULL, '[]', '[]', 'ACTIVE', '企業最高負責人 (BOSS)', '[]', '', '888888', 1, '${nowDate}', '${nowDate}');
+      `);
+    } else {
+      dbInstance.run(`
+        UPDATE users
+        SET fullName = '最高負責人',
+            email = '',
+            title = '企業最高負責人 (BOSS)',
+            passwordHash = '888888',
+            isPasswordReset = 1,
+            updatedAt = '${nowDate}'
+        WHERE id = 'USR-BOSS';
       `);
     }
 
-    // 3. 完整保留程式設計師在 app_configs 的所有自訂設定，並寫入乾淨原廠模式旗標防止範例資料重生
+    // 3. 完整保留程式設計師在 app_configs 的所有自訂設定，並寫入乾淨原廠模式旗標防止範例資料重生，同時重置為「待程式設計師設定後移交」狀態
     dbInstance.run(`
       INSERT INTO app_configs (id, configKey, configValue, description, valueType, isDeleted, version, updatedBy, createdAt, updatedAt)
       VALUES ('APP-CFG-CLEAN-MODE', 'APP_FACTORY_CLEAN_MODE', 'true', '乾淨原廠模式旗標（true 時不自動補植任何測試範例資料）', 'BOOLEAN', 0, 1, 'SUPERADMIN', '${nowDate}', '${nowDate}')
       ON CONFLICT(configKey) DO UPDATE SET
         configValue = 'true',
+        isDeleted = 0,
+        updatedBy = 'SUPERADMIN',
+        updatedAt = '${nowDate}';
+    `);
+    dbInstance.run(`
+      INSERT INTO app_configs (id, configKey, configValue, description, valueType, isDeleted, version, updatedBy, createdAt, updatedAt)
+      VALUES ('APP-CFG-HANDOFF', 'APP_SYSTEM_HANDED_OFF', 'false', '是否已完成程式設計師系統建置並移交給負責人/公司IT（true 時隱藏程式設計師帳號，僅保留隱密後門登入）', 'BOOLEAN', 0, 1, 'SUPERADMIN', '${nowDate}', '${nowDate}')
+      ON CONFLICT(configKey) DO UPDATE SET
+        configValue = 'false',
         isDeleted = 0,
         updatedBy = 'SUPERADMIN',
         updatedAt = '${nowDate}';
@@ -369,6 +402,15 @@ export function resetToCleanFactoryState(operatorName: string = '系統架構師
         updatedBy = 'SUPERADMIN',
         updatedAt = '${nowDate}';
     `);
+    dbInstance.run(`
+      INSERT INTO app_configs (id, configKey, configValue, description, valueType, isDeleted, version, updatedBy, createdAt, updatedAt)
+      VALUES ('APP-CFG-TT-PARTNERS', '${TIANTAO_PARTNERS_APPLIED_KEY}', 'SKIPPED', '是否已套用正式「廠商及客戶」連絡明細名冊初始化資料', 'STRING', 0, 1, 'SUPERADMIN', '${nowDate}', '${nowDate}')
+      ON CONFLICT(configKey) DO UPDATE SET
+        configValue = 'SKIPPED',
+        isDeleted = 0,
+        updatedBy = 'SUPERADMIN',
+        updatedAt = '${nowDate}';
+    `);
 
     // 4. 寫入唯一一筆潔淨系統重置稽核紀錄
     const safeOp = operatorName.replace(/'/g, "''");
@@ -376,7 +418,7 @@ export function resetToCleanFactoryState(operatorName: string = '系統架構師
       INSERT INTO audit_logs (id, userId, userName, action, targetTable, targetId, beforeJson, afterJson, ipAddress, createdAt)
       VALUES (
         'LOG-FACTORY-${Date.now()}',
-        '系統架構師',
+        'USR-001',
         '${safeOp}',
         '系統初始化',
         '全系統資料庫',
@@ -397,14 +439,14 @@ export function resetToCleanFactoryState(operatorName: string = '系統架構師
 
   dbInstance.run('PRAGMA foreign_keys = ON;');
 
-  // 5. 清除瀏覽器殘留草稿與廠內範例資產快取，並重設目前登入帳號指標（若原為已刪除之測試帳號）
+  // 5. 清除瀏覽器殘留草稿與廠內範例資產快取，並進入程式設計師初始化設定視角以便設定負責人／IT 後移交
   clearAllSpeedDrafts();
   clearAllInternalAssets();
   if (typeof localStorage !== 'undefined') {
-    const activeUid = localStorage.getItem('engineering_erp_active_user_id');
-    if (activeUid !== 'USR-001') {
-      localStorage.setItem('engineering_erp_active_user_id', 'USR-BOSS');
-    }
+    localStorage.setItem('engineering_erp_active_user_id', 'USR-001');
+  }
+  if (typeof sessionStorage !== 'undefined') {
+    sessionStorage.setItem('erp_dev_backdoor_session', '1');
   }
 
   saveDatabaseSnapshot();

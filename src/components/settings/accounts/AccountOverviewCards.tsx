@@ -42,13 +42,13 @@ export const AccountOverviewCards: React.FC<AccountOverviewCardsProps> = ({
               </div>
               <div>
                 <div className="flex items-center gap-1.5">
-                  <span className="text-xs font-bold text-slate-800">系統架構師</span>
+                  <span className="text-xs font-bold text-slate-800">程式設計師</span>
                   <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 border border-amber-200">
-                    SUPERADMIN
+                    SUPERADMIN · 後門
                   </span>
                 </div>
                 <div className="text-xs font-extrabold text-slate-900 mt-0.5 truncate max-w-[120px]">
-                  {superadminUser ? superadminUser.fullName : '尚未指定'}
+                  {superadminUser ? superadminUser.fullName : '程式設計師'}
                 </div>
               </div>
             </div>
@@ -65,8 +65,8 @@ export const AccountOverviewCards: React.FC<AccountOverviewCardsProps> = ({
           </div>
 
           <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-500">
-            <span>隱密底層維護</span>
-            <span className="font-mono text-amber-700 font-semibold">底層架構</span>
+            <span>對外完全隱身 · 建置/後門維護</span>
+            <span className="font-mono text-amber-700 font-semibold">後門權限</span>
           </div>
         </div>
       )}
@@ -81,13 +81,13 @@ export const AccountOverviewCards: React.FC<AccountOverviewCardsProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-1.5">
-                <span className="text-xs font-bold text-slate-900">企業最高統裁</span>
+                <span className="text-xs font-bold text-slate-900">企業最高統帥</span>
                 <span className="text-[9px] font-extrabold px-1.5 py-0.2 rounded bg-amber-200/80 text-amber-950 border border-amber-300">
                   👑 BOSS
                 </span>
               </div>
               <div className="text-xs font-black text-amber-950 mt-0.5">
-                {bossUser ? bossUser.fullName : '林大巨 董事長'}
+                {bossUser ? bossUser.fullName : '最高負責人'}
               </div>
             </div>
           </div>
@@ -113,7 +113,7 @@ export const AccountOverviewCards: React.FC<AccountOverviewCardsProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-1.5">
-                <span className="text-xs font-bold text-slate-800">系統管理員組</span>
+                <span className="text-xs font-bold text-slate-800">公司 IT／系統管理員</span>
                 <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-800 border border-indigo-200">
                   ADMIN ({adminUsers.length} 位)
                 </span>

@@ -95,6 +95,14 @@ export function ensureTiantao1112EntitiesInitialized(db: Database): boolean {
             updatedAt = '${nowDate}'
         WHERE id IN ('USR-001', 'USR-BOSS') OR role IN ('SUPERADMIN', 'BOSS');
       `);
+      db.run(`
+        UPDATE users
+        SET fullName = CASE WHEN fullName IN ('林大巨 董事長', '最高負責人', '') OR fullName IS NULL THEN '李永勝' ELSE fullName END,
+            title = CASE WHEN title LIKE '%林大巨%' OR title LIKE '%大巨%' OR title = '企業最高負責人 (BOSS)' OR title IS NULL OR title = '' THEN '企業最高負責人 (集團負責人)' ELSE title END,
+            email = CASE WHEN email = 'lin.boss@mega-build.com.tw' THEN '' ELSE email END,
+            updatedAt = '${nowDate}'
+        WHERE id = 'USR-BOSS' OR role = 'BOSS';
+      `);
 
       db.run(`
         INSERT INTO app_configs (id, configKey, configValue, description, valueType, isDeleted, version, updatedBy, createdAt, updatedAt)

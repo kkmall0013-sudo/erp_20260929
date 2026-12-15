@@ -132,9 +132,11 @@ export const AccountActiveUsersTab: React.FC<AccountActiveUsersTabProps> = ({
               {role === 'ALL'
                 ? '全部身分'
                 : role === 'SUPERADMIN'
-                ? '架構師 (SUPERADMIN)'
+                ? '程式設計師 (後門)'
                 : role === 'BOSS'
-                ? '👑 BOSS (董事長)'
+                ? '👑 BOSS (企業最高統帥)'
+                : role === 'ADMIN'
+                ? '公司 IT (ADMIN)'
                 : role}
             </button>
           ))}
@@ -257,7 +259,7 @@ export const AccountActiveUsersTab: React.FC<AccountActiveUsersTabProps> = ({
                               <span>{user.fullName}</span>
                               {isUserBoss && (
                                 <span className="text-[10px] px-1.5 py-0.2 rounded bg-gradient-to-r from-amber-500 to-yellow-600 text-white font-bold shadow-2xs">
-                                  集團最高統裁
+                                  企業最高統帥
                                 </span>
                               )}
                               {isCurrent && (
@@ -279,12 +281,12 @@ export const AccountActiveUsersTab: React.FC<AccountActiveUsersTabProps> = ({
                         {isUserSuperadmin ? (
                           <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs">
                             <Crown className="w-3 h-3 text-amber-600" />
-                            <span>SUPERADMIN</span>
+                            <span>程式設計師 (SUPERADMIN)</span>
                           </span>
                         ) : isUserBoss ? (
                           <span className="inline-flex items-center gap-1 text-[11px] font-black px-2 py-0.5 rounded bg-gradient-to-r from-amber-500 via-yellow-500 to-amber-600 text-white border border-amber-600 shadow-2xs">
                             <Crown className="w-3 h-3 text-yellow-100 fill-yellow-200" />
-                            <span>👑 企業最高統裁 (BOSS)</span>
+                            <span>👑 企業最高統帥 (BOSS)</span>
                           </span>
                         ) : isUserAdmin ? (
                           <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-900 border border-indigo-300">
@@ -304,12 +306,12 @@ export const AccountActiveUsersTab: React.FC<AccountActiveUsersTabProps> = ({
                         {isUserSuperadmin ? (
                           <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
                             <ShieldCheck className="w-3 h-3 text-amber-600" />
-                            <span>全域最高權杖</span>
+                            <span>隱密最高權杖 (後門)</span>
                           </span>
                         ) : isUserBoss ? (
                           <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-900 bg-gradient-to-r from-amber-100 to-yellow-100 px-2 py-0.5 rounded border border-amber-300 shadow-2xs">
                             <Crown className="w-3 h-3 text-amber-600" />
-                            <span>最高統裁 · 全模組無上限</span>
+                            <span>最高統帥 · 全模組無上限</span>
                           </span>
                         ) : isUserAdmin ? (
                           <div className="flex flex-col items-center gap-1">

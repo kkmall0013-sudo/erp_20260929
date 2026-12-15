@@ -7,6 +7,7 @@ import { ensureUsersAndFinanceIntegrity } from './dbIntegrityUsersAndFinance';
 import { ensurePostalCatalogSeeded, syncPostalCatalogToUtility } from '../repositories/postalCatalogRepository';
 import { reseedDocumentSequences } from '../repositories/sequenceRepository';
 import { ensureTiantao1112EntitiesInitialized } from './tiantaoEntitiesPreset';
+import { ensureTiantaoPartnersInitialized } from './tiantaoPartnersPreset';
 
 // 平滑資料庫完整性修復器 (保證現有快照升級時表結構與種子資料齊全)
 export function ensureDatabaseIntegrity(db: Database): void {
@@ -177,6 +178,11 @@ export function ensureDatabaseIntegrity(db: Database): void {
       if (!engInboundAmtExists.length || !engInboundAmtExists[0].values.length) {
         db.run(`INSERT INTO app_configs (id, configKey, configValue, description, valueType, isDeleted, version, updatedBy, createdAt, updatedAt)
           VALUES ('APP-CFG-19', 'APP_ENG_VIEW_INBOUND_AMOUNT', 'false', '工務人員於聯絡明細檢視廠商進料單價／金額開關（預設 false 隱藏金額；僅 BOSS / Superadmin 可調整）', 'BOOLEAN', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01');`);
+      }
+      const handoffExists = db.exec(`SELECT id FROM app_configs WHERE configKey = 'APP_SYSTEM_HANDED_OFF';`);
+      if (!handoffExists.length || !handoffExists[0].values.length) {
+        db.run(`INSERT INTO app_configs (id, configKey, configValue, description, valueType, isDeleted, version, updatedBy, createdAt, updatedAt)
+          VALUES ('APP-CFG-HANDOFF', 'APP_SYSTEM_HANDED_OFF', 'false', '是否已完成程式設計師系統建置並移交給負責人/公司IT（true 時隱藏程式設計師帳號，僅保留隱密後門登入）', 'BOOLEAN', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01');`);
       }
     }
   } catch (e) {}
@@ -568,6 +574,9 @@ export function ensureDatabaseIntegrity(db: Database): void {
 
   // 依據 11-12 月公司資料單次建立田頭營運法人（僅於未套用旗標且資料庫淨空時執行）
   ensureTiantao1112EntitiesInitialized(db);
+
+  // 依據「廠商及客戶」名冊單次建立連絡明細（業主名冊＋合作廠商，僅於未套用旗標且夥伴表淨空時執行）
+  ensureTiantaoPartnersInitialized(db);
 
   ensureUsersAndFinanceIntegrity(db);
 

@@ -4,8 +4,10 @@ import { AuditLog, Company, CompanyGroupAssignment, User } from '../types/erp';
 import { useAuth } from '../context/AuthContext';
 import {
   advanceUserToArchive,
+  completeSystemHandoff,
   createUser,
   getAllAuditLogs,
+  isSystemHandedOff,
   markUserPendingDelete,
   resetUserPassword,
   restorePendingUser,
@@ -27,6 +29,7 @@ import {
   UserFormData,
 } from './settings/accounts/accountManagementUtils';
 import { AccountOverviewCards } from './settings/accounts/AccountOverviewCards';
+import { ProgrammerHandoffBanner } from './settings/accounts/ProgrammerHandoffBanner';
 import { AccountActiveUsersTab } from './settings/accounts/AccountActiveUsersTab';
 import {
   AccountArchiveTab,
@@ -280,6 +283,45 @@ export const AccountManagementWorkspace: React.FC<AccountManagementWorkspaceProp
       defaultCompanyId: companies[0]?.id || '',
     });
     setIsModalOpen(true);
+  };
+
+  const handleQuickCreateCompanyIt = () => {
+    setEditingUser(null);
+    setFormData({
+      ...DEFAULT_FORM_DATA,
+      username: 'it_admin',
+      fullName: '公司IT管理員',
+      title: '公司資訊 IT 系統管理員',
+      role: 'ADMIN',
+      canManageUsers: true,
+      canManageSystemConfigs: true,
+      canManageAdmins: true,
+      canManageAllCompanies: true,
+      allowedCompanies: companies.map(c => c.id),
+      defaultCompanyId: companies[0]?.id || '',
+      password: '888888',
+    });
+    setIsModalOpen(true);
+  };
+
+  const handleCompleteHandoff = (targetUser: User) => {
+    try {
+      completeSystemHandoff(targetUser.id, currentUser?.fullName || '程式設計師');
+      switchUser(targetUser.id);
+      reloadAuth();
+      onDataChanged();
+      showToast(
+        `✅ 已正式移交給【${targetUser.fullName}】，程式設計師 ID 已完全隱蔽！日後可透過雙擊頂欄版本號或 Ctrl+Shift+L 登入後門。`
+      );
+    } catch (err: unknown) {
+      setAlertModal({ title: '系統移交失敗', message: (err as Error).message });
+    }
+  };
+
+  const handleExitBackdoorToBoss = () => {
+    const targetBoss = bossUser?.id || 'USR-BOSS';
+    switchUser(targetBoss);
+    showToast('🔒 已離開程式設計師模式，開發者帳號已重新隱蔽');
   };
 
   const handleOpenEdit = (user: User) => {
@@ -746,6 +788,11 @@ export const AccountManagementWorkspace: React.FC<AccountManagementWorkspaceProp
     [activeUsers, searchTerm, roleFilter, statusFilter, privilegeFilter]
   );
 
+  const isHandedOff = useMemo(() => {
+    void allUsers;
+    return isSystemHandedOff();
+  }, [allUsers]);
+
   const filteredAuditLogs = useMemo(
     () =>
       filterAuditLogs(
@@ -755,9 +802,19 @@ export const AccountManagementWorkspace: React.FC<AccountManagementWorkspaceProp
         auditUserFilter,
         allUsers,
         allGroups,
-        companies
+        companies,
+        isSuperadmin
       ),
-    [auditLogs, auditSearchTerm, auditActionFilter, auditUserFilter, allUsers, allGroups, companies]
+    [
+      auditLogs,
+      auditSearchTerm,
+      auditActionFilter,
+      auditUserFilter,
+      allUsers,
+      allGroups,
+      companies,
+      isSuperadmin,
+    ]
   );
 
   return (
@@ -871,6 +928,22 @@ export const AccountManagementWorkspace: React.FC<AccountManagementWorkspaceProp
 
       {activeTab === 'ACTIVE' && (
         <>
+          {isSuperadmin && (
+            <ProgrammerHandoffBanner
+              isHandedOff={isHandedOff}
+              bossUser={bossUser}
+              adminUsers={adminUsers}
+              onEditBoss={handleOpenEdit}
+              onResetBossPassword={boss => {
+                setResetModalUser(boss);
+                setNewPasswordInput('888888');
+              }}
+              onQuickCreateCompanyIt={handleQuickCreateCompanyIt}
+              onCompleteHandoff={handleCompleteHandoff}
+              onExitBackdoorToBoss={handleExitBackdoorToBoss}
+            />
+          )}
+
           <AccountOverviewCards
             isSuperadmin={isSuperadmin}
             superadminUser={superadminUser}

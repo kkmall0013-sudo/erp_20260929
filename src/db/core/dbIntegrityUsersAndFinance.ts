@@ -35,7 +35,17 @@ export function ensureUsersAndFinanceIntegrity(db: Database): void {
     seedUserPermissionData(db);
   }
 
-  // 確保唯一最高 SUPERADMIN 存在
+  // 檢查目前企業營運環境類型（是否仍含大巨範例公司 / 是否為田頭集團）
+  let hasDemoComp = false;
+  let hasTiantaoComp = false;
+  try {
+    const demoChk = db.exec(`SELECT count(*) FROM companies WHERE id = 'COMP-01' AND isDeleted = 0;`);
+    hasDemoComp = Number(demoChk[0]?.values[0]?.[0] || 0) > 0;
+    const ttChk = db.exec(`SELECT count(*) FROM companies WHERE id IN ('COMP-TT01', 'GRP-TT') AND isDeleted = 0;`);
+    hasTiantaoComp = Number(ttChk[0]?.values[0]?.[0] || 0) > 0;
+  } catch (_) {}
+
+  // 確保唯一最高 SUPERADMIN（程式設計師後門 hughlsc）存在並去除舊範例人名
   try {
     const superCheck = db.exec(`SELECT count(*) FROM users WHERE role = 'SUPERADMIN';`);
     const superCount = Number(superCheck[0]?.values[0]?.[0] || 0);
@@ -44,26 +54,78 @@ export function ensureUsersAndFinanceIntegrity(db: Database): void {
       const defComp = cleanMode ? '' : 'COMP-01';
       db.run(`
         INSERT OR REPLACE INTO users (id, username, fullName, email, role, canManageUsers, canManageSystemConfigs, canManageAdmins, canManageAllCompanies, groupId, groupIds, status, title, allowedCompanies, defaultCompanyId, passwordHash, isPasswordReset, createdAt, updatedAt)
-        VALUES ('USR-001', 'superadmin', '黃副總經理', 'huang.gm@mega-build.com.tw', 'SUPERADMIN', 1, 1, 1, 1, NULL, '[]', 'ACTIVE', '系統架構師兼營運長 (SUPERADMIN)', '${defAllowed}', '${defComp}', 'admin888', 0, '2026-01-01', '2026-01-01');
+        VALUES ('USR-001', 'hughlsc', 'hughlsc', 'dev@system.local', 'SUPERADMIN', 1, 1, 1, 1, NULL, '[]', 'ACTIVE', '系統程式設計師（最高開發架構／隱密後門）', '${defAllowed}', '${defComp}', 'admin888', 0, '2026-01-01', '2026-01-01');
       `);
+    } else {
+      db.run(`
+        UPDATE users
+        SET username = CASE WHEN username IN ('superadmin', '') OR username IS NULL THEN 'hughlsc' ELSE username END,
+            fullName = CASE WHEN fullName IN ('黃副總經理', '程式設計師', '') OR fullName IS NULL THEN 'hughlsc' ELSE fullName END,
+            title = CASE WHEN title LIKE '%黃%' OR title LIKE '%營運長%' OR title IS NULL OR title = '' THEN '系統程式設計師（最高開發架構／隱密後門）' ELSE title END,
+            email = CASE WHEN email = 'huang.gm@mega-build.com.tw' THEN 'dev@system.local' ELSE email END
+        WHERE id = 'USR-001';
+      `);
+    }
+
+    const hughlscInit = db.exec(`SELECT configValue FROM app_configs WHERE configKey = 'APP_DEV_HUGHLSC_INIT_V1' LIMIT 1;`);
+    if (!hughlscInit.length || !hughlscInit[0].values.length) {
+      const nowDate = new Date().toISOString().slice(0, 10);
+      db.run(`
+        INSERT INTO app_configs (id, configKey, configValue, description, valueType, isDeleted, version, updatedBy, createdAt, updatedAt)
+        VALUES ('APP-CFG-HANDOFF', 'APP_SYSTEM_HANDED_OFF', 'false', '是否已完成程式設計師系統建置並移交給負責人/公司IT（true 時隱藏程式設計師帳號，僅保留隱密後門登入）', 'BOOLEAN', 0, 1, 'SUPERADMIN', '${nowDate}', '${nowDate}')
+        ON CONFLICT(configKey) DO UPDATE SET
+          configValue = 'false',
+          isDeleted = 0,
+          updatedBy = 'SUPERADMIN',
+          updatedAt = '${nowDate}';
+      `);
+      db.run(`
+        INSERT INTO app_configs (id, configKey, configValue, description, valueType, isDeleted, version, updatedBy, createdAt, updatedAt)
+        VALUES ('APP-CFG-HUGHLSC-V1', 'APP_DEV_HUGHLSC_INIT_V1', 'true', '已完成程式設計師帳號 hughlsc 初始化切換旗標', 'BOOLEAN', 0, 1, 'SYSTEM', '${nowDate}', '${nowDate}');
+      `);
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('engineering_erp_active_user_id', 'USR-001');
+      }
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem('erp_dev_backdoor_session', '1');
+      }
     }
   } catch (e) {
     console.error('Superadmin integrity check failed', e);
   }
 
-  // 確保企業最高統裁 (集團董事長 BOSS) 帳號存在與全特許齊備
+  // 確保企業最高統帥 (BOSS 負責人) 帳號存在與全特許齊備，並在非範例環境下自動清除殘留的「林大巨 董事長」
   try {
     const bossCheck = db.exec(`SELECT count(*) FROM users WHERE role = 'BOSS' OR id = 'USR-BOSS';`);
     const bossCount = Number(bossCheck[0]?.values[0]?.[0] || 0);
+    const targetBossName = hasTiantaoComp ? '李永勝' : cleanMode || !hasDemoComp ? '最高負責人' : '林大巨 董事長';
+    const targetBossTitle =
+      hasTiantaoComp
+        ? '企業最高負責人 (集團負責人)'
+        : cleanMode || !hasDemoComp
+        ? '企業最高負責人 (BOSS)'
+        : '集團創辦人暨董事長 (企業最高統裁)';
+    const targetBossEmail = cleanMode || hasTiantaoComp || !hasDemoComp ? '' : 'lin.boss@mega-build.com.tw';
+
     if (bossCount === 0) {
       const defAllowed = cleanMode ? '[]' : '["COMP-01","COMP-02"]';
       const defComp = cleanMode ? '' : 'COMP-01';
       db.run(`
         INSERT OR REPLACE INTO users (id, username, fullName, email, role, canManageUsers, canManageSystemConfigs, canManageAdmins, canManageAllCompanies, groupId, groupIds, companyGroupAssignments, status, title, allowedCompanies, defaultCompanyId, passwordHash, isPasswordReset, createdAt, updatedAt)
-        VALUES ('USR-BOSS', 'boss', '林大巨 董事長', 'lin.boss@mega-build.com.tw', 'BOSS', 1, 1, 1, 1, NULL, '[]', '[]', 'ACTIVE', '集團創辦人暨董事長 (企業最高統裁)', '${defAllowed}', '${defComp}', '888888', 0, '2026-01-01', '2026-01-01');
+        VALUES ('USR-BOSS', 'boss', '${targetBossName}', '${targetBossEmail}', 'BOSS', 1, 1, 1, 1, NULL, '[]', '[]', 'ACTIVE', '${targetBossTitle}', '${defAllowed}', '${defComp}', '888888', 0, '2026-01-01', '2026-01-01');
       `);
     } else {
       db.run(`UPDATE users SET canManageUsers = 1, canManageSystemConfigs = 1, canManageAdmins = 1, canManageAllCompanies = 1 WHERE role = 'BOSS';`);
+      if (!hasDemoComp) {
+        db.run(`
+          UPDATE users
+          SET fullName = '${targetBossName}',
+              title = '${targetBossTitle}',
+              email = CASE WHEN email = 'lin.boss@mega-build.com.tw' THEN '' ELSE email END
+          WHERE (id = 'USR-BOSS' OR role = 'BOSS')
+            AND (fullName = '林大巨 董事長' OR fullName = '最高負責人' AND '${hasTiantaoComp ? '1' : '0'}' = '1' OR fullName IS NULL OR fullName = '');
+        `);
+      }
     }
   } catch (e) {
     console.error('Boss integrity check failed', e);

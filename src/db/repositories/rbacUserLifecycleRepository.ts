@@ -446,3 +446,92 @@ export function assignUserGroups(userId: string, groupIds: string[], operatorNam
   saveDatabaseSnapshot();
   notifyListeners();
 }
+
+// 查詢系統是否已完成程式設計師建置移交（true 時隱藏程式設計師帳號，僅保留隱密後門登入）
+export function isSystemHandedOff(): boolean {
+  const dbInstance = getDbInstance();
+  if (!dbInstance) return true;
+  try {
+    const res = dbInstance.exec(
+      `SELECT configValue FROM app_configs WHERE configKey = 'APP_SYSTEM_HANDED_OFF' AND isDeleted = 0 LIMIT 1;`
+    );
+    if (res.length > 0 && res[0].values.length > 0) {
+      return String(res[0].values[0][0]) === 'true';
+    }
+  } catch (_) {}
+  return true;
+}
+
+// 驗證程式設計師 (SUPERADMIN) 隱密後門登入憑證（嚴格比對 SQLite users 資料表帳密）
+export function verifySuperadminCredentials(
+  usernameOrId: string,
+  passwordInput: string
+): { ok: boolean; user?: User; error?: string } {
+  const dbInstance = getDbInstance();
+  if (!dbInstance) {
+    return { ok: false, error: '資料庫尚未就緒，請稍後再試' };
+  }
+  const cleanAccount = usernameOrId.trim().toLowerCase();
+  if (!cleanAccount || !passwordInput) {
+    return { ok: false, error: '請完整輸入開發者帳號與後門驗證密碼' };
+  }
+  const superUsers = getAllUsers().filter(
+    u => u.role === 'SUPERADMIN' && u.status === 'ACTIVE' && u.deleteStage !== 'ARCHIVED'
+  );
+  const matched = superUsers.find(
+    u =>
+      u.username.toLowerCase() === cleanAccount ||
+      u.fullName.toLowerCase() === cleanAccount ||
+      u.id.toLowerCase() === cleanAccount
+  );
+  if (!matched) {
+    return { ok: false, error: '開發者帳號或密碼錯誤，拒絕存取！' };
+  }
+  if ((matched.passwordHash || '') !== passwordInput) {
+    return { ok: false, error: '開發者帳號或密碼錯誤，拒絕存取！' };
+  }
+  return { ok: true, user: matched };
+}
+
+// 完成程式設計師初始建置與權限開啟，正式移交給企業負責人／公司 IT（並隱蔽程式設計師 ID）
+export function completeSystemHandoff(targetUserId: string, _operatorName: string): void {
+  const dbInstance = getDbInstance();
+  if (!dbInstance) throw new Error('資料庫尚未初始化');
+
+  const targetRes = dbInstance.exec(
+    `SELECT id, fullName, role FROM users WHERE id = '${targetUserId.replace(/'/g, "''")}';`
+  );
+  if (!targetRes.length || !targetRes[0].values.length) {
+    throw new Error('找不到移交目標帳號！');
+  }
+  const targetName = String(targetRes[0].values[0][1] || '企業負責人');
+  const targetRole = String(targetRes[0].values[0][2] || 'BOSS');
+  if (targetRole === 'SUPERADMIN') {
+    throw new Error('不可將系統移交回程式設計師帳號本身！');
+  }
+
+  const nowDate = new Date().toISOString().substring(0, 10);
+  dbInstance.run(`
+    INSERT INTO app_configs (id, configKey, configValue, description, valueType, isDeleted, version, updatedBy, createdAt, updatedAt)
+    VALUES ('APP-CFG-HANDOFF', 'APP_SYSTEM_HANDED_OFF', 'true', '是否已完成程式設計師系統建置並移交給負責人/公司IT（true 時隱藏程式設計師帳號，僅保留隱密後門登入）', 'BOOLEAN', 0, 1, 'SYSTEM', '${nowDate}', '${nowDate}')
+    ON CONFLICT(configKey) DO UPDATE SET
+      configValue = 'true',
+      isDeleted = 0,
+      updatedBy = 'SYSTEM',
+      updatedAt = '${nowDate}';
+  `);
+
+  logAudit(
+    dbInstance,
+    '系統中樞初始化',
+    '系統移交',
+    '權限架構',
+    targetName,
+    { '建置階段': '初始建置設定階段' },
+    { '移交對象': `${targetName} (${targetRole === 'BOSS' ? '企業最高負責人' : '公司 IT 管理員'})`, '系統狀態': '正式啟用移交完成' },
+    'SYSTEM_INIT'
+  );
+
+  saveDatabaseSnapshot();
+  notifyListeners();
+}

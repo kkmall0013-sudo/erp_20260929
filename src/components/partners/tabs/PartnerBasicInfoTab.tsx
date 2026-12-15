@@ -137,7 +137,7 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
             <div>
               <span className="font-bold text-indigo-950">業主名冊專屬建檔版面</span>
               <span className="text-[11px] text-indigo-700 block">
-                公司法人統編必填；自然人（個人業主／工班師傅）身分證字號均為選填免強制。
+                公司法人統編（8 碼）與個人業主／工班身分證字號均支援暫無時留空待補，填寫時自動檢核格式。
               </span>
             </div>
           </div>
@@ -181,7 +181,7 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
                 }
                 className="text-indigo-600"
               />
-              <span>公司法人 (統編必填)</span>
+              <span>公司法人 (公司／行號，統編可留空待補)</span>
             </label>
             <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
               <input
@@ -391,7 +391,9 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
             label={
               isPerson
                 ? '身分證字號 (自然人／工班師傅選填，免強制)'
-                : '公司統一編號 (8 碼必填)'
+                : isTaxRequired
+                ? '公司統一編號 (8 碼必填)'
+                : '公司統一編號 (8 碼，暫無可留空待補)'
             }
             required={isTaxRequired}
           />

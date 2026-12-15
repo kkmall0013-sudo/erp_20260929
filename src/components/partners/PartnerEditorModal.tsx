@@ -279,8 +279,8 @@ export const PartnerEditorModal: React.FC<PartnerEditorModalProps> = ({
 
   const isClientOnly = Boolean(editingPartner.isCustomer && !editingPartner.isVendor);
   const isPerson = Boolean(editingPartner.entityType === 'NATURAL_PERSON' || editingPartner.isIndividual);
-  // 公司法人統一編號必填；自然人（個人業主／工班師傅）身分證字號為選填
-  const isTaxRequired = !isPerson;
+  // 自然人身分證字號為選填；公司法人若暫無統編亦允許留空待補，惟填寫時須通過 8 碼檢核
+  const isTaxRequired = false;
 
   const handleProcessUploadedFiles = async (
     files: FileList | null,
@@ -307,21 +307,20 @@ export const PartnerEditorModal: React.FC<PartnerEditorModalProps> = ({
       showToast('⚠️ 業務身分至少須勾選一項（業主或合作廠商），不可全部取消！');
       return null;
     }
-    if (!candidateIsPerson && !candidate.taxId.trim()) {
-      showToast('⚠️ 公司法人必須填寫 8 碼統一編號！');
-      return null;
-    }
+    const trimmedTaxId = candidate.taxId.trim();
+    const originalTrimmedTaxId = (partner?.taxId || '').trim();
+    const taxIdChanged = trimmedTaxId !== originalTrimmedTaxId;
 
-    if (candidate.taxId.trim()) {
+    if (trimmedTaxId) {
       if (candidateIsPerson) {
-        const v = validateTaiwanNationalId(candidate.taxId.trim());
-        if (!v.isValid) {
+        const v = validateTaiwanNationalId(trimmedTaxId);
+        if (!v.isValid && (taxIdChanged || !partner)) {
           showToast(`⚠️ 身分證字號格式不符：${v.message}`);
           return null;
         }
       } else {
-        const v = validateTaiwanTaxId(candidate.taxId.trim());
-        if (!v.isValid) {
+        const v = validateTaiwanTaxId(trimmedTaxId);
+        if (!v.isValid && (taxIdChanged || !partner)) {
           showToast(`⚠️ 公司統一編號檢核不符：${v.message}`);
           return null;
         }

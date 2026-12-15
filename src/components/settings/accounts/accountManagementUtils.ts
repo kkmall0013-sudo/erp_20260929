@@ -39,9 +39,9 @@ export interface UserFormData {
 }
 
 export function getRoleLabelCn(role: string): string {
-  if (role === 'SUPERADMIN') return '最高管理者';
-  if (role === 'BOSS') return '企業最高統裁 (BOSS)';
-  if (role === 'ADMIN') return '系統管理員';
+  if (role === 'SUPERADMIN') return '程式設計師 (後門)';
+  if (role === 'BOSS') return '企業最高統帥 (BOSS)';
+  if (role === 'ADMIN') return '公司 IT／系統管理員';
   return '一般同仁';
 }
 
@@ -139,9 +139,9 @@ export function translateAuditValue(
   }
   const str = String(val);
   const valMap: Record<string, string> = {
-    SUPERADMIN: '最高管理者',
-    BOSS: '企業最高統裁 (集團董事長)',
-    ADMIN: '系統管理員',
+    SUPERADMIN: '程式設計師 (後門)',
+    BOSS: '企業最高統帥 (負責人)',
+    ADMIN: '公司 IT／系統管理員',
     USER: '一般同仁',
     ACTIVE: '啟用中',
     DISABLED: '已停用',
@@ -216,9 +216,23 @@ export function filterAuditLogs(
   auditUserFilter: string,
   allUsers: User[],
   allGroups: UserGroup[],
-  companies: Company[]
+  companies: Company[],
+  includeSuperadminLogs: boolean = false
 ): AuditLog[] {
   return auditLogs.filter(log => {
+    if (!includeSuperadminLogs) {
+      const isDevTrace =
+        log.userId === 'USR-001' ||
+        log.userId === 'SUPERADMIN' ||
+        log.userName === 'hughlsc' ||
+        log.userName === '程式設計師' ||
+        log.userName === '黃副總經理' ||
+        log.targetId === 'USR-001' ||
+        log.targetId === 'hughlsc' ||
+        log.targetId === '程式設計師';
+      if (isDevTrace) return false;
+    }
+
     const actionCn = translateAuditAction(log.action);
     const tableCn = translateAuditTable(log.targetTable);
     const targetCn = translateAuditTarget(log.targetId, allUsers, allGroups, companies);
