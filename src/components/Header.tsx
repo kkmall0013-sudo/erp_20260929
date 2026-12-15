@@ -58,7 +58,7 @@ export const Header: React.FC<HeaderProps> = ({
           >
             {companies.map(c => (
               <option key={c.id} value={c.id}>
-                [{c.companyCode}] {c.name} ({c.taxId})
+                [{c.companyCode}] {c.name}{c.taxId ? ` (${c.taxId})` : ''}
               </option>
             ))}
           </select>

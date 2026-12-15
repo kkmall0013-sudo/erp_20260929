@@ -66,8 +66,8 @@ const DEFAULT_FORM_DATA: UserFormData = {
   groupIds: ['GRP-ENG'],
   companyGroupAssignments: [],
   permissionMode: 'GLOBAL',
-  allowedCompanies: ['COMP-01', 'COMP-02'],
-  defaultCompanyId: 'COMP-01',
+  allowedCompanies: [],
+  defaultCompanyId: '',
   password: '888888',
 };
 
@@ -274,7 +274,11 @@ export const AccountManagementWorkspace: React.FC<AccountManagementWorkspaceProp
       return;
     }
     setEditingUser(null);
-    setFormData(DEFAULT_FORM_DATA);
+    setFormData({
+      ...DEFAULT_FORM_DATA,
+      allowedCompanies: companies.length > 0 ? [companies[0].id] : [],
+      defaultCompanyId: companies[0]?.id || '',
+    });
     setIsModalOpen(true);
   };
 
@@ -306,8 +310,8 @@ export const AccountManagementWorkspace: React.FC<AccountManagementWorkspaceProp
       allowedCompanies:
         user.allowedCompanies && user.allowedCompanies.length > 0
           ? user.allowedCompanies
-          : ['COMP-01'],
-      defaultCompanyId: user.defaultCompanyId || 'COMP-01',
+          : [],
+      defaultCompanyId: user.defaultCompanyId || companies[0]?.id || '',
     });
     setIsModalOpen(true);
   };

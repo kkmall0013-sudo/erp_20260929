@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, Building2 } from 'lucide-react';
 import { Company, PhoneItem, KeyPerson, CompanyBankAccount } from '../types/erp';
 import {
   saveCompany,
@@ -42,12 +42,12 @@ export const CompanySettingsWorkspace: React.FC<CompanySettingsWorkspaceProps> =
     const allowed =
       currentUser?.allowedCompanies && currentUser.allowedCompanies.length > 0
         ? currentUser.allowedCompanies
-        : ['COMP-01'];
+        : [];
     return allowed.includes(compId);
   };
 
   const [activeCompanyId, setActiveCompanyId] = useState<string>(
-    selectedCompanyId || companies[0]?.id || 'COMP-01'
+    selectedCompanyId || companies[0]?.id || ''
   );
   const [searchTerm, setSearchTerm] = useState('');
   const [typeFilter, setTypeFilter] = useState<CompanyEntityFilter>('ALL');
@@ -86,6 +86,22 @@ export const CompanySettingsWorkspace: React.FC<CompanySettingsWorkspaceProps> =
   };
 
   useEffect(() => {
+    if (companies.length === 0) {
+      if (activeCompanyId !== '') setActiveCompanyId('');
+      return;
+    }
+    if (selectedCompanyId && companies.some(c => c.id === selectedCompanyId)) {
+      if (activeCompanyId !== selectedCompanyId) setActiveCompanyId(selectedCompanyId);
+    } else if (!companies.some(c => c.id === activeCompanyId)) {
+      setActiveCompanyId(companies[0].id);
+    }
+  }, [companies, selectedCompanyId, activeCompanyId]);
+
+  useEffect(() => {
+    if (!activeCompanyId) {
+      setCompanyBankAccounts([]);
+      return;
+    }
     loadCompanyBankAccounts();
   }, [activeCompanyId]);
 
@@ -176,6 +192,8 @@ export const CompanySettingsWorkspace: React.FC<CompanySettingsWorkspaceProps> =
 
       if (targetCompany.entityType === 'CORPORATION' && targetCompany.taxId) {
         setTaxIdFeedback(validateTaiwanTaxId(targetCompany.taxId));
+      } else if (targetCompany.entityType === 'CORPORATION') {
+        setTaxIdFeedback({ isValid: true, message: '統編尚未填寫（可先暫存，稍後補齊）' });
       } else {
         setTaxIdFeedback({ isValid: true, message: '' });
       }
@@ -185,6 +203,12 @@ export const CompanySettingsWorkspace: React.FC<CompanySettingsWorkspaceProps> =
       } else {
         setNationalIdFeedback({ isValid: true, message: '' });
       }
+    } else {
+      setFormData({});
+      setPhones([]);
+      setKeyPersonnel([]);
+      setTaxIdFeedback({ isValid: true, message: '' });
+      setNationalIdFeedback({ isValid: true, message: '' });
     }
   }, [targetCompany, activeCompanyId]);
 
@@ -202,12 +226,13 @@ export const CompanySettingsWorkspace: React.FC<CompanySettingsWorkspaceProps> =
   const handleTaxIdChange = (val: string) => {
     setFormData(prev => ({ ...prev, taxId: val }));
     if (formData.entityType === 'CORPORATION') {
-      if (val.length === 8) {
-        setTaxIdFeedback(validateTaiwanTaxId(val));
-      } else if (val.length > 0) {
-        setTaxIdFeedback({ isValid: false, message: `已輸入 ${val.length}/8 碼` });
+      const trimmed = val.trim();
+      if (trimmed.length === 8) {
+        setTaxIdFeedback(validateTaiwanTaxId(trimmed));
+      } else if (trimmed.length > 0) {
+        setTaxIdFeedback({ isValid: false, message: `已輸入 ${trimmed.length}/8 碼` });
       } else {
-        setTaxIdFeedback({ isValid: false, message: '公司法人必須填寫統一編號' });
+        setTaxIdFeedback({ isValid: true, message: '統編尚未填寫（可先暫存，稍後補齊）' });
       }
     } else {
       setTaxIdFeedback({ isValid: true, message: '' });
@@ -281,7 +306,7 @@ export const CompanySettingsWorkspace: React.FC<CompanySettingsWorkspaceProps> =
         : '負責人私人調度資金戶',
       shortName: isGroup ? '新建集團' : isCorp ? '新營造' : '老闆私帳',
       entityType: type,
-      parentId: isGroup ? undefined : groupEntity ? groupEntity.id : 'GRP-01',
+      parentId: isGroup ? undefined : groupEntity ? groupEntity.id : undefined,
       taxId: isCorp ? '88991234' : undefined,
       nationalId: isPersonal ? 'A123456789' : undefined,
       representative: isCorp ? '負責人姓名' : isGroup ? '創辦人兼董事長' : '老闆本人',
@@ -342,8 +367,9 @@ export const CompanySettingsWorkspace: React.FC<CompanySettingsWorkspaceProps> =
       return;
     }
 
-    if (formData.entityType === 'CORPORATION') {
-      const v = validateTaiwanTaxId(formData.taxId || '');
+    const trimmedTaxId = formData.taxId?.trim() || '';
+    if (formData.entityType === 'CORPORATION' && trimmedTaxId.length > 0) {
+      const v = validateTaiwanTaxId(trimmedTaxId);
       if (!v.isValid) {
         showToast(`❌ 統編檢核未通過: ${v.message}`);
         return;
@@ -371,10 +397,10 @@ export const CompanySettingsWorkspace: React.FC<CompanySettingsWorkspaceProps> =
         shortName: formData.shortName?.trim(),
         entityType: formData.entityType || 'CORPORATION',
         parentId: formData.entityType === 'GROUP' ? undefined : formData.parentId || undefined,
-        taxId: formData.entityType === 'CORPORATION' ? formData.taxId?.trim() : undefined,
+        taxId: formData.entityType === 'CORPORATION' ? (trimmedTaxId || undefined) : undefined,
         nationalId:
           formData.entityType === 'PERSONAL' ? formData.nationalId?.trim().toUpperCase() : undefined,
-        representative: formData.entityType !== 'PERSONAL' ? formData.representative?.trim() : undefined,
+        representative: formData.representative?.trim() || undefined,
         keyPersonnel: formData.entityType !== 'PERSONAL' ? keyPersonnel : [],
         documentPrefix: formData.documentPrefix
           ? formData.documentPrefix.trim().toUpperCase()
@@ -419,7 +445,11 @@ export const CompanySettingsWorkspace: React.FC<CompanySettingsWorkspaceProps> =
       saveCompany(payload, currentUser?.fullName || '系統管理員', currentUser?.id);
       reloadAuth();
       onDataChanged();
-      showToast('💾 公司基本資料已成功儲存至 SQLite 資料庫！');
+      showToast(
+        formData.entityType === 'CORPORATION' && !trimmedTaxId
+          ? '💾 公司基本資料已暫存至 SQLite 資料庫（提醒：統一編號尚未填寫，可於確認後補齊）'
+          : '💾 公司基本資料已成功儲存至 SQLite 資料庫！'
+      );
     } catch (e) {
       showToast(`❌ 儲存失敗: ${(e as Error).message}`);
     }
@@ -446,8 +476,8 @@ export const CompanySettingsWorkspace: React.FC<CompanySettingsWorkspaceProps> =
       onDataChanged();
       setIsDeleteModalOpen(false);
       const remaining = companies.filter(c => c.id !== formData.id);
-      setActiveCompanyId(remaining[0]?.id || 'COMP-01');
-      onSelectCompany(remaining[0]?.id || 'COMP-01');
+      setActiveCompanyId(remaining[0]?.id || '');
+      onSelectCompany(remaining[0]?.id || '');
       showToast('🗑️ 已安全移除該實體（已轉入軟刪除救援中心，可隨時還原）');
     } catch (e) {
       setDeleteErrorNote((e as Error).message);
@@ -512,30 +542,42 @@ export const CompanySettingsWorkspace: React.FC<CompanySettingsWorkspaceProps> =
         isCompanyAllowed={isCompanyAllowed}
       />
 
-      <CompanyEntityFormPanel
-        companies={companies}
-        formData={formData}
-        setFormData={setFormData}
-        phones={phones}
-        keyPersonnel={keyPersonnel}
-        taxIdFeedback={taxIdFeedback}
-        nationalIdFeedback={nationalIdFeedback}
-        companyBankAccounts={companyBankAccounts}
-        canWriteCompany={canWriteCompany}
-        onTaxIdChange={handleTaxIdChange}
-        onNationalIdChange={handleNationalIdChange}
-        onAddPhone={handleAddPhone}
-        onUpdatePhone={handleUpdatePhone}
-        onRemovePhone={handleRemovePhone}
-        onAddKeyPerson={handleAddKeyPerson}
-        onUpdateKeyPerson={handleUpdateKeyPerson}
-        onRemoveKeyPerson={handleRemoveKeyPerson}
-        onSave={handleSave}
-        onOpenDeleteModal={handleOpenDeleteModal}
-        onOpenAddBank={handleOpenAddBank}
-        onOpenEditBank={handleOpenEditBank}
-        onRequestDeleteBank={(b) => setBankToDelete(b)}
-      />
+      {targetCompany ? (
+        <CompanyEntityFormPanel
+          companies={companies}
+          formData={formData}
+          setFormData={setFormData}
+          phones={phones}
+          keyPersonnel={keyPersonnel}
+          taxIdFeedback={taxIdFeedback}
+          nationalIdFeedback={nationalIdFeedback}
+          companyBankAccounts={companyBankAccounts}
+          canWriteCompany={canWriteCompany}
+          onTaxIdChange={handleTaxIdChange}
+          onNationalIdChange={handleNationalIdChange}
+          onAddPhone={handleAddPhone}
+          onUpdatePhone={handleUpdatePhone}
+          onRemovePhone={handleRemovePhone}
+          onAddKeyPerson={handleAddKeyPerson}
+          onUpdateKeyPerson={handleUpdateKeyPerson}
+          onRemoveKeyPerson={handleRemoveKeyPerson}
+          onSave={handleSave}
+          onOpenDeleteModal={handleOpenDeleteModal}
+          onOpenAddBank={handleOpenAddBank}
+          onOpenEditBank={handleOpenEditBank}
+          onRequestDeleteBank={(b) => setBankToDelete(b)}
+        />
+      ) : (
+        <div className="bg-white rounded-xl border border-dashed border-slate-300 p-10 text-center space-y-2 shadow-2xs">
+          <div className="w-12 h-12 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto">
+            <Building2 className="w-6 h-6" />
+          </div>
+          <h4 className="text-sm font-bold text-slate-800">目前尚未建立任何營運法人實體</h4>
+          <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+            系統目前處於乾淨原廠狀態。請點擊上方「＋ 新增公司法人」、「＋ 新增集團母體」或「＋ 新增個人帳戶」開始建立您的正式公司資料。
+          </p>
+        </div>
+      )}
 
       {/* 共用出款銀行專戶編輯視窗 */}
       <CompanyBankAccountModal

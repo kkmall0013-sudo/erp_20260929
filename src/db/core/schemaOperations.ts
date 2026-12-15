@@ -143,14 +143,20 @@ export function initializeOperationsTables(db: Database): void {
       quantity REAL DEFAULT 1,
       unitPrice REAL DEFAULT 0,
       lineTotal REAL DEFAULT 0,
-      notes TEXT
+      notes TEXT,
+      projectId TEXT,
+      projectNameSnapshot TEXT,
+      projectCodeSnapshot TEXT,
+      billingOwnership TEXT DEFAULT 'SELF',
+      directPayPartnerId TEXT,
+      directPayPartnerNameSnapshot TEXT
     );
 
     CREATE INDEX IF NOT EXISTS idx_inbound_project ON inbound_receipts (projectId, isDeleted);
     CREATE INDEX IF NOT EXISTS idx_inbound_vendor ON inbound_receipts (vendorId, billingStatus, isDeleted);
     CREATE INDEX IF NOT EXISTS idx_inbound_items_receipt ON inbound_receipt_items (receiptId);
 
-    -- 7. 發包合約與估驗計價 (Subcontract & Valuation & ValuationItem)
+    -- 7. 發包合約、追加減變更單與估驗計價 (Subcontract, SubcontractChangeOrder, Valuation, ValuationItem)
     CREATE TABLE IF NOT EXISTS subcontracts (
       id TEXT PRIMARY KEY,
       contractCode TEXT UNIQUE NOT NULL,
@@ -160,13 +166,35 @@ export function initializeOperationsTables(db: Database): void {
       subcontractorName TEXT NOT NULL,
       projectName TEXT NOT NULL,
       contractName TEXT NOT NULL,
+      contractType TEXT DEFAULT 'LUMP_SUM',
+      isTaxExclusive INTEGER DEFAULT 1,
+      originalAmount REAL DEFAULT 0,
       totalAmount REAL DEFAULT 0,
       retentionRate REAL DEFAULT 10,
+      retentionMethod TEXT DEFAULT 'MANUAL',
       prepaidAmount REAL DEFAULT 0,
       prepaidRemaining REAL DEFAULT 0,
       startDate TEXT,
       endDate TEXT,
-      status TEXT DEFAULT 'ACTIVE'
+      status TEXT DEFAULT 'ACTIVE',
+      notes TEXT,
+      isDeleted INTEGER DEFAULT 0,
+      createdAt TEXT,
+      updatedAt TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS subcontract_change_orders (
+      id TEXT PRIMARY KEY,
+      subcontractId TEXT NOT NULL,
+      coNumber TEXT UNIQUE NOT NULL,
+      itemType TEXT DEFAULT 'NORMAL',
+      amount REAL DEFAULT 0,
+      reason TEXT NOT NULL,
+      status TEXT DEFAULT 'PENDING',
+      createdBy TEXT,
+      createdAt TEXT,
+      approvedAt TEXT,
+      isDeleted INTEGER DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS valuations (
@@ -178,7 +206,9 @@ export function initializeOperationsTables(db: Database): void {
       companyId TEXT NOT NULL,
       periodIndex INTEGER NOT NULL,
       periodName TEXT NOT NULL,
+      billingPeriod TEXT,
       cumulativeProgressPct REAL DEFAULT 0,
+      previousCumulativeAmount REAL DEFAULT 0,
       grossAmount REAL DEFAULT 0,
       retentionDeductionAmount REAL DEFAULT 0,
       prepaidDeductionAmount REAL DEFAULT 0,
@@ -186,6 +216,13 @@ export function initializeOperationsTables(db: Database): void {
       netPayableAmount REAL DEFAULT 0,
       taxAmount REAL DEFAULT 0,
       totalAmount REAL DEFAULT 0,
+      isFinalPeriod INTEGER DEFAULT 0,
+      isTaxExclusive INTEGER DEFAULT 1,
+      taxRate REAL DEFAULT 0.05,
+      overrideReason TEXT,
+      apId TEXT,
+      reconciliationId TEXT,
+      approvedBy TEXT,
       status TEXT DEFAULT 'DRAFT',
       counterpartyNameSnapshot TEXT,
       projectNameSnapshot TEXT,
@@ -338,14 +375,16 @@ export function initializeOperationsTables(db: Database): void {
       bouncedAt TEXT,
       returnedReason TEXT,
       returnedBy TEXT,
-      returnedAt TEXT
+      returnedAt TEXT,
+      partnerDirectCostAdjustmentsJson TEXT
     );
 
-    -- 🏛️ 會計應付對帳單多發票／跨法人／混合現金拆帳明細表
+    -- 🏛️ 會計應付對帳單多發票／跨法人／混合現金／協力直付拆帳明細表
     CREATE TABLE IF NOT EXISTS ap_reconciliation_splits (
       id TEXT PRIMARY KEY,
       reconciliationId TEXT NOT NULL,
       seqIndex INTEGER NOT NULL DEFAULT 1,
+      splitMode TEXT DEFAULT 'INVOICE',
       buyerCompanyId TEXT NOT NULL,
       hasInvoice INTEGER DEFAULT 1,
       invoiceNumber TEXT,
@@ -355,6 +394,8 @@ export function initializeOperationsTables(db: Database): void {
       taxAmount REAL DEFAULT 0,
       totalAmount REAL DEFAULT 0,
       isBossAdvance INTEGER DEFAULT 0,
+      directPayPartnerId TEXT,
+      directPayPartnerName TEXT,
       status TEXT DEFAULT 'APPROVED',
       paymentId TEXT,
       disbursedAt TEXT,
@@ -527,7 +568,57 @@ export function initializeOperationsTables(db: Database): void {
   try { db.run("ALTER TABLE inbound_receipts ADD COLUMN parentReceiptId TEXT;"); } catch (_) {}
   try { db.run("ALTER TABLE inbound_receipts ADD COLUMN parentReceiptNumber TEXT;"); } catch (_) {}
   try { db.run("ALTER TABLE inbound_receipts ADD COLUMN splitGroupTag TEXT;"); } catch (_) {}
+  try { db.run("ALTER TABLE inbound_receipt_items ADD COLUMN projectId TEXT;"); } catch (_) {}
+  try { db.run("ALTER TABLE inbound_receipt_items ADD COLUMN projectNameSnapshot TEXT;"); } catch (_) {}
+  try { db.run("ALTER TABLE inbound_receipt_items ADD COLUMN projectCodeSnapshot TEXT;"); } catch (_) {}
+  try { db.run("ALTER TABLE inbound_receipt_items ADD COLUMN billingOwnership TEXT DEFAULT 'SELF';"); } catch (_) {}
+  try { db.run("ALTER TABLE inbound_receipt_items ADD COLUMN directPayPartnerId TEXT;"); } catch (_) {}
+  try { db.run("ALTER TABLE inbound_receipt_items ADD COLUMN directPayPartnerNameSnapshot TEXT;"); } catch (_) {}
+  try { db.run("ALTER TABLE ap_reconciliation_splits ADD COLUMN splitMode TEXT DEFAULT 'INVOICE';"); } catch (_) {}
+  try { db.run("ALTER TABLE ap_reconciliation_splits ADD COLUMN directPayPartnerId TEXT;"); } catch (_) {}
+  try { db.run("ALTER TABLE ap_reconciliation_splits ADD COLUMN directPayPartnerName TEXT;"); } catch (_) {}
+  try { db.run("ALTER TABLE ap_reconciliations ADD COLUMN partnerDirectCostAdjustmentsJson TEXT;"); } catch (_) {}
   try { db.run("ALTER TABLE fin_payment_line_items ADD COLUMN splitId TEXT;"); } catch (_) {}
+
+  // 🛡️ Phase 6 發包與估驗計價增量升級欄位 (支援天花板封印、變更單、最後一期強制結算、非含稅工班與 AP 錨點)
+  try { db.run("ALTER TABLE subcontracts ADD COLUMN contractType TEXT DEFAULT 'LUMP_SUM';"); } catch (_) {}
+  try { db.run("ALTER TABLE subcontracts ADD COLUMN isTaxExclusive INTEGER DEFAULT 1;"); } catch (_) {}
+  try { db.run("ALTER TABLE subcontracts ADD COLUMN originalAmount REAL DEFAULT 0;"); } catch (_) {}
+  try { db.run("ALTER TABLE subcontracts ADD COLUMN retentionMethod TEXT DEFAULT 'MANUAL';"); } catch (_) {}
+  try { db.run("ALTER TABLE subcontracts ADD COLUMN notes TEXT;"); } catch (_) {}
+  try { db.run("ALTER TABLE subcontracts ADD COLUMN isDeleted INTEGER DEFAULT 0;"); } catch (_) {}
+  try { db.run("ALTER TABLE subcontracts ADD COLUMN createdAt TEXT;"); } catch (_) {}
+  try { db.run("ALTER TABLE subcontracts ADD COLUMN updatedAt TEXT;"); } catch (_) {}
+  try { db.run("UPDATE subcontracts SET originalAmount = totalAmount WHERE originalAmount IS NULL OR originalAmount = 0;"); } catch (_) {}
+
+  try { db.run("ALTER TABLE valuations ADD COLUMN billingPeriod TEXT;"); } catch (_) {}
+  try { db.run("ALTER TABLE valuations ADD COLUMN previousCumulativeAmount REAL DEFAULT 0;"); } catch (_) {}
+  try { db.run("ALTER TABLE valuations ADD COLUMN isFinalPeriod INTEGER DEFAULT 0;"); } catch (_) {}
+  try { db.run("ALTER TABLE valuations ADD COLUMN isTaxExclusive INTEGER DEFAULT 1;"); } catch (_) {}
+  try { db.run("ALTER TABLE valuations ADD COLUMN taxRate REAL DEFAULT 0.05;"); } catch (_) {}
+  try { db.run("ALTER TABLE valuations ADD COLUMN overrideReason TEXT;"); } catch (_) {}
+  try { db.run("ALTER TABLE valuations ADD COLUMN apId TEXT;"); } catch (_) {}
+  try { db.run("ALTER TABLE valuations ADD COLUMN reconciliationId TEXT;"); } catch (_) {}
+  try { db.run("ALTER TABLE valuations ADD COLUMN approvedBy TEXT;"); } catch (_) {}
+
+  try {
+    db.run(`
+      CREATE TABLE IF NOT EXISTS subcontract_change_orders (
+        id TEXT PRIMARY KEY,
+        subcontractId TEXT NOT NULL,
+        coNumber TEXT UNIQUE NOT NULL,
+        itemType TEXT DEFAULT 'NORMAL',
+        amount REAL DEFAULT 0,
+        reason TEXT NOT NULL,
+        status TEXT DEFAULT 'PENDING',
+        createdBy TEXT,
+        createdAt TEXT,
+        approvedAt TEXT,
+        isDeleted INTEGER DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_subcontract_co_sub ON subcontract_change_orders (subcontractId, isDeleted);
+    `);
+  } catch (_) {}
 }
 
 // 12 大模組資料表 DDL 入口

@@ -144,20 +144,24 @@ export interface BankCheck {
 }
 
 export type ReconciliationStatus = 'DRAFT' | 'APPROVED' | 'RETURNED' | 'PAID' | 'VOIDED';
+export type ApSplitMode = 'INVOICE' | 'NO_INVOICE_CASH' | 'PARTNER_DIRECT';
 
 export interface ApReconciliationInvoiceSplit {
   id: string;
   reconciliationId: string;
   seqIndex: number;
+  splitMode?: ApSplitMode; // INVOICE=進項發票 / NO_INVOICE_CASH=免票現金價 / PARTNER_DIRECT=協力廠商直付（代叫轉出・不入我帳與出納）
   buyerCompanyId: string; // 該張發票／現金拆分列歸屬買受公司 (不可跨公司代付)
-  hasInvoice: boolean; // true=進項發票 / false=免發票現金價 (稅額歸 0)
+  hasInvoice: boolean; // true=進項發票 / false=免發票現金價或協力直付 (稅額歸 0)
   invoiceNumber?: string; // 發票字軌號碼
   invoiceDate?: string; // 發票日期 YYYY-MM-DD
   taxType: 'TAX_EXCLUSIVE' | 'TAX_INCLUSIVE' | 'TAX_EXEMPT';
   netAmount: number; // 未稅本金
-  taxAmount: number; // 營業稅額 (無發票時為 0)
-  totalAmount: number; // 含稅實付金額
+  taxAmount: number; // 營業稅額 (無發票或協力直付時為 0)
+  totalAmount: number; // 含稅實付金額（協力直付時不計入我方總應付）
   isBossAdvance?: boolean; // 特例：有發票時由老闆私帳代墊 (股東往來)
+  directPayPartnerId?: string; // 協力廠商直付對象 ID
+  directPayPartnerName?: string; // 協力廠商直付對象名稱
   status: ReconciliationStatus; // DRAFT | APPROVED | RETURNED | PAID | VOIDED
   paymentId?: string; // 關聯之出金付款單 ID
   disbursedAt?: string; // 該筆發票／拆帳實際放款日
@@ -193,13 +197,14 @@ export interface AccountsPayableReconciliation {
   returnedReason?: string; // 出納退回會計重算原因
   returnedBy?: string; // 退回之出納人員
   returnedAt?: string; // 退回時間
+  partnerDirectCostAdjustmentsJson?: string; // AP對帳拆出協力廠商直付時，已自案場 actualCost 扣除之 {projectId: amount} 快照
   status: ReconciliationStatus;
   reconciledBy?: string; // 對帳人員
   approvedBy?: string; // 覆核主管
   disbursedAt?: string; // 實際放款日
   notes?: string;
   receiptIds?: string[]; // 勾選之進貨單 ID 清冊
-  invoiceSplits?: ApReconciliationInvoiceSplit[]; // 多發票／跨法人／混合現金拆帳明細列
+  invoiceSplits?: ApReconciliationInvoiceSplit[]; // 多發票／跨法人／混合現金／協力直付拆帳明細列
   isDeleted?: boolean;
   version?: number;
   createdAt?: string;

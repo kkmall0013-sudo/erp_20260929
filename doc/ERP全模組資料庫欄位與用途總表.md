@@ -66,7 +66,7 @@
 | 欄位 | 用途 |
 |---|---|
 | `id` | 軟體設定識別碼（如 `APP-CFG-01`）。 |
-| `configKey` | 程式設定唯一鍵名：<br>• `APP_BRAND_NAME`：軟體品牌主名稱（如「田頭」，即時同步至頂欄與系統各處）。<br>• `APP_SUB_TITLE`：軟體副標題／產品代號（如「A1 商務應用雲」、「營造工程雲」）。<br>• `APP_VERSION`：系統版本號標記（如「v2.5.0-PRO」）。<br>• `APP_HTML_TITLE`：瀏覽器分頁標題（如「客製化營造工程 ERP 系統」）。<br>• `APP_WELCOME_BANNER`：儀表板首頁歡迎標語與公告文字。<br>• `APP_FOOTER_COPYRIGHT`：系統頁腳版權宣告字串。<br>• `APP_GLOBAL_ANNOUNCEMENT`：頂欄全域緊急公告／維護廣播跑馬燈字串。<br>• `APP_ANNOUNCEMENT_ENABLED`：全域緊急公告啟用開關（`BOOLEAN`）。<br>• `APP_ENABLED_MODULES`：全系統開放業務模組授權清單（`JSON` 陣列，控制哪些模組對全系統開放）。<br>• `APP_MAINTENANCE_MODE`：全系統維護模式／唯讀鎖定開關（`BOOLEAN`）。<br>• `APP_LOGO_MODE`：標誌顯示模式（`TEXT` 純文字 / `DEFAULT` 預設圖標 / `CUSTOM` 自訂圖示）。<br>• `APP_LOGO_URL`：自訂標誌圖片或圖示 URL（選填）。<br>• `APP_CUSTOMER_BILLING_MODE`：對外客戶請款／對帳明細表權限流程模式（`FINANCE_ONLY` 會計統一處理 / `PROJECT_FIRST_HANDOFF` 工務對客明細送審 ➔ 會計立帳決定開票 / `PROJECT_AND_FINANCE` 雙軌各自調用）。<br>• `APP_TEST_SANDBOX_PUBLIC`：開發中「測試區 (`TEST_SANDBOX`)」對全體帳號開放開關（`BOOLEAN`，預設 `'false'`；**僅限 `Superadmin` 可切換控制**。關閉時僅 `Superadmin` 本人可見；開啟時全體啟用帳號可進入唯讀測試區進行跨角色權限驗證）。 |
+| `configKey` | 程式設定唯一鍵名：<br>• `APP_BRAND_NAME`：軟體品牌主名稱（如「田頭」，即時同步至頂欄與系統各處）。<br>• `APP_SUB_TITLE`：軟體副標題／產品代號（如「A1 商務應用雲」、「營造工程雲」）。<br>• `APP_VERSION`：系統版本號標記（如「v2.5.0-PRO」）。<br>• `APP_HTML_TITLE`：瀏覽器分頁標題（如「客製化營造工程 ERP 系統」）。<br>• `APP_WELCOME_BANNER`：儀表板首頁歡迎標語與公告文字。<br>• `APP_FOOTER_COPYRIGHT`：系統頁腳版權宣告字串。<br>• `APP_GLOBAL_ANNOUNCEMENT`：頂欄全域緊急公告／維護廣播跑馬燈字串。<br>• `APP_ANNOUNCEMENT_ENABLED`：全域緊急公告啟用開關（`BOOLEAN`）。<br>• `APP_ENABLED_MODULES`：全系統開放業務模組授權清單（`JSON` 陣列，控制哪些模組對全系統開放）。<br>• `APP_MAINTENANCE_MODE`：全系統維護模式／唯讀鎖定開關（`BOOLEAN`）。<br>• `APP_LOGO_MODE`：標誌顯示模式（`TEXT` 純文字 / `DEFAULT` 預設圖標 / `CUSTOM` 自訂圖示）。<br>• `APP_LOGO_URL`：自訂標誌圖片或圖示 URL（選填）。<br>• `APP_CUSTOMER_BILLING_MODE`：對外客戶請款／對帳明細表權限流程模式（`FINANCE_ONLY` 會計統一處理 / `PROJECT_FIRST_HANDOFF` 工務對客明細送審 ➔ 會計立帳決定開票 / `PROJECT_AND_FINANCE` 雙軌各自調用）。<br>• `APP_TEST_SANDBOX_PUBLIC`：開發中「測試區 (`TEST_SANDBOX`)」對全體帳號開放開關（`BOOLEAN`，預設 `'false'`；**僅限 `Superadmin` 可切換控制**。關閉時僅 `Superadmin` 本人可見；開啟時全體啟用帳號可進入唯讀測試區進行跨角色權限驗證）。<br>• `APP_FACTORY_CLEAN_MODE`：乾淨原廠狀態鎖（`BOOLEAN`，預設 `'false'`；執行 `resetToCleanFactoryState()` 一鍵清空全部業務與使用者測試資料時自動設為 `'true'`，完整保留程式設計師系統設定 `app_configs`／`system_configs`／`Superadmin` 帳密／標準群組與編碼規則，並攔截啟動自動補種子邏輯；執行 `resetToSeedData()` 時回復為 `'false'`）。<br>• `APP_TIANTAO_1112_ENTITIES_APPLIED`：測試用公司 11-12 月營運法人單次初始化旗標（`STRING`：`'true'` 已寫入 / `'SKIPPED'` 示範種子或潔淨原廠模式不自動補寫，避免覆寫使用者後續編修或原廠重置狀態）。 |
 | `configValue` | 設定值，以純文字保存並依 `valueType` 解析。 |
 | `description` | 軟體設定項目中文用途說明。 |
 | `valueType` | 數值型別：`STRING`、`NUMBER`、`BOOLEAN`、`JSON`。 |
@@ -871,13 +871,13 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 |---|---|
 | `id` | 進貨簽收單識別碼 (UUID)。 |
 | `receiptNumber` | 進貨單號（編碼規範: `INB-YYYYMM-0001`，具備 `UNIQUE NOT NULL` 物理鐵壁）。 |
-| `companyId` | 所屬營運法人 ID。 |
+| `companyId` | **開票／歸屬營運法人 ID**：進貨時可選填已知開票公司，或維持預設 `'UNASSIGNED'`（`⏳ 尚未指定開票公司`），保留案場真實歸屬不失真；未定公司單據於所有子公司應付對帳水池皆可檢視並選入，待會計應付對帳單 `APPROVED` 且為單一買受法人時自動回寫正式 `companyId`。 |
 | `projectId` | **歸屬工區案場 ID (A 模式)**：材料送達現場即直接歸戶該專案成本，免去中心庫存倉庫與領料調撥手續。<br>• **廠內自用收斂**：若為公務車輛維修、廠務修繕、公共常備備料，固定指向單一內部成本中心 `PRJ-INTERNAL`，絕不污染專案主檔。 |
 | `projectNameSnapshot` | **案場工程或廠內資產全銜快照**：若為工程案場則儲存案場全銜（如「3310新建工程」）；若為廠內資產/修繕/備料，儲存標準全銜快照（如「廠內貨車 [358-AB]」、「廠房修繕 (屋頂翻修/地坪/水電)」、「廠內公共儲備庫存 (常備用料)」）。 |
 | `vendorId` | 合作廠商／供應商商業夥伴 ID (Vendor BP ID)。 |
 | `vendorNameSnapshot` | 廠商名稱全銜快照（如「中國鋼鐵股份有限公司」，輸入簡稱失焦自動正規化後寫入）。 |
 | `vendorTaxIdSnapshot` | 廠商統一編號快照（8 碼）。 |
-| `deliveryNoteNumber` | **廠商送貨單號／簽收單號**：現場紙本簽收單之單據號碼，供月底對帳核對憑據。<br>• **打單預設**：極速打單工作台預設**絕對留空**，絕不自動帶入流水號，由現場如實抄錄。 |
+| `deliveryNoteNumber` | **廠商送貨單號／簽收單號**：現場紙本簽收單之單據號碼，供月底對帳核對憑據。<br>• **打單預設與自動補號**：極速打單工作台與單筆彈窗預設**絕對留空**；草稿 (`DRAFT`) 允許留空，正式過帳 (`POSTED`) 時若仍未填寫紙本單號，系統自動配發 **`SYS-AUTO-YYYYMMDD-0001`** 順序編碼（介面以 `🤖 系統自編` 專屬徽章區分真實單號）。 |
 | `receivedDate` | 現場實收簽收日期 (YYYY-MM-DD)。 |
 | `receivedBy` | 現場點收人／簽收同仁姓名快照（如「王主任」）。 |
 | `totalAmount` | 進貨未稅總金額（明細小計合計，作為會計核算基準）。 |
@@ -888,9 +888,9 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 | `status` | 單據狀態：`DRAFT`（草稿抽屜暫存）、`POSTED`（已正式過帳入水池）、`VOIDED`（作廢）。 |
 | `attachmentFileId` | 現場簽收單拍照圖檔／PDF 掃描檔 ID（調用 Vault 附件庫，供會計遠端查核紙本筆跡）。 |
 | `attachmentFileName` | 現場簽收單拍照圖檔原始檔名快照。 |
-| `notes` | 進貨簽收備註（如「水泥防潮堆置工區 A 棟一樓」）。 |
+| `notes` | 進貨簽收備註（包含拆單原因／備註說明）。 |
 | `parentReceiptId`、`parentReceiptNumber` | **明細層拆單血緣欄位**：若本單由他單拆出，記錄母單 ID 與母單號（如 `INB-202612-0004`）；本單單號自動採後綴流水編碼（如 `INB-202612-0004-1`、`-2`）。 |
-| `splitGroupTag` | **極速打單預分組／拆單結算標籤**（如 `現金免票`、`甲公司帳`）；極速打單匯入或編輯填入同標籤時自動分開立單並傳承至明細拆單。 |
+| `splitGroupTag` | *(歷史相容欄位)* 舊版預分組標籤欄位保留 Schema 相容性；現行工作流已移除 UI 預設假標籤，拆單時改填寫「分拆原因／備註」與選填真實開票公司。 |
 | `isDeleted` | 軟刪除標記（預設 `0`）。 |
 | `version` | 樂觀鎖版本號（預設 `1`）。 |
 | `createdAt`、`updatedAt` | 建立及最近更新時間。 |
@@ -913,8 +913,14 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 | `unit` | 計量單位（如「包」、「m³」、「噸」、「才」、「塊」、「式」）。 |
 | `quantity` | 現場實收數量。 |
 | `unitPrice` | 約定進貨單價（最多 2 位小數）。 |
-| `lineAmount` | 行金額小計（`quantity * unitPrice`）。 |
+| `lineTotal` | 行金額小計（`quantity * unitPrice`）。 |
 | `notes` | 單列備註。 |
+| `projectId` | **【方案二】明細級歸屬案場／廠內資產 ID**：允許一張送貨單涵蓋不同案場料件，各明細獨立指向所屬案場（留空時自動回退至單頭 `InboundReceipt.projectId`）。 |
+| `projectNameSnapshot` | 明細級案場／廠內資產名稱快照。 |
+| `projectCodeSnapshot` | 明細級案場代碼／資產編號快照。 |
+| `billingOwnership` | **明細帳務歸屬（預設 `SELF`／底層相容欄）**：極速與單筆打單 UI 預設一律寫入 `SELF`（計入我方案場進貨成本與應付帳款，協力直付切帳統一由會計端 `ap_reconciliation_splits` 處理）；底層仍保留 `PARTNER_DIRECT` 相容識別供歷史紀錄讀取備查（不計入我方應付與案場 `actualCost`）。 |
+| `directPayPartnerId` | 歷史／底層協力廠商直付對象夥伴 ID（僅當相容紀錄為 `billingOwnership = 'PARTNER_DIRECT'` 時使用）。 |
+| `directPayPartnerNameSnapshot` | 協力廠商直付對象名稱快照。 |
 | `isDeleted` | 軟刪除標記。 |
 | `createdAt`、`updatedAt` | 建立及最近更新時間。 |
 
@@ -952,6 +958,7 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 | `returnedReason` | **【雙向退回閉環】** 出納退回會計重算之具體原因（例如稅額、發票、折讓或買受法人誤植）。 |
 | `returnedBy` | 執行退回操作之出納人員姓名快照。 |
 | `returnedAt` | 退回會計時間戳記。 |
+| `partnerDirectCostAdjustmentsJson` | **協力直付轉出案場成本扣減快照 (JSON)**：當 AP 對帳拆列包含 `PARTNER_DIRECT`（月底拆帳轉由協力廠商直付）且核准立帳 (`APPROVED`/`PAID`) 時，記錄已依案場比例自 `projects.actualCost` 扣除之 `{ projectId: amount }` 映射，退回/作廢/重算時據此精準還原。 |
 | `status` | 對帳單狀態五態機：`DRAFT`（會計草稿）、`RETURNED`（出納退回重算）、`APPROVED`（會計核准立帳／已送出納待放款）、`PAID`（已放款沖銷完工）、`VOIDED`（作廢並釋放進貨單回大水池）。 |
 | `reconciledBy` | 對帳會計人員姓名。 |
 | `approvedBy` | 覆核送單人員姓名。 |
@@ -962,22 +969,24 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 
 ### ApReconciliationInvoiceSplit｜應付對帳單多發票／跨法人／混合現金拆帳明細表 (`ap_reconciliation_splits`)
 
-> **架構定位（雙層拆帳機制 — 第一層總額／多發票拆帳）**：解決單次向廠商進貨需「開立多張較小金額發票（避開單張鉅額發票查稅風險）」、「跨不同法人（甲／乙公司）各別領取發票並各自以自身公司銀行戶出金（禁止法人間代墊）」或「部分未稅現金無發票 ＋ 部分開立含稅發票」之混合請款需求。會計於對帳單核對 `SUM(netAmount) === inboundTotalAmount - discountAmount`，並由系統依各列 `buyerCompanyId` 同步寫入 `fin_invoices`；出納工作台依每列 `APPROVED` 拆帳項目獨立開票／電匯／現金放款，各法人僅能操作自己權限與銀行專戶，全數 Active 拆帳列皆 `PAID` 時母對帳單始轉為 `PAID`。
+> **架構定位（雙層拆帳機制 — 第一層總額／多發票／協力直付拆帳）**：解決單次向廠商進貨需「開立多張較小金額發票（避開單張鉅額發票查稅風險）」、「跨不同法人（甲／乙公司）各別領取發票並各自以自身公司銀行戶出金（禁止法人間代墊）」、「部分未稅現金無發票 ＋ 部分開立含稅發票」或「代叫料月底對帳時拆分一部分由協力廠商直接付款 (`PARTNER_DIRECT`)」之混合請款需求。會計於對帳單核對 `SUM(netAmount) === inboundTotalAmount - discountAmount`，並由系統依各列 `buyerCompanyId` 同步寫入 `fin_invoices`（`PARTNER_DIRECT` 列強制 `hasInvoice = 0`、`taxAmount = 0`、`totalAmount = 0`，不入我方發票、不出現於出納代付與總應付統計，並按比例自對應案場 `actualCost` 扣除該直付淨額）；出納工作台依每列我方應付 `APPROVED` 拆帳項目獨立開票／電匯／現金放款，各法人僅能操作自己權限與銀行專戶，全數 Active 非直付拆帳列皆 `PAID` 時母對帳單始轉為 `PAID`。
 
 | 欄位 | 用途 |
 |---|---|
 | `id` | 拆帳明細列識別碼 (`APS-...`)。 |
 | `reconciliationId` | 所屬母應付對帳單 ID (`ap_reconciliations.id`)。 |
 | `seqIndex` | 拆帳序號（`1, 2, 3...`，出納卡片顯示 `#1`、`#2`）。 |
-| `buyerCompanyId` | 本列發票買受與實際出款法人 ID（如甲公司、乙公司）。 |
-| `hasInvoice` | 是否開立發票（`1` = 開立營業稅發票；`0` = 免用發票／現金價，稅額強制為 `0`）。 |
-| `invoiceNumber`、`invoiceDate` | 本列發票字軌號碼與發票日期（無發票留空）。 |
-| `taxType` | 計稅方式（有發票為 `TAX_EXCLUSIVE` 外加稅；現金免票為 `TAX_EXEMPT`）。 |
-| `netAmount`、`taxAmount`、`totalAmount` | 本列未稅本金、發票稅額（受容差驗證）與含稅應付實額。 |
+| `splitMode` | 拆帳模式：`INVOICE`（正常發票拆列）、`NO_INVOICE_CASH`（無發票現金價）、`PARTNER_DIRECT`（協力廠商直付轉出備查，不入我方應付）。 |
+| `buyerCompanyId` | 本列發票買受與實際出款法人 ID（如甲公司、乙公司；`PARTNER_DIRECT` 僅留歸屬識別不出款）。 |
+| `directPayPartnerId`、`directPayPartnerName` | 當 `splitMode = 'PARTNER_DIRECT'` 時紀錄直接付款之協力廠商夥伴 ID 與名稱快照。 |
+| `hasInvoice` | 是否開立發票（`1` = 開立營業稅發票；`0` = 免用發票／現金價或 `PARTNER_DIRECT`，稅額強制為 `0`）。 |
+| `invoiceNumber`、`invoiceDate` | 本列發票字軌號碼與發票日期（無發票或 `PARTNER_DIRECT` 留空）。 |
+| `taxType` | 計稅方式（有發票為 `TAX_EXCLUSIVE` 外加稅；現金免票／協力直付為 `TAX_EXEMPT`）。 |
+| `netAmount`、`taxAmount`、`totalAmount` | 本列未稅本金（參與平帳驗證）、發票稅額（`PARTNER_DIRECT` 強制 `0`）與含稅實付應付額（`PARTNER_DIRECT` 強制 `0`）。 |
 | `isBossAdvance` | 特例標記：該有發票拆帳列是否核准由老闆私帳代墊。 |
-| `status` | 該拆帳列獨立狀態（`DRAFT` / `RETURNED` / `APPROVED` / `PAID` / `VOIDED`）。 |
+| `status` | 該拆帳列獨立狀態（`DRAFT` / `RETURNED` / `APPROVED` / `PAID` / `VOIDED`；`PARTNER_DIRECT` 核准後直接免出金標為 `PAID`）。 |
 | `paymentId`、`disbursedAt` | 該拆帳列放款後綁定之付款單 ID (`fin_payment_records.id`) 與放款時間戳記。 |
-| `notes`、`createdAt`、`updatedAt` | 本列備註（如「甲公司第一張 60 萬支票」、「零星現金扣款」）及時間戳記。 |
+| `notes`、`createdAt`、`updatedAt` | 本列備註（如「甲公司第一張 60 萬支票」、「協力廠水電工程行直付轉出」）及時間戳記。 |
 
 供應商預付備料不另建 `PrepaidMaterialLedger`；採購端使用財務模組的共用 `PrepaymentLedger`，以 `partnerId`、`itemId`、`unitPrice`、`remainingQty` 及 `balanceAmount` 查詢對應預付批次。
 
@@ -997,72 +1006,73 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 
 ## 發包合約與估驗計價
 
-### Subcontract｜發包合約
+### Subcontract｜發包合約 (`subcontracts`)
 
 | 欄位 | 用途 |
 |---|---|
 | `id` | 發包合約識別碼。 |
 | `companyId` | 合約歸屬法人。 |
-| `projectId`、`vendorId` | 所屬專案及下包商 ID。 |
-| `contractNumber` | 合約編號。 |
-| `contractTitle` | 合約標題。 |
-| `contractType` | 總價或單價合約型態。 |
-| `isTaxExclusive` | 是否外加稅／有發票。 |
-| `isIntercompany` | 是否集團內部交易。 |
-| `originalAmount` | 核准後封存的原始合約金額。 |
-| `contractCeilingAmount` | 依核准變更單加減後的合約請款天花板。 |
-| `retentionMethod` | 保留款模式。 |
-| `retentionRate`、`retentionCapAmount` | 保留款比例及累計上限。 |
-| 預付／保留款餘額 | 由共用 `PrepaymentLedger`、`RetentionLedger` 彙總，不在合約重複保存。 |
-| `status` | 草稿、生效、完成或終止狀態。 |
-| `createdAt`、`updatedAt` | 建立及最近更新時間。 |
+| `projectId`、`subcontractorId` | 所屬專案及下包商 ID（含 `projectName`、`subcontractorName` 快照）。 |
+| `contractCode` | 合約編號（`SC` 自動跳號，具 `UNIQUE NOT NULL` 約束）。 |
+| `contractName` | 合約名稱。 |
+| `contractType` | 合約計價方式：`LUMP_SUM`（總價承攬）或 `UNIT_PRICE`（單價實作實算）。 |
+| `isTaxExclusive` | 是否開立 5% 營業稅發票 (`1`)；為 `0` 時代表免稅工班（估驗稅額強制鎖定 `0`）。 |
+| `originalAmount` | 簽約原始總金額（啟用後封印唯讀，增減一律經變更單處理）。 |
+| `totalAmount` | 目前合約天花板總額 (`originalAmount + 已核准加項 - 已核准追減`)。 |
+| `retentionMethod` | 保留款扣留模式（`MANUAL` 手動 / `PER_PERIOD` 按期比例試算 / `NONE` 無保留款）。 |
+| `retentionRate` | 保留款扣留參考百分比（預設 `10`）。 |
+| `prepaidAmount`、`prepaidRemaining` | 合約期初預付款總額與尚未沖抵之預付款餘額。 |
+| `startDate`、`endDate`、`notes` | 工期起訖日與備註條款。 |
+| `status` | 合約狀態：`ACTIVE`（生效執行中）、`CLOSED`（最後一期過帳自動結案）、`TERMINATED`（終止）。 |
+| `isDeleted`、`createdAt`、`updatedAt` | 軟刪除旗標與建立／最近更新時間。 |
 
-### ChangeOrder｜發包變更單
+### SubcontractChangeOrder｜發包追加減變更單 (`subcontract_change_orders`)
 
 | 欄位 | 用途 |
 |---|---|
 | `id` | 變更單識別碼。 |
 | `subcontractId` | 所屬發包合約 ID。 |
-| `coNumber` | 變更單號。 |
-| `itemType` | 加項或減項；減項以正數記錄。 |
-| `amount` | 變更金額。 |
-| `reason` | 變更原因。 |
-| `status` | 待核准、核准或退回等簽核狀態。 |
-| `createdAt` | 建立時間。 |
+| `coNumber` | 變更單號（`CO` 自動跳號）。 |
+| `itemType` | `NORMAL`（追加工程）或 `DEDUCTION`（追減扣項；一律以正數儲存並套用粉紅 UI）。 |
+| `amount` | 變更金額（恆為正數）。 |
+| `reason` | 變更設計或現場追加減原因說明。 |
+| `status` | 簽核狀態：`PENDING`（待審核，戰情列為風險提示）、`APPROVED`（核准並即時重算合約天花板與案場承諾成本）、`REJECTED`（駁回）。 |
+| `createdBy`、`createdAt`、`approvedAt`、`isDeleted` | 建單人、建檔日期、核准日期與軟刪除旗標。 |
 
-### ProgressBilling｜下包估驗單
+### Valuation｜下包估驗計價單 (`valuations`)
 
 | 欄位 | 用途 |
 |---|---|
 | `id` | 估驗單識別碼。 |
-| `subcontractId` | 所屬發包合約 ID。 |
-| `companyId` | 本期 AP／發票歸戶法人；與所勾稽 Invoice 的 `taxReportingCompanyId` 一致。 |
-| `billingPeriod` | 本期估驗日期／期別。 |
-| `billingCount` | 估驗期數序號。 |
-| `isFinalPeriod` | 是否最後一期；最後期須結清合約餘額。 |
-| `isTaxExclusive` | 本期是否外加稅。 |
-| `taxAmount` | 本期稅額；免稅情境為零。 |
-| `cumulativeAmount` | 本期結算後累計請款額。 |
-| `previousAmount` | 本期前歷次請款累計額。 |
-| `periodAmount` | 本期實際請款額。 |
-| `prepaymentAppliedAmount` | 本期沖抵預付款。 |
-| `retentionDeductionAmount` | 本期扣留保留款。 |
-| `payableAmount` | 扣除預付及保留款後的應付金額。 |
-| `overrideReason` | 超過合約天花板等特批原因。 |
-| `status` | 草稿、待核准、待特批、核准或已付款等狀態。 |
-| `createdAt`、`updatedAt` | 建立及最近更新時間。 |
+| `valuationNumber` | 估驗單號（`VL` 自動跳號，具 `UNIQUE NOT NULL` 約束）。 |
+| `subcontractId`、`projectId`、`subcontractorId`、`companyId` | 所屬分包合約、案場、下包商與應付歸屬法人。 |
+| `periodIndex`、`periodName`、`billingPeriod` | 估驗期數序號、期別摘要名稱、歸屬帳期 (`YYYY-MM`)。 |
+| `previousCumulativeAmount`、`cumulativeProgressPct` | 本期前歷次累計毛額快照與本次累計進度百分比。 |
+| `grossAmount` | 本期請款毛額（`isFinalPeriod = 1` 時強制鎖定合約尚未請領餘額）。 |
+| `retentionDeductionAmount` | 本期扣留保留款金額。 |
+| `prepaidDeductionAmount` | 本期預付款沖抵金額（上限為合約 `prepaidRemaining`）。 |
+| `otherDeductionAmount` | 本期粉紅扣款／罰款扣減總額（資料庫存正數）。 |
+| `netPayableAmount` | 扣減後未稅計稅基準 (`gross - retention - prepaid - otherDeduction`)。 |
+| `isTaxExclusive`、`taxRate`、`taxAmount` | 本期是否外加營業稅、稅率（預設 `0.05`；免稅鎖 `0`）與計算稅額。 |
+| `totalAmount` | 本期實付含稅總額 (`netPayableAmount + taxAmount`)。 |
+| `isFinalPeriod` | 最後一期結案硬鎖閘門 (`1` 時強制結清合約餘額並於過帳後結案合約)。 |
+| `overrideReason` | 超越合約天花板之特簽核准理由（或作廢原因紀錄）。 |
+| `apId`、`reconciliationId`、`approvedBy` | 過帳拋轉生成之 `accounts_payable` ID、`ap_reconciliations` ID 與核准主管快照。 |
+| `status` | 狀態機：`DRAFT`、`SUBMITTED`、`PENDING_OVERRIDE`（超額待特簽）、`APPROVED`、`POSTED`（已過帳入 AP）、`VOIDED`。 |
+| `counterpartyNameSnapshot`、`projectNameSnapshot` | 過帳／鎖定實體名稱快照。 |
+| `isDeleted`、`version`、`createdAt`、`updatedAt` | 軟刪除旗標、樂觀鎖版次與時間戳。 |
 
-### ProgressBillingItem｜下包估驗明細
+### ValuationItem｜下包估驗工項明細 (`valuation_items`)
 
 | 欄位 | 用途 |
 |---|---|
 | `id` | 明細識別碼。 |
-| `progressBillingId` | 所屬估驗單 ID。 |
-| `itemName` | 工項名稱。 |
-| `itemType` | 加項或減項；減項以正數存放並視覺標示。 |
-| `itemCategory` | 材料、人工或總價分類。 |
-| `lineAmount` | 本列估驗金額。 |
-| `isPrepaidDeduction` | 原模組標記欄位；預付款扣抵金額與批次來源以 `PrepaymentLedger` 為準。 |
+| `valuationId` | 所屬估驗單 ID。 |
+| `itemType` | `NORMAL`（施工計價工項）或 `DEDUCTION`（粉紅扣款減項；一律以正數儲存）。 |
+| `itemName`、`unit` | 工項／扣款項目說明與計量單位。 |
+| `contractQuantity`、`contractUnitPrice`、`previousQty`、`currentQty` | 合約數量／單價、前期累計量與本期估驗數量。 |
+| `currentAmount` | 本列估驗或扣款金額（恆存正數）。 |
+| `remark` | 明細備註說明。 |
 
 ## 財務會計與金流
 

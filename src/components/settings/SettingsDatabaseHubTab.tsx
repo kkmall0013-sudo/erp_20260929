@@ -7,12 +7,14 @@ import {
   Layers,
   Archive,
   CheckCircle2,
-  Download
+  Download,
+  Trash2
 } from 'lucide-react';
 import { AnnualArchiveSnapshot } from '../../types/erp';
 import {
   createAnnualArchiveSnapshot,
-  resetToSeedData
+  resetToSeedData,
+  resetToCleanFactoryState
 } from '../../db/sqlite';
 import {
   downloadSqlDumpFile,
@@ -33,6 +35,7 @@ export interface SettingsDatabaseHubTabProps {
   onQuickBackupSql?: () => void;
   onQuickBackupSqlite?: () => void;
   onResetDatabase?: () => void;
+  onCleanFactoryReset?: (operatorName?: string) => void;
 }
 
 export const SettingsDatabaseHubTab: React.FC<SettingsDatabaseHubTabProps> = ({
@@ -46,11 +49,13 @@ export const SettingsDatabaseHubTab: React.FC<SettingsDatabaseHubTabProps> = ({
   onOpenDatabaseCenter,
   onQuickBackupSql,
   onQuickBackupSqlite,
-  onResetDatabase
+  onResetDatabase,
+  onCleanFactoryReset
 }) => {
   const [newArchiveYear, setNewArchiveYear] = useState<number>(new Date().getFullYear());
   const [isArchiving, setIsArchiving] = useState<boolean>(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState<boolean>(false);
+  const [confirmCleanFactoryOpen, setConfirmCleanFactoryOpen] = useState<boolean>(false);
 
   const handleDownloadSql = () => {
     if (onQuickBackupSql) {
@@ -90,6 +95,18 @@ export const SettingsDatabaseHubTab: React.FC<SettingsDatabaseHubTabProps> = ({
     setConfirmResetOpen(false);
     resetToSeedData();
     triggerToast('✅ 資料庫已成功重設為初始標準測試種子狀態！');
+    onReloadData();
+    onDataChanged();
+  };
+
+  const handleConfirmCleanFactory = () => {
+    setConfirmCleanFactoryOpen(false);
+    if (onCleanFactoryReset) {
+      onCleanFactoryReset(operatorName);
+    } else {
+      resetToCleanFactoryState(operatorName);
+      triggerToast('🧹 已清空全部使用者資料庫資料並恢復乾淨原廠狀態，程式設計師系統設定已完整保留！');
+    }
     onReloadData();
     onDataChanged();
   };
@@ -145,7 +162,7 @@ export const SettingsDatabaseHubTab: React.FC<SettingsDatabaseHubTabProps> = ({
           系統支援全庫鏡像 (.sqlite / .sql)、時段過濾模組化備份還原、以及 2010～2026 歷年工程完工唯讀封存清冊，保障公司數十年營運資料資安。
         </p>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           <button
             type="button"
             onClick={
@@ -194,15 +211,30 @@ export const SettingsDatabaseHubTab: React.FC<SettingsDatabaseHubTabProps> = ({
 
           <button
             type="button"
+            onClick={() => setConfirmCleanFactoryOpen(true)}
+            className="p-3 rounded-lg bg-rose-950/75 hover:bg-rose-900/90 text-rose-100 text-left text-xs font-bold flex flex-col justify-between transition-colors cursor-pointer border border-rose-700/70 shadow-xs"
+          >
+            <div className="flex items-center justify-between mb-2">
+              <Trash2 className="w-4 h-4 text-rose-300" />
+              <span className="text-[9px] bg-rose-500/30 text-rose-100 px-1 py-0.2 rounded font-mono">保留系統設定</span>
+            </div>
+            <div>
+              <div>清空業務資料 · 恢復乾淨原廠</div>
+              <div className="text-[10px] text-rose-200/80 font-normal mt-0.5">刪除全部使用者資料，不重灌測試種子</div>
+            </div>
+          </button>
+
+          <button
+            type="button"
             onClick={handleRequestReset}
-            className="p-3 rounded-lg bg-rose-950/60 hover:bg-rose-900/80 text-rose-200 text-left text-xs font-bold flex flex-col justify-between transition-colors cursor-pointer border border-rose-900/60"
+            className="p-3 rounded-lg bg-amber-950/50 hover:bg-amber-900/70 text-amber-200 text-left text-xs font-bold flex flex-col justify-between transition-colors cursor-pointer border border-amber-800/60"
           >
             <div className="mb-2">
-              <RotateCcw className="w-4 h-4 text-rose-400" />
+              <RotateCcw className="w-4 h-4 text-amber-400" />
             </div>
             <div>
               <div>重設出廠預設種子</div>
-              <div className="text-[10px] text-rose-300 font-normal mt-0.5">重灌初始業務範例</div>
+              <div className="text-[10px] text-amber-300/80 font-normal mt-0.5">重灌初始業務範例 (測試用)</div>
             </div>
           </button>
         </div>
@@ -216,6 +248,7 @@ export const SettingsDatabaseHubTab: React.FC<SettingsDatabaseHubTabProps> = ({
         onReloadLocal={onReloadData}
         showToast={triggerToast}
         onResetSeedOverride={onResetDatabase}
+        onCleanFactoryOverride={() => setConfirmCleanFactoryOpen(true)}
         onDownloadBackupOverride={onQuickBackupSqlite}
       />
 
@@ -344,12 +377,28 @@ export const SettingsDatabaseHubTab: React.FC<SettingsDatabaseHubTabProps> = ({
         </div>
       </div>
 
+      {/* 清空業務資料恢復乾淨原廠確認彈窗 */}
+      <ConfirmDialogModal
+        isOpen={confirmCleanFactoryOpen}
+        title="清空全部業務資料 · 恢復乾淨原廠確認"
+        variant="danger"
+        message={
+          <>
+            將永久清除所有<strong>使用者與測試業務資料</strong>（公司法人、銀行專戶、工程案場、商業夥伴、報價、進貨、廠內資產、估驗請款、收支傳票發票、非核心測試帳號與暫存草稿），並進入乾淨原廠模式防止範例種子自動注入。
+          </>
+        }
+        extraNotice="✅ 完整保留系統中樞內程式設計師設定：軟體程式設定 (app_configs)、系統法規參數架構 (system_configs)、Superadmin 最高架構師帳密、標準群組權限範本、單據編碼規則及郵遞區號標準庫。"
+        confirmText="確認清空並恢復原廠"
+        onConfirm={handleConfirmCleanFactory}
+        onCancel={() => setConfirmCleanFactoryOpen(false)}
+      />
+
       {/* 重置種子庫二次確認彈窗 */}
       <ConfirmDialogModal
         isOpen={confirmResetOpen}
         title="重置出廠預設種子確認"
-        variant="danger"
-        message="確定要將資料庫重置為標準營造工程初始種子狀態嗎？目前未備份之測試與異動資料將會被覆蓋！"
+        variant="warning"
+        message="確定要將資料庫重置為標準營造工程初始範例種子狀態嗎？目前未備份之測試與異動資料將會被覆蓋！"
         confirmText="確認重置"
         onConfirm={handleConfirmResetSeed}
         onCancel={() => setConfirmResetOpen(false)}

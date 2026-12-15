@@ -1,10 +1,12 @@
 import type { Database } from 'sql.js';
+import { isFactoryCleanMode, saveDatabaseSnapshot } from './dbContext';
 import { DEFAULT_BUILDING_CATEGORY_TREE } from './dbConstants';
 import { ensureCompanyExtendedColumns } from './schemaCore';
 import { initializeTables } from './schemaOperations';
 import { ensureUsersAndFinanceIntegrity } from './dbIntegrityUsersAndFinance';
 import { ensurePostalCatalogSeeded, syncPostalCatalogToUtility } from '../repositories/postalCatalogRepository';
 import { reseedDocumentSequences } from '../repositories/sequenceRepository';
+import { ensureTiantao1112EntitiesInitialized } from './tiantaoEntitiesPreset';
 
 // 平滑資料庫完整性修復器 (保證現有快照升級時表結構與種子資料齊全)
 export function ensureDatabaseIntegrity(db: Database): void {
@@ -52,17 +54,29 @@ export function ensureDatabaseIntegrity(db: Database): void {
         quantity REAL DEFAULT 1,
         unitPrice REAL DEFAULT 0,
         lineTotal REAL DEFAULT 0,
-        notes TEXT
+        notes TEXT,
+        projectId TEXT,
+        projectNameSnapshot TEXT,
+        projectCodeSnapshot TEXT,
+        billingOwnership TEXT DEFAULT 'SELF',
+        directPayPartnerId TEXT,
+        directPayPartnerNameSnapshot TEXT
       );
     `);
   } catch (_) {}
 
-  // 🛡️ 保證現有快照平滑升級 inbound_receipts 擁有 projectCodeSnapshot、orderNumber 與拆單欄位
+  // 🛡️ 保證現有快照平滑升級 inbound_receipts 與 inbound_receipt_items 擁有最新欄位
   try { db.run(`ALTER TABLE inbound_receipts ADD COLUMN projectCodeSnapshot TEXT;`); } catch (e) {}
   try { db.run(`ALTER TABLE inbound_receipts ADD COLUMN orderNumber TEXT;`); } catch (e) {}
   try { db.run(`ALTER TABLE inbound_receipts ADD COLUMN parentReceiptId TEXT;`); } catch (e) {}
   try { db.run(`ALTER TABLE inbound_receipts ADD COLUMN parentReceiptNumber TEXT;`); } catch (e) {}
   try { db.run(`ALTER TABLE inbound_receipts ADD COLUMN splitGroupTag TEXT;`); } catch (e) {}
+  try { db.run(`ALTER TABLE inbound_receipt_items ADD COLUMN projectId TEXT;`); } catch (e) {}
+  try { db.run(`ALTER TABLE inbound_receipt_items ADD COLUMN projectNameSnapshot TEXT;`); } catch (e) {}
+  try { db.run(`ALTER TABLE inbound_receipt_items ADD COLUMN projectCodeSnapshot TEXT;`); } catch (e) {}
+  try { db.run(`ALTER TABLE inbound_receipt_items ADD COLUMN billingOwnership TEXT DEFAULT 'SELF';`); } catch (e) {}
+  try { db.run(`ALTER TABLE inbound_receipt_items ADD COLUMN directPayPartnerId TEXT;`); } catch (e) {}
+  try { db.run(`ALTER TABLE inbound_receipt_items ADD COLUMN directPayPartnerNameSnapshot TEXT;`); } catch (e) {}
 
   initializeTables(db);
 
@@ -211,12 +225,14 @@ export function ensureDatabaseIntegrity(db: Database): void {
       );
     `);
 
-    const schedCount = db.exec(`SELECT count(*) FROM regulatory_schedules;`);
-    if (!schedCount.length || !schedCount[0].values.length || Number(schedCount[0].values[0][0]) === 0) {
-      db.run(`
-        INSERT INTO regulatory_schedules (id, configKey, configLabel, scheduledValue, effectiveDate, status, createdBy, createdAt, notes)
-        VALUES ('SCHED-01', 'MINIMUM_WAGE', '法定最低月薪基本工資', '29500', '2027-01-01 00:00:00', 'SCHEDULED', '系統預排', '2026-01-01 00:00:00', '2027/01/01 法定最低基本工資調整預排 (由 28,590 調升至 29,500 元)');
-      `);
+    if (!isFactoryCleanMode(db)) {
+      const schedCount = db.exec(`SELECT count(*) FROM regulatory_schedules;`);
+      if (!schedCount.length || !schedCount[0].values.length || Number(schedCount[0].values[0][0]) === 0) {
+        db.run(`
+          INSERT INTO regulatory_schedules (id, configKey, configLabel, scheduledValue, effectiveDate, status, createdBy, createdAt, notes)
+          VALUES ('SCHED-01', 'MINIMUM_WAGE', '法定最低月薪基本工資', '29500', '2027-01-01 00:00:00', 'SCHEDULED', '系統預排', '2026-01-01 00:00:00', '2027/01/01 法定最低基本工資調整預排 (由 28,590 調升至 29,500 元)');
+        `);
+      }
     }
   } catch (e) {}
 
@@ -472,85 +488,163 @@ export function ensureDatabaseIntegrity(db: Database): void {
     }
   } catch (e) {}
 
-  try {
-    const bpCount = db.exec(`SELECT count(*) FROM project_budget_partners;`);
-    if (!bpCount.length || Number(bpCount[0].values[0][0]) === 0) {
-      db.run(`
-        INSERT INTO project_budget_partners (id, projectId, partnerId, partnerName, workScope, estimatedAmount, notes, createdAt, updatedAt)
-        VALUES
-          ('PBP-01', 'PRJ-01', 'BP-01', '宏國實業有限公司', '鋼構加工與主構件供料', 3000000, '主結構柱樑鋼構與吊裝 (甲廠商)', '2026-01-01', '2026-01-01'),
-          ('PBP-02', 'PRJ-01', 'BP-04', '台灣水泥預拌股份有限公司', '預拌混凝土 (4000psi/5000psi)', 500000, '基礎筏基與各層灌漿供料 (乙廠商)', '2026-01-01', '2026-01-01'),
-          ('PBP-03', 'PRJ-01', 'BP-07', '宏聯結構工程拆圖顧問有限公司', '施工大樣圖與構件拆圖', 800000, '施工製造詳圖繪製送審 (丙廠商)', '2026-01-01', '2026-01-01'),
-          ('PBP-04', 'PRJ-02', 'BP-08', '大有營建工程施工拆圖事務所有限公司', '無塵室結構拆圖', 650000, '特殊管線穿樑檢討', '2026-01-01', '2026-01-01');
-      `);
-    }
-  } catch (e) {}
+  const cleanMode = isFactoryCleanMode(db);
 
-  try {
-    const bp07Check = db.exec(`SELECT count(*) FROM business_partners WHERE id = 'BP-07';`);
-    if (!bp07Check.length || Number(bp07Check[0].values[0][0]) === 0) {
-      db.run(`
-        INSERT INTO business_partners (id, bpCode, name, taxId, entityType, type, isCustomer, isVendor, serviceCategoryMain, serviceCategorySub, ownerIdNumber, representative, contactPerson, phone, email, address, bankName, bankCode, bankAccount, bankAccountName, bankFeePayer, hasInvoice, paymentTermsDays, isHighRisk, currentScore, status, companyId, isDeleted, version, createdAt, updatedAt)
-        VALUES ('BP-07', 'SUB-003', '宏聯結構工程拆圖顧問有限公司', '54321678', 'CORPORATION', 'SUBCONTRACTOR', 0, 1, '專業技術顧問與測量設計', '拆圖廠商 / 施工大樣圖拆圖', 'G123456789', '黃宏達 技師', '黃宏達', '02-2345-6789', 'detail@honglian.com.tw', '台北市中山區南京東路三段28號', '台北富邦銀行', '012', '012001998877', '宏聯結構工程拆圖顧問有限公司', 'COMPANY', 1, 30, 0, 95, 'ACTIVE', 'COMP-01', 0, 1, '2026-01-01', '2026-01-01')
-        ON CONFLICT(id) DO NOTHING;
-      `);
-    }
-    const bp08Check = db.exec(`SELECT count(*) FROM business_partners WHERE id = 'BP-08';`);
-    if (!bp08Check.length || Number(bp08Check[0].values[0][0]) === 0) {
-      db.run(`
-        INSERT INTO business_partners (id, bpCode, name, taxId, entityType, type, isCustomer, isVendor, serviceCategoryMain, serviceCategorySub, ownerIdNumber, representative, contactPerson, phone, email, address, bankName, bankCode, bankAccount, bankAccountName, bankFeePayer, hasInvoice, paymentTermsDays, isHighRisk, currentScore, status, companyId, isDeleted, version, createdAt, updatedAt)
-        VALUES ('BP-08', 'SUB-004', '大有營建工程施工拆圖事務所有限公司', '67891234', 'CORPORATION', 'SUBCONTRACTOR', 0, 1, '專業技術顧問與測量設計', '拆圖廠商 / 施工大樣圖拆圖', 'H123456789', '林大有 技師', '林大有', '02-8765-4321', 'cad@dayou-draw.com.tw', '新北市板橋區文化路二段100號', '國泰世華銀行', '013', '013009988112', '大有營建工程施工拆圖事務所有限公司', 'COMPANY', 1, 30, 0, 93, 'ACTIVE', 'COMP-01', 0, 1, '2026-01-01', '2026-01-01')
-        ON CONFLICT(id) DO NOTHING;
-      `);
-    }
-    const bp09Check = db.exec(`SELECT count(*) FROM business_partners WHERE id = 'BP-09';`);
-    if (!bp09Check.length || Number(bp09Check[0].values[0][0]) === 0) {
-      db.run(`
-        INSERT INTO business_partners (id, bpCode, name, taxId, entityType, type, isCustomer, isVendor, serviceCategoryMain, serviceCategorySub, ownerIdNumber, representative, contactPerson, phone, email, address, bankName, bankCode, bankAccount, bankAccountName, bankFeePayer, hasInvoice, paymentTermsDays, isHighRisk, currentScore, status, companyId, isDeleted, version, createdAt, updatedAt)
-        VALUES ('BP-09', 'SUB-005', '誠業結構技師事務所 (拆圖部)', '43218765', 'CORPORATION', 'SUBCONTRACTOR', 0, 1, '專業技術顧問與測量設計', '拆圖廠商 / 建築結構大樣拆圖', 'A129876543', '陳誠業 技師', '陳誠業', '02-2700-1122', 'chen@chengye-str.com.tw', '台北市大安區信義路四段88號', '玉山商業銀行', '808', '808001122334', '誠業結構技師事務所', 'COMPANY', 1, 30, 0, 94, 'ACTIVE', 'COMP-01', 0, 1, '2026-01-01', '2026-01-01')
-        ON CONFLICT(id) DO NOTHING;
-      `);
-    }
-  } catch (e) {}
+  if (!cleanMode) {
+    try {
+      const bpCount = db.exec(`SELECT count(*) FROM project_budget_partners;`);
+      if (!bpCount.length || Number(bpCount[0].values[0][0]) === 0) {
+        db.run(`
+          INSERT INTO project_budget_partners (id, projectId, partnerId, partnerName, workScope, estimatedAmount, notes, createdAt, updatedAt)
+          VALUES
+            ('PBP-01', 'PRJ-01', 'BP-01', '宏國實業有限公司', '鋼構加工與主構件供料', 3000000, '主結構柱樑鋼構與吊裝 (甲廠商)', '2026-01-01', '2026-01-01'),
+            ('PBP-02', 'PRJ-01', 'BP-04', '台灣水泥預拌股份有限公司', '預拌混凝土 (4000psi/5000psi)', 500000, '基礎筏基與各層灌漿供料 (乙廠商)', '2026-01-01', '2026-01-01'),
+            ('PBP-03', 'PRJ-01', 'BP-07', '宏聯結構工程拆圖顧問有限公司', '施工大樣圖與構件拆圖', 800000, '施工製造詳圖繪製送審 (丙廠商)', '2026-01-01', '2026-01-01'),
+            ('PBP-04', 'PRJ-02', 'BP-08', '大有營建工程施工拆圖事務所有限公司', '無塵室結構拆圖', 650000, '特殊管線穿樑檢討', '2026-01-01', '2026-01-01');
+        `);
+      }
+    } catch (e) {}
 
-  try {
-    const accCountRes = db.exec(`SELECT count(*) FROM bp_bank_accounts;`);
-    if (Number(accCountRes[0]?.values[0]?.[0] || 0) === 0) {
-      const bpRows = db.exec(`SELECT id, name, contactPerson, phone, email, address, bankName, bankCode, bankAccount FROM business_partners WHERE isDeleted = 0;`);
-      if (bpRows.length && bpRows[0].values.length) {
-        for (const r of bpRows[0].values) {
-          const bpId = String(r[0]);
-          const bpName = String(r[1]);
-          const cPerson = String(r[2] || '');
-          const cPhone = String(r[3] || '');
-          const cEmail = String(r[4] || '');
-          const addr = String(r[5] || '');
-          const bName = String(r[6] || '');
-          const bCode = String(r[7] || '');
-          const bAcc = String(r[8] || '');
+    try {
+      const bp07Check = db.exec(`SELECT count(*) FROM business_partners WHERE id = 'BP-07';`);
+      if (!bp07Check.length || Number(bp07Check[0].values[0][0]) === 0) {
+        db.run(`
+          INSERT INTO business_partners (id, bpCode, name, taxId, entityType, type, isCustomer, isVendor, serviceCategoryMain, serviceCategorySub, ownerIdNumber, representative, contactPerson, phone, email, address, bankName, bankCode, bankAccount, bankAccountName, bankFeePayer, hasInvoice, paymentTermsDays, isHighRisk, currentScore, status, companyId, isDeleted, version, createdAt, updatedAt)
+          VALUES ('BP-07', 'SUB-003', '宏聯結構工程拆圖顧問有限公司', '54321678', 'CORPORATION', 'SUBCONTRACTOR', 0, 1, '專業技術顧問與測量設計', '拆圖廠商 / 施工大樣圖拆圖', 'G123456789', '黃宏達 技師', '黃宏達', '02-2345-6789', 'detail@honglian.com.tw', '台北市中山區南京東路三段28號', '台北富邦銀行', '012', '012001998877', '宏聯結構工程拆圖顧問有限公司', 'COMPANY', 1, 30, 0, 95, 'ACTIVE', 'COMP-01', 0, 1, '2026-01-01', '2026-01-01')
+          ON CONFLICT(id) DO NOTHING;
+        `);
+      }
+      const bp08Check = db.exec(`SELECT count(*) FROM business_partners WHERE id = 'BP-08';`);
+      if (!bp08Check.length || Number(bp08Check[0].values[0][0]) === 0) {
+        db.run(`
+          INSERT INTO business_partners (id, bpCode, name, taxId, entityType, type, isCustomer, isVendor, serviceCategoryMain, serviceCategorySub, ownerIdNumber, representative, contactPerson, phone, email, address, bankName, bankCode, bankAccount, bankAccountName, bankFeePayer, hasInvoice, paymentTermsDays, isHighRisk, currentScore, status, companyId, isDeleted, version, createdAt, updatedAt)
+          VALUES ('BP-08', 'SUB-004', '大有營建工程施工拆圖事務所有限公司', '67891234', 'CORPORATION', 'SUBCONTRACTOR', 0, 1, '專業技術顧問與測量設計', '拆圖廠商 / 施工大樣圖拆圖', 'H123456789', '林大有 技師', '林大有', '02-8765-4321', 'cad@dayou-draw.com.tw', '新北市板橋區文化路二段100號', '國泰世華銀行', '013', '013009988112', '大有營建工程施工拆圖事務所有限公司', 'COMPANY', 1, 30, 0, 93, 'ACTIVE', 'COMP-01', 0, 1, '2026-01-01', '2026-01-01')
+          ON CONFLICT(id) DO NOTHING;
+        `);
+      }
+      const bp09Check = db.exec(`SELECT count(*) FROM business_partners WHERE id = 'BP-09';`);
+      if (!bp09Check.length || Number(bp09Check[0].values[0][0]) === 0) {
+        db.run(`
+          INSERT INTO business_partners (id, bpCode, name, taxId, entityType, type, isCustomer, isVendor, serviceCategoryMain, serviceCategorySub, ownerIdNumber, representative, contactPerson, phone, email, address, bankName, bankCode, bankAccount, bankAccountName, bankFeePayer, hasInvoice, paymentTermsDays, isHighRisk, currentScore, status, companyId, isDeleted, version, createdAt, updatedAt)
+          VALUES ('BP-09', 'SUB-005', '誠業結構技師事務所 (拆圖部)', '43218765', 'CORPORATION', 'SUBCONTRACTOR', 0, 1, '專業技術顧問與測量設計', '拆圖廠商 / 建築結構大樣拆圖', 'A129876543', '陳誠業 技師', '陳誠業', '02-2700-1122', 'chen@chengye-str.com.tw', '台北市大安區信義路四段88號', '玉山商業銀行', '808', '808001122334', '誠業結構技師事務所', 'COMPANY', 1, 30, 0, 94, 'ACTIVE', 'COMP-01', 0, 1, '2026-01-01', '2026-01-01')
+          ON CONFLICT(id) DO NOTHING;
+        `);
+      }
+    } catch (e) {}
 
-          if (addr) {
-            db.run(`INSERT INTO partner_addresses (id, partnerId, addressType, label, fullAddress, isDeleted) VALUES ('PADDR-${bpId}', '${bpId}', 'COMMUNICATION', '主要通訊地址', '${addr.replace(/'/g, "''")}', 0);`);
-          }
-          if (cPerson) {
-            db.run(`INSERT INTO partner_contacts (id, partnerId, contactType, name, title, phone, mobile, extension, email, notes, isDeleted) VALUES ('PCON-${bpId}', '${bpId}', 'PRIMARY', '${cPerson.replace(/'/g, "''")}', '業務窗口', '${cPhone.replace(/'/g, "''")}', '${cPhone.replace(/'/g, "''")}', '', '${cEmail.replace(/'/g, "''")}', '', 0);`);
-          }
-          if (bAcc) {
-            db.run(`INSERT INTO bp_bank_accounts (id, bpId, bankCode, bankName, branchCode, branchName, accountNumber, accountName, isPrimary, isDeleted) VALUES ('BACC-${bpId}', '${bpId}', '${bCode}', '${bName.replace(/'/g, "''")}', '', '', '${bAcc.replace(/'/g, "''")}', '${bpName.replace(/'/g, "''")}', 1, 0);`);
+    try {
+      const accCountRes = db.exec(`SELECT count(*) FROM bp_bank_accounts;`);
+      if (Number(accCountRes[0]?.values[0]?.[0] || 0) === 0) {
+        const bpRows = db.exec(`SELECT id, name, contactPerson, phone, email, address, bankName, bankCode, bankAccount FROM business_partners WHERE isDeleted = 0;`);
+        if (bpRows.length && bpRows[0].values.length) {
+          for (const r of bpRows[0].values) {
+            const bpId = String(r[0]);
+            const bpName = String(r[1]);
+            const cPerson = String(r[2] || '');
+            const cPhone = String(r[3] || '');
+            const cEmail = String(r[4] || '');
+            const addr = String(r[5] || '');
+            const bName = String(r[6] || '');
+            const bCode = String(r[7] || '');
+            const bAcc = String(r[8] || '');
+
+            if (addr) {
+              db.run(`INSERT INTO partner_addresses (id, partnerId, addressType, label, fullAddress, isDeleted) VALUES ('PADDR-${bpId}', '${bpId}', 'COMMUNICATION', '主要通訊地址', '${addr.replace(/'/g, "''")}', 0);`);
+            }
+            if (cPerson) {
+              db.run(`INSERT INTO partner_contacts (id, partnerId, contactType, name, title, phone, mobile, extension, email, notes, isDeleted) VALUES ('PCON-${bpId}', '${bpId}', 'PRIMARY', '${cPerson.replace(/'/g, "''")}', '業務窗口', '${cPhone.replace(/'/g, "''")}', '${cPhone.replace(/'/g, "''")}', '', '${cEmail.replace(/'/g, "''")}', '', 0);`);
+            }
+            if (bAcc) {
+              db.run(`INSERT INTO bp_bank_accounts (id, bpId, bankCode, bankName, branchCode, branchName, accountNumber, accountName, isPrimary, isDeleted) VALUES ('BACC-${bpId}', '${bpId}', '${bCode}', '${bName.replace(/'/g, "''")}', '', '', '${bAcc.replace(/'/g, "''")}', '${bpName.replace(/'/g, "''")}', 1, 0);`);
+            }
           }
         }
       }
-    }
-  } catch (e) {}
-
-  ensureUsersAndFinanceIntegrity(db);
+    } catch (e) {}
+  }
 
   // 確保企業實體擁有歷史地址留存與完整地址擴充欄位
   ensureCompanyExtendedColumns(db);
 
+  // 依據 11-12 月公司資料單次建立田頭營運法人（僅於未套用旗標且資料庫淨空時執行）
+  ensureTiantao1112EntitiesInitialized(db);
+
+  ensureUsersAndFinanceIntegrity(db);
+
   // 確保郵局牆上表微型資料庫已初始化並同步至共用地址工具
   ensurePostalCatalogSeeded(db);
   syncPostalCatalogToUtility(db);
+
+  // 補齊 Phase 6 分包追加減變更單預設種子
+  if (!cleanMode) {
+    try {
+      const coCheck = db.exec(`SELECT count(*) FROM subcontract_change_orders;`);
+      const subCheck = db.exec(`SELECT count(*) FROM subcontracts WHERE id = 'SUB-CTR-01';`);
+      if (
+        (!coCheck.length || Number(coCheck[0].values[0][0]) === 0) &&
+        subCheck.length &&
+        Number(subCheck[0].values[0][0]) > 0
+      ) {
+        db.run(`
+          INSERT INTO subcontract_change_orders (id, subcontractId, coNumber, itemType, amount, reason, status, createdBy, createdAt, approvedAt, isDeleted)
+          VALUES
+            ('CO-01', 'SUB-CTR-01', 'CO-202604-001', 'NORMAL', 1200000, '地質鑽探遭遇卵礫石層加深連續壁入岩深度 3 公尺追加工程款', 'PENDING', '林工務主任', '2026-04-12', NULL, 0);
+        `);
+      }
+    } catch (_) {}
+  }
+
+  // 清理先前版本在乾淨原廠模式誤寫入之幽靈範例案場（PRJ-04 3310新建工程、PRJ-INTERNAL 廠內自用機具車輛）
+  if (cleanMode) {
+    try {
+      const demoCompRes = db.exec(`SELECT count(*) FROM companies WHERE id = 'COMP-01';`);
+      const hasDemoComp = Number(demoCompRes[0]?.values[0]?.[0] || 0) > 0;
+      if (!hasDemoComp) {
+        let purgedAny = false;
+        const targets: Array<{ id: string; owner: string }> = [
+          { id: 'PRJ-04', owner: '大城建設開發股份有限公司' },
+          { id: 'PRJ-INTERNAL', owner: '內部廠區' },
+        ];
+        for (const t of targets) {
+          const chk = db.exec(
+            `SELECT count(*) FROM projects WHERE id = '${t.id}' AND companyId = 'COMP-01' AND ownerName = '${t.owner}';`
+          );
+          if (chk.length && Number(chk[0].values[0][0]) > 0) {
+            const refTables = [
+              `SELECT count(*) FROM quotations WHERE projectId = '${t.id}'`,
+              `SELECT count(*) FROM purchase_orders WHERE projectId = '${t.id}'`,
+              `SELECT count(*) FROM inbound_receipts WHERE projectId = '${t.id}'`,
+              `SELECT count(*) FROM inbound_receipt_items WHERE projectId = '${t.id}'`,
+              `SELECT count(*) FROM subcontracts WHERE projectId = '${t.id}'`,
+              `SELECT count(*) FROM valuations WHERE projectId = '${t.id}'`,
+              `SELECT count(*) FROM accounts_receivable WHERE projectId = '${t.id}'`,
+              `SELECT count(*) FROM fin_project_advances WHERE projectId = '${t.id}'`,
+            ];
+            let hasRef = false;
+            for (const sql of refTables) {
+              try {
+                const r = db.exec(`${sql};`);
+                if (r.length && Number(r[0].values[0][0]) > 0) {
+                  hasRef = true;
+                  break;
+                }
+              } catch (_) {}
+            }
+            if (!hasRef) {
+              db.run(`DELETE FROM project_sites WHERE projectId = '${t.id}';`);
+              db.run(`DELETE FROM project_wbs WHERE projectId = '${t.id}';`);
+              db.run(`DELETE FROM project_budget_partners WHERE projectId = '${t.id}';`);
+              db.run(`DELETE FROM projects WHERE id = '${t.id}';`);
+              purgedAny = true;
+            }
+          }
+        }
+        if (purgedAny) {
+          saveDatabaseSnapshot();
+        }
+      }
+    } catch (_) {}
+  }
 
   // 自動校準單據流水號計數器
   try {

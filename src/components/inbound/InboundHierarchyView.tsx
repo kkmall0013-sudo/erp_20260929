@@ -16,11 +16,13 @@ import {
   FolderTree,
   Scissors,
 } from 'lucide-react';
-import { InboundReceipt } from '../../types/erp';
+import { Company, InboundReceipt } from '../../types/erp';
 import { ReceiptProjectInfo, VendorHierarchyGroup } from './inboundWorkspaceUtils';
+import { DeliveryNoteBadge } from './DeliveryNoteBadge';
 
 export interface InboundHierarchyViewProps {
   vendorHierarchyGroups: VendorHierarchyGroup[];
+  companies?: Company[];
   filteredReceiptsCount: number;
   expandedVendorIds: Set<string>;
   canWrite: boolean;
@@ -37,6 +39,7 @@ export interface InboundHierarchyViewProps {
 
 export const InboundHierarchyView: React.FC<InboundHierarchyViewProps> = ({
   vendorHierarchyGroups,
+  companies = [],
   filteredReceiptsCount,
   expandedVendorIds,
   canWrite,
@@ -127,8 +130,16 @@ export const InboundHierarchyView: React.FC<InboundHierarchyViewProps> = ({
                   </div>
 
                   <div className="flex items-center gap-4 text-xs font-mono">
+                    {group.partnerDirectTotal > 0 && (
+                      <div className="text-right bg-amber-50 px-2 py-1 rounded border border-amber-200">
+                        <span className="text-[10px] text-amber-800 block font-sans font-semibold">協力直付備查</span>
+                        <span className="font-bold text-amber-900">
+                          ${group.partnerDirectTotal.toLocaleString()}
+                        </span>
+                      </div>
+                    )}
                     <div className="text-right">
-                      <span className="text-[10px] text-slate-400 block font-sans">預計未稅金額</span>
+                      <span className="text-[10px] text-slate-400 block font-sans">我方應計未稅額</span>
                       <span className="font-bold text-slate-800 text-sm">
                         ${group.subtotal.toLocaleString()}
                       </span>
@@ -210,27 +221,44 @@ export const InboundHierarchyView: React.FC<InboundHierarchyViewProps> = ({
                                       {r.receivedDate}
                                     </td>
                                     <td className="py-2 px-3">
-                                      <div className="font-mono font-bold text-slate-900">
-                                        {r.deliveryNoteNumber}
+                                      <div>
+                                        <DeliveryNoteBadge deliveryNoteNumber={r.deliveryNoteNumber} compact />
                                       </div>
-                                      <div className="text-[10px] font-mono text-slate-400">
+                                      <div className="text-[10px] font-mono text-slate-400 mt-0.5">
                                         {r.receiptNumber}
-                                        {r.splitGroupTag && (
-                                          <span className="ml-1 px-1 rounded bg-purple-50 text-purple-700 border border-purple-200 font-sans">
-                                            {r.splitGroupTag}
-                                          </span>
-                                        )}
+                                        {(() => {
+                                          const rComp = r.companyId && r.companyId !== 'UNASSIGNED'
+                                            ? companies.find(c => c.id === r.companyId)
+                                            : undefined;
+                                          if (rComp) {
+                                            return (
+                                              <span className="ml-1 px-1 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-sans">
+                                                {rComp.shortName || rComp.name}
+                                              </span>
+                                            );
+                                          }
+                                          if (!r.companyId || r.companyId === 'UNASSIGNED') {
+                                            return (
+                                              <span className="ml-1 px-1 rounded bg-amber-50 text-amber-700 border border-amber-200 font-sans">
+                                                待定開票公司
+                                              </span>
+                                            );
+                                          }
+                                          return null;
+                                        })()}
                                       </div>
                                     </td>
                                     <td className="py-2 px-3">
                                       {(() => {
                                         const prjInfo = getReceiptProjectInfo(r);
+                                        const itemPrjName = (it as any).projectNameSnapshot || prjInfo.name;
+                                        const itemPrjCode = (it as any).projectCodeSnapshot || prjInfo.code;
                                         return (
                                           <div>
-                                            <div className="font-bold text-indigo-700">{prjInfo.name}</div>
-                                            {prjInfo.code && (
+                                            <div className="font-bold text-indigo-700">{itemPrjName}</div>
+                                            {itemPrjCode && (
                                               <div className="text-[10px] font-mono text-slate-500">
-                                                代碼: {prjInfo.code}
+                                                代碼: {itemPrjCode}
                                               </div>
                                             )}
                                           </div>
@@ -238,7 +266,12 @@ export const InboundHierarchyView: React.FC<InboundHierarchyViewProps> = ({
                                       })()}
                                     </td>
                                     <td className="py-2 px-3 font-bold text-slate-900">
-                                      {it.itemName}
+                                      <div>{it.itemName}</div>
+                                      {(it as any).billingOwnership === 'PARTNER_DIRECT' && (
+                                        <span className="inline-block mt-0.5 px-1.5 py-0.2 rounded text-[10px] bg-amber-100 text-amber-900 border border-amber-300 font-bold">
+                                          🤝 協力直付{(it as any).directPayPartnerNameSnapshot ? `：${(it as any).directPayPartnerNameSnapshot}` : ' (不入我帳)'}
+                                        </span>
+                                      )}
                                     </td>
                                     <td className="py-2 px-3 font-mono text-slate-600">
                                       {it.spec || '—'}
@@ -252,7 +285,9 @@ export const InboundHierarchyView: React.FC<InboundHierarchyViewProps> = ({
                                     <td className="py-2 px-3 text-right font-mono text-slate-600">
                                       ${Number(it.unitPrice).toLocaleString()}
                                     </td>
-                                    <td className="py-2 px-3 text-right font-mono font-bold text-purple-900 bg-purple-50/20">
+                                    <td className={`py-2 px-3 text-right font-mono font-bold bg-purple-50/20 ${
+                                      (it as any).billingOwnership === 'PARTNER_DIRECT' ? 'text-amber-700 line-through' : 'text-purple-900'
+                                    }`}>
                                       ${lineAmt.toLocaleString()}
                                     </td>
                                     <td className="py-2 px-3 text-center whitespace-nowrap">

@@ -7,6 +7,7 @@ import type {
 } from '../../types/erp';
 import {
   getDbInstance,
+  isFactoryCleanMode,
   notifyListeners,
   parseJsonArraySafe,
   saveDatabaseSnapshot
@@ -30,7 +31,7 @@ export function getAllCompanies(): Company[] {
     ORDER BY CASE WHEN entityType = 'GROUP' THEN 0 WHEN entityType = 'CORPORATION' THEN 1 ELSE 2 END, companyCode;
   `);
 
-  if (res.length > 0 && !res[0].values.some(v => String(v[0]) === 'COMP-03')) {
+  if (!isFactoryCleanMode(dbInstance) && res.length > 0 && res[0].values.length > 0 && !res[0].values.some(v => String(v[0]) === 'COMP-03')) {
     dbInstance.run(`
       INSERT INTO companies (id, companyCode, name, shortName, entityType, parentId, taxId, nationalId, representative, keyPersonnel, documentPrefix, phones, email, registeredAddress, contactAddress, capitalAmount, baseCurrency, isDeleted, version, createdAt, updatedAt)
       VALUES ('COMP-03', 'CMP-TW03', '立勝工程實業股份有限公司', '立勝實業', 'CORPORATION', 'GRP-01', '13572468', NULL, '黃協理', '[]', 'LS', '[]', 'service@lisheng.tw', '台中市西屯區台灣大道三段99號', '台中市西屯區台灣大道三段99號', 30000000, 'TWD', 0, 1, '2026-01-01', '2026-01-01')
@@ -497,37 +498,39 @@ export function getAllCompanyBankAccounts(): CompanyBankAccount[] {
   try { dbInstance.run(`ALTER TABLE company_bank_accounts ADD COLUMN supportsTransfer INTEGER DEFAULT 1;`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE company_bank_accounts ADD COLUMN paymentScheduleDays TEXT;`); } catch (_) {}
 
-  try {
-    const countCheck = dbInstance.exec(`SELECT count(*) FROM company_bank_accounts;`);
-    if (!countCheck.length || Number(countCheck[0].values[0][0]) === 0) {
-      dbInstance.run(`
-        INSERT INTO company_bank_accounts (id, companyId, bankCode, bankName, branchName, accountNumber, accountName, isVirtualAccount, initialBalance, currentBalance, currency, status, checkPrefix, nextCheckNumber, checkDigits, supportsCheck, supportsTransfer, paymentScheduleDays)
-        VALUES
-          ('BANK-01', 'COMP-01', '004', '臺灣銀行', '營業部 (大巨營造甲存支票戶)', '004001998822', '台灣大巨營造工程股份有限公司', 0, 25000000, 24500000, 'TWD', 'ACTIVE', 'TW', 1001, 6, 1, 1, '7,17,27'),
-          ('BANK-02', 'COMP-01', '822', '中國信託商業銀行', '松高分行 (大巨營運專戶)', '822002334455', '台灣大巨營造工程股份有限公司', 0, 18000000, 17800000, 'TWD', 'ACTIVE', 'CT', 2001, 6, 1, 1, '7,17,27'),
-          ('BANK-03', 'COMP-02', '808', '玉山商業銀行', '復興分行 (宏達機電甲存專戶)', '808003445566', '宏達機電工程股份有限公司', 0, 8500000, 8500000, 'TWD', 'ACTIVE', 'ES', 3001, 6, 1, 1, '7,17,27'),
-          ('BANK-BOSS', 'BOSS-01', 'VIRT', '老闆口袋專戶', '林董私人代墊專戶', 'BOSS-POCKET-01', '林大巨 董事長私帳', 1, 5000000, 5000000, 'TWD', 'ACTIVE', 'BS', 9001, 6, 1, 1, NULL);
-      `);
-    } else {
-      const comp02Exists = dbInstance.exec(`SELECT count(*) FROM companies WHERE id = 'COMP-02' AND isDeleted = 0;`);
-      const comp02BankExists = dbInstance.exec(`SELECT count(*) FROM company_bank_accounts WHERE companyId = 'COMP-02' AND isVirtualAccount = 0;`);
-      if (comp02Exists.length && Number(comp02Exists[0].values[0][0]) > 0 && (!comp02BankExists.length || Number(comp02BankExists[0].values[0][0]) === 0)) {
-        const bank03Taken = dbInstance.exec(`SELECT count(*) FROM company_bank_accounts WHERE id = 'BANK-03';`);
-        const newComp02BankId = bank03Taken.length && Number(bank03Taken[0].values[0][0]) > 0 ? 'BANK-COMP02-01' : 'BANK-03';
+  if (!isFactoryCleanMode(dbInstance)) {
+    try {
+      const countCheck = dbInstance.exec(`SELECT count(*) FROM company_bank_accounts;`);
+      if (!countCheck.length || Number(countCheck[0].values[0][0]) === 0) {
         dbInstance.run(`
           INSERT INTO company_bank_accounts (id, companyId, bankCode, bankName, branchName, accountNumber, accountName, isVirtualAccount, initialBalance, currentBalance, currency, status, checkPrefix, nextCheckNumber, checkDigits, supportsCheck, supportsTransfer, paymentScheduleDays)
-          VALUES ('${newComp02BankId}', 'COMP-02', '808', '玉山商業銀行', '復興分行 (宏達機電甲存專戶)', '808003445566', '宏達機電工程股份有限公司', 0, 8500000, 8500000, 'TWD', 'ACTIVE', 'ES', 3001, 6, 1, 1, '7,17,27');
+          VALUES
+            ('BANK-01', 'COMP-01', '004', '臺灣銀行', '營業部 (大巨營造甲存支票戶)', '004001998822', '台灣大巨營造工程股份有限公司', 0, 25000000, 24500000, 'TWD', 'ACTIVE', 'TW', 1001, 6, 1, 1, '7,17,27'),
+            ('BANK-02', 'COMP-01', '822', '中國信託商業銀行', '松高分行 (大巨營運專戶)', '822002334455', '台灣大巨營造工程股份有限公司', 0, 18000000, 17800000, 'TWD', 'ACTIVE', 'CT', 2001, 6, 1, 1, '7,17,27'),
+            ('BANK-03', 'COMP-02', '808', '玉山商業銀行', '復興分行 (宏達機電甲存專戶)', '808003445566', '宏達機電工程股份有限公司', 0, 8500000, 8500000, 'TWD', 'ACTIVE', 'ES', 3001, 6, 1, 1, '7,17,27'),
+            ('BANK-BOSS', 'BOSS-01', 'VIRT', '老闆口袋專戶', '林董私人代墊專戶', 'BOSS-POCKET-01', '林大巨 董事長私帳', 1, 5000000, 5000000, 'TWD', 'ACTIVE', 'BS', 9001, 6, 1, 1, NULL);
         `);
+      } else {
+        const comp02Exists = dbInstance.exec(`SELECT count(*) FROM companies WHERE id = 'COMP-02' AND isDeleted = 0;`);
+        const comp02BankExists = dbInstance.exec(`SELECT count(*) FROM company_bank_accounts WHERE companyId = 'COMP-02' AND isVirtualAccount = 0;`);
+        if (comp02Exists.length && Number(comp02Exists[0].values[0][0]) > 0 && (!comp02BankExists.length || Number(comp02BankExists[0].values[0][0]) === 0)) {
+          const bank03Taken = dbInstance.exec(`SELECT count(*) FROM company_bank_accounts WHERE id = 'BANK-03';`);
+          const newComp02BankId = bank03Taken.length && Number(bank03Taken[0].values[0][0]) > 0 ? 'BANK-COMP02-01' : 'BANK-03';
+          dbInstance.run(`
+            INSERT INTO company_bank_accounts (id, companyId, bankCode, bankName, branchName, accountNumber, accountName, isVirtualAccount, initialBalance, currentBalance, currency, status, checkPrefix, nextCheckNumber, checkDigits, supportsCheck, supportsTransfer, paymentScheduleDays)
+            VALUES ('${newComp02BankId}', 'COMP-02', '808', '玉山商業銀行', '復興分行 (宏達機電甲存專戶)', '808003445566', '宏達機電工程股份有限公司', 0, 8500000, 8500000, 'TWD', 'ACTIVE', 'ES', 3001, 6, 1, 1, '7,17,27');
+          `);
+        }
+        const bossBankExists = dbInstance.exec(`SELECT count(*) FROM company_bank_accounts WHERE isVirtualAccount = 1 OR companyId = 'BOSS-01';`);
+        if (!bossBankExists.length || Number(bossBankExists[0].values[0][0]) === 0) {
+          dbInstance.run(`
+            INSERT INTO company_bank_accounts (id, companyId, bankCode, bankName, branchName, accountNumber, accountName, isVirtualAccount, initialBalance, currentBalance, currency, status, checkPrefix, nextCheckNumber, checkDigits, supportsCheck, supportsTransfer, paymentScheduleDays)
+            VALUES ('BANK-BOSS', 'BOSS-01', '999', '林董私人代墊專戶', '虛擬帳戶 (老闆口袋)', 'BOSS-POCKET-01', '林大巨 創辦人', 1, 500000, 500000, 'TWD', 'ACTIVE', 'BS', 9001, 6, 1, 1, NULL);
+          `);
+        }
       }
-      const bossBankExists = dbInstance.exec(`SELECT count(*) FROM company_bank_accounts WHERE isVirtualAccount = 1 OR companyId = 'BOSS-01';`);
-      if (!bossBankExists.length || Number(bossBankExists[0].values[0][0]) === 0) {
-        dbInstance.run(`
-          INSERT INTO company_bank_accounts (id, companyId, bankCode, bankName, branchName, accountNumber, accountName, isVirtualAccount, initialBalance, currentBalance, currency, status, checkPrefix, nextCheckNumber, checkDigits, supportsCheck, supportsTransfer, paymentScheduleDays)
-          VALUES ('BANK-BOSS', 'BOSS-01', '999', '林董私人代墊專戶', '虛擬帳戶 (老闆口袋)', 'BOSS-POCKET-01', '林大巨 創辦人', 1, 500000, 500000, 'TWD', 'ACTIVE', 'BS', 9001, 6, 1, 1, NULL);
-        `);
-      }
-    }
-  } catch (_) {}
+    } catch (_) {}
+  }
 
   try {
     const res = dbInstance.exec(`SELECT id, companyId, bankCode, bankName, branchName, accountNumber, accountName, isVirtualAccount, initialBalance, currentBalance, currency, status, checkPrefix, nextCheckNumber, checkDigits, supportsCheck, supportsTransfer, paymentScheduleDays, branchCode FROM company_bank_accounts ORDER BY isVirtualAccount ASC, bankName ASC;`);

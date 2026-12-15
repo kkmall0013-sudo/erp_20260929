@@ -22,6 +22,7 @@ import {
   DateFilterMode,
   computeInboundDateRange,
   resolveReceiptProjectInfo,
+  resolveReceiptAllProjectInfos,
   computeActiveVendorsInRange,
   computeActiveProjectsInRange,
   filterInboundReceipts,
@@ -88,6 +89,7 @@ export const InboundWorkspace: React.FC<InboundWorkspaceProps> = ({
   const [receipts, setReceipts] = useState<InboundReceipt[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [vendors, setVendors] = useState<BusinessPartner[]>([]);
+  const [allPartners, setAllPartners] = useState<BusinessPartner[]>([]);
   const [internalAssets, setInternalAssets] = useState<InternalAsset[]>(() => loadStoredInternalAssets());
 
   // 顯示模式：清單檢視 (LIST) vs 廠商階層目錄檢視 (HIERARCHY)
@@ -133,7 +135,7 @@ export const InboundWorkspace: React.FC<InboundWorkspaceProps> = ({
 
   // 單筆表單資料狀態
   const [formData, setFormData] = useState<Partial<InboundReceipt>>({
-    companyId: 'COMP-01',
+    companyId: 'UNASSIGNED',
     projectId: '',
     vendorId: '',
     deliveryNoteNumber: '',
@@ -161,9 +163,9 @@ export const InboundWorkspace: React.FC<InboundWorkspaceProps> = ({
     try {
       setReceipts(getAllInboundReceipts());
       setProjects(getAllProjects());
-      setVendors(
-        getAllBusinessPartners().filter(b => b.isVendor || b.type === 'VENDOR' || b.type === 'BOTH')
-      );
+      const bps = getAllBusinessPartners().filter(b => !b.isDeleted);
+      setAllPartners(bps);
+      setVendors(bps.filter(b => b.isVendor || b.type === 'VENDOR' || b.type === 'BOTH'));
       setInternalAssets(loadStoredInternalAssets());
     } catch (e) {
       console.error('載入進貨資料失敗', e);
@@ -232,6 +234,11 @@ export const InboundWorkspace: React.FC<InboundWorkspaceProps> = ({
     [projects, internalAssets]
   );
 
+  const getReceiptAllProjectInfos = useCallback(
+    (r: InboundReceipt) => resolveReceiptAllProjectInfos(r, projects, internalAssets),
+    [projects, internalAssets]
+  );
+
   const activeVendorsInDateRange = useMemo(
     () => computeActiveVendorsInRange(receipts, activeDateRange, vendors),
     [receipts, activeDateRange, vendors]
@@ -246,8 +253,8 @@ export const InboundWorkspace: React.FC<InboundWorkspaceProps> = ({
   }, [activeVendorsInDateRange, selectedVendorId]);
 
   const activeProjectsInDateRange = useMemo(
-    () => computeActiveProjectsInRange(receipts, activeDateRange, getReceiptProjectInfo),
-    [receipts, activeDateRange, getReceiptProjectInfo]
+    () => computeActiveProjectsInRange(receipts, activeDateRange, getReceiptProjectInfo, getReceiptAllProjectInfos),
+    [receipts, activeDateRange, getReceiptProjectInfo, getReceiptAllProjectInfos]
   );
 
   useEffect(() => {
@@ -332,13 +339,16 @@ export const InboundWorkspace: React.FC<InboundWorkspaceProps> = ({
       return;
     }
 
+    const defaultPrj = projects.length > 0 ? projects[0] : undefined;
     setFormData({
       id: undefined,
       receiptNumber: '',
-      companyId: 'COMP-01',
-      projectId: projects.length > 0 ? projects[0].id : '',
+      companyId: 'UNASSIGNED',
+      projectId: defaultPrj?.id || '',
+      projectNameSnapshot: defaultPrj?.name || '',
+      projectCodeSnapshot: defaultPrj?.projectCode || '',
       vendorId: vendors.length > 0 ? vendors[0].id : '',
-      deliveryNoteNumber: `DN-${Date.now().toString().slice(-4)}`,
+      deliveryNoteNumber: '',
       receivedDate: new Date().toISOString().slice(0, 10),
       receivedBy: currentUser?.fullName || '現場工程師',
       notes: '',
@@ -356,6 +366,10 @@ export const InboundWorkspace: React.FC<InboundWorkspaceProps> = ({
         quantity: 25,
         unitPrice: 2200,
         lineTotal: 55000,
+        projectId: defaultPrj?.id || '',
+        projectNameSnapshot: defaultPrj?.name || '',
+        projectCodeSnapshot: defaultPrj?.projectCode || '',
+        billingOwnership: 'SELF',
         notes: '進場第一批澆置',
       },
     ]);
@@ -424,6 +438,25 @@ export const InboundWorkspace: React.FC<InboundWorkspaceProps> = ({
         const price = Number(field === 'unitPrice' ? value : item.unitPrice || 0);
         item.lineTotal = qty * price;
       }
+      if (field === 'projectId') {
+        const matchedAsset = internalAssets.find(a => a.id === value);
+        if (matchedAsset) {
+          item.projectNameSnapshot = matchedAsset.name;
+          item.projectCodeSnapshot = matchedAsset.code;
+        } else {
+          const prj = projects.find(p => p.id === value);
+          item.projectNameSnapshot = prj?.name || '';
+          item.projectCodeSnapshot = prj?.projectCode || '';
+        }
+      }
+      if (field === 'billingOwnership' && value !== 'PARTNER_DIRECT') {
+        item.directPayPartnerId = undefined;
+        item.directPayPartnerNameSnapshot = undefined;
+      }
+      if (field === 'directPayPartnerId') {
+        const bp = allPartners.find(p => p.id === value);
+        item.directPayPartnerNameSnapshot = bp?.name || '';
+      }
       next[index] = item;
       return next;
     });
@@ -440,6 +473,10 @@ export const InboundWorkspace: React.FC<InboundWorkspaceProps> = ({
         quantity: 1,
         unitPrice: 0,
         lineTotal: 0,
+        projectId: formData.projectId || '',
+        projectNameSnapshot: formData.projectNameSnapshot || '',
+        projectCodeSnapshot: formData.projectCodeSnapshot || '',
+        billingOwnership: 'SELF',
         notes: '',
       },
     ]);
@@ -459,16 +496,12 @@ export const InboundWorkspace: React.FC<InboundWorkspaceProps> = ({
       triggerToast('⛔ 現場人員僅能存為「草稿」，須由工務主任或具備覆核權限者點收簽收！', 'warn');
       return;
     }
-    if (!formData.projectId) {
+    if (!formData.projectId && formItems.some(it => !it.projectId)) {
       triggerToast('請選擇進貨歸屬案場', 'warn');
       return;
     }
     if (!formData.vendorId) {
       triggerToast('請選擇供貨合作廠商', 'warn');
-      return;
-    }
-    if (!formData.deliveryNoteNumber || formData.deliveryNoteNumber.trim() === '') {
-      triggerToast('請輸入現場紙本送貨簽收單號', 'warn');
       return;
     }
     if (!formData.receivedDate) {
@@ -481,40 +514,52 @@ export const InboundWorkspace: React.FC<InboundWorkspaceProps> = ({
     }
 
     const totalAmt = formItems.reduce((acc, it) => acc + (Number(it.lineTotal) || 0), 0);
+    const normalizedItems = formItems.map(it => ({
+      ...it,
+      projectId: it.projectId || formData.projectId,
+      projectNameSnapshot: it.projectNameSnapshot || formData.projectNameSnapshot,
+      projectCodeSnapshot: it.projectCodeSnapshot || formData.projectCodeSnapshot,
+      billingOwnership: it.billingOwnership === 'PARTNER_DIRECT' ? ('PARTNER_DIRECT' as const) : ('SELF' as const),
+    }));
 
     try {
       const statusToSave: InboundReceiptStatus = asPosted ? 'POSTED' : 'DRAFT';
+      const cleanedFormData = {
+        ...formData,
+        deliveryNoteNumber: (formData.deliveryNoteNumber || '').trim(),
+        status: statusToSave,
+      };
 
       if (formData.id) {
-        updateInboundReceipt(formData.id, { ...formData, status: statusToSave }, formItems);
+        let saved = updateInboundReceipt(formData.id, cleanedFormData, normalizedItems);
         if (asPosted && formData.status === 'DRAFT') {
-          postInboundReceipt(formData.id);
+          saved = postInboundReceipt(formData.id);
         }
         recordAuditLog(
           currentUser?.fullName || '系統操作員',
           asPosted ? '修改並簽收進貨單' : '修改進貨單草稿',
           '進貨管理',
           formData.id,
-          { '送貨單號': formData.deliveryNoteNumber, '金額': totalAmt }
+          { '送貨單號': saved.deliveryNoteNumber || '(草稿待自編)', '金額': totalAmt }
         );
         triggerToast(
           asPosted
-            ? '✅ 進貨簽收單修改完成並確認簽收，等待會計核對！'
+            ? `✅ 進貨簽收單修改完成並確認簽收（送貨單號：${saved.deliveryNoteNumber}），等待會計核對！`
             : '✅ 進貨簽收單草稿已更新儲存，可隨時繼續修改',
           'success'
         );
       } else {
-        const newReceipt = createInboundReceipt({ ...formData, status: statusToSave }, formItems);
+        const newReceipt = createInboundReceipt(cleanedFormData, normalizedItems);
         recordAuditLog(
           currentUser?.fullName || '系統操作員',
           asPosted ? '新增並簽收進貨單' : '新增進貨單草稿',
           '進貨管理',
           newReceipt.receiptNumber,
-          { '送貨單號': formData.deliveryNoteNumber, '金額': totalAmt }
+          { '送貨單號': newReceipt.deliveryNoteNumber || '(草稿待自編)', '金額': totalAmt }
         );
         triggerToast(
           asPosted
-            ? `✅ 進貨單 ${newReceipt.receiptNumber} 已正式簽收歸檔，等待會計審核過帳！`
+            ? `✅ 進貨單 ${newReceipt.receiptNumber} 已正式簽收歸檔（送貨單號：${newReceipt.deliveryNoteNumber}），等待會計審核過帳！`
             : `✅ 進貨單草稿 ${newReceipt.receiptNumber} 已暫存，可隨時修改`,
           'success'
         );
@@ -696,6 +741,7 @@ export const InboundWorkspace: React.FC<InboundWorkspaceProps> = ({
       {viewMode === 'HIERARCHY' && (
         <InboundHierarchyView
           vendorHierarchyGroups={vendorHierarchyGroups}
+          companies={companies}
           filteredReceiptsCount={filteredReceipts.length}
           expandedVendorIds={expandedVendorIds}
           canWrite={canWrite}
@@ -714,6 +760,7 @@ export const InboundWorkspace: React.FC<InboundWorkspaceProps> = ({
       {viewMode === 'LIST' && (
         <InboundListView
           filteredReceipts={filteredReceipts}
+          companies={companies}
           expandedRowIds={expandedRowIds}
           canWrite={canWrite}
           canApprove={canApprove}
@@ -735,8 +782,10 @@ export const InboundWorkspace: React.FC<InboundWorkspaceProps> = ({
         formData={formData}
         onChangeFormData={setFormData}
         formItems={formItems}
+        companies={companies}
         projects={projects}
         vendors={vendors}
+        partners={allPartners}
         internalAssets={internalAssets}
         showCompletedProjectsInForm={showCompletedProjectsInForm}
         onToggleCompletedProjectsInForm={() => setShowCompletedProjectsInForm(prev => !prev)}
@@ -752,6 +801,7 @@ export const InboundWorkspace: React.FC<InboundWorkspaceProps> = ({
 
       <InboundReceiptDetailModal
         selectedReceipt={selectedReceipt}
+        companies={companies}
         isDetailOpen={isDetailModalOpen}
         isPrintOpen={isPrintViewOpen}
         canWrite={canWrite}

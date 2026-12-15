@@ -64,3 +64,20 @@ export function formatLocalDateIso(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
+
+// 判斷目前資料庫是否處於「乾淨原廠模式（保留程式設計師設定、清空業務資料、禁止自動補植範例種子）」
+export function isFactoryCleanMode(db?: Database): boolean {
+  const targetDb = db || dbInstance;
+  if (!targetDb) return false;
+  try {
+    const res = targetDb.exec(
+      `SELECT configValue FROM app_configs WHERE configKey = 'APP_FACTORY_CLEAN_MODE' AND isDeleted = 0 LIMIT 1;`
+    );
+    if (res.length > 0 && res[0].values.length > 0) {
+      return String(res[0].values[0][0]) === 'true';
+    }
+  } catch {
+    // 初始化早期 app_configs 可能尚未建立
+  }
+  return false;
+}

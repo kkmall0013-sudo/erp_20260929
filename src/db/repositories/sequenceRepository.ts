@@ -22,7 +22,8 @@ export function getMaxExistingSequenceForPrefix(prefix: string, db?: Database): 
     { table: 'accounts_receivable', column: 'arNumber' },
     { table: 'bank_checks', column: 'checkNumber' },
     { table: 'projects', column: 'projectCode' },
-    { table: 'subcontracts', column: 'contractCode' }
+    { table: 'subcontracts', column: 'contractCode' },
+    { table: 'subcontract_change_orders', column: 'coNumber' }
   ];
 
   let maxNum = 0;
@@ -67,7 +68,8 @@ export function reseedDocumentSequences(db?: Database): void {
     { table: 'accounts_receivable', column: 'arNumber' },
     { table: 'bank_checks', column: 'checkNumber' },
     { table: 'projects', column: 'projectCode' },
-    { table: 'subcontracts', column: 'contractCode' }
+    { table: 'subcontracts', column: 'contractCode' },
+    { table: 'subcontract_change_orders', column: 'coNumber' }
   ];
 
   for (const src of sequenceSources) {
@@ -113,7 +115,8 @@ export function checkIfDocumentNumberExists(docNumber: string, db?: Database): b
     { table: 'accounts_receivable', column: 'arNumber' },
     { table: 'bank_checks', column: 'checkNumber' },
     { table: 'projects', column: 'projectCode' },
-    { table: 'subcontracts', column: 'contractCode' }
+    { table: 'subcontracts', column: 'contractCode' },
+    { table: 'subcontract_change_orders', column: 'coNumber' }
   ];
 
   for (const src of sequenceSources) {

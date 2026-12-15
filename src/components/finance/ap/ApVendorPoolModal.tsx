@@ -4,6 +4,8 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, Info, Receipt, Scissors, X } from 'lucide-react';
 import { Company, InboundReceipt } from '../../../types/erp';
+import { computeReceiptBillingAmounts } from '../../../db/sqlite';
+import { DeliveryNoteBadge } from '../../inbound/DeliveryNoteBadge';
 import { VendorPoolGroup } from '../financeUtils';
 
 interface ApVendorPoolModalProps {
@@ -109,6 +111,7 @@ export const ApVendorPoolModal: React.FC<ApVendorPoolModalProps> = ({
               const isExp = expandedReceiptIds.includes(r.id);
               const items = r.items || [];
               const rComp = companies.find(c => c.id === r.companyId);
+              const billing = computeReceiptBillingAmounts(r);
 
               return (
                 <div key={r.id} className="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-2xs">
@@ -130,14 +133,16 @@ export const ApVendorPoolModal: React.FC<ApVendorPoolModalProps> = ({
                       <div>
                         <div className="flex flex-wrap items-center gap-2 font-mono">
                           <span className="font-bold text-slate-900 text-sm">{r.receiptNumber}</span>
-                          <span className="text-indigo-700 font-bold px-2 py-0.5 rounded bg-indigo-50 border border-indigo-100">
-                            送貨單號: {r.deliveryNoteNumber || '無單號'}
-                          </span>
-                          {rComp && (
+                          <DeliveryNoteBadge deliveryNoteNumber={r.deliveryNoteNumber} compact />
+                          {rComp ? (
                             <span className="text-[11px] font-sans px-2 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200 font-bold">
-                              原公司: {rComp.shortName || rComp.name}
+                              公司: {rComp.shortName || rComp.name}
                             </span>
-                          )}
+                          ) : (!r.companyId || r.companyId === 'UNASSIGNED') ? (
+                            <span className="text-[11px] font-sans px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-bold">
+                              ⏳ 待定開票公司
+                            </span>
+                          ) : null}
                           <span className="text-slate-600 font-sans text-xs">
                             簽收日: {r.receivedDate}
                           </span>
@@ -147,11 +152,6 @@ export const ApVendorPoolModal: React.FC<ApVendorPoolModalProps> = ({
                           {r.parentReceiptNumber && (
                             <span className="text-[10px] font-sans px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-bold">
                               拆自 {r.parentReceiptNumber}
-                            </span>
-                          )}
-                          {r.splitGroupTag && (
-                            <span className="text-[10px] font-sans px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 font-bold">
-                              {r.splitGroupTag}
                             </span>
                           )}
                         </div>
@@ -187,10 +187,15 @@ export const ApVendorPoolModal: React.FC<ApVendorPoolModalProps> = ({
                           </button>
                         )}
                       <div className="text-right">
-                        <div className="text-[11px] text-slate-400">進貨簽收金額 (未稅)</div>
+                        <div className="text-[11px] text-slate-400">我方待請款金額 (未稅)</div>
                         <div className="text-lg font-mono font-black text-slate-900">
-                          NT$ {r.totalAmount.toLocaleString()}
+                          NT$ {billing.selfPayableAmount.toLocaleString()}
                         </div>
+                        {billing.partnerDirectAmount > 0 && (
+                          <div className="text-[10px] font-mono text-amber-700">
+                            含直付備查 ${billing.partnerDirectAmount.toLocaleString()}
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -205,8 +210,9 @@ export const ApVendorPoolModal: React.FC<ApVendorPoolModalProps> = ({
                             <thead className="bg-slate-100/90 text-slate-700 font-bold border-b border-slate-200">
                               <tr>
                                 <th className="p-2 w-10 text-center">#</th>
-                                <th className="p-2">材料品名</th>
-                                <th className="p-2">規格型號</th>
+                                <th className="p-2">材料品名 / 規格</th>
+                                <th className="p-2">歸屬案場</th>
+                                <th className="p-2">款項歸屬</th>
                                 <th className="p-2 text-center">單位</th>
                                 <th className="p-2 text-right">簽收數量</th>
                                 <th className="p-2 text-right">採購單價</th>
@@ -215,18 +221,35 @@ export const ApVendorPoolModal: React.FC<ApVendorPoolModalProps> = ({
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100 font-mono">
-                              {items.map((it, itemIdx) => (
-                                <tr key={it.id || itemIdx} className="hover:bg-slate-50/80">
-                                  <td className="p-2 text-center text-slate-400 font-sans">{itemIdx + 1}</td>
-                                  <td className="p-2 font-bold text-slate-900 font-sans">{it.itemName}</td>
-                                  <td className="p-2 text-slate-600 font-sans">{it.spec || '標準規格'}</td>
-                                  <td className="p-2 text-center text-slate-600 font-sans">{it.unit}</td>
-                                  <td className="p-2 text-right text-slate-800 font-bold">{it.quantity}</td>
-                                  <td className="p-2 text-right text-slate-600">NT$ {it.unitPrice.toLocaleString()}</td>
-                                  <td className="p-2 text-right font-black text-slate-900">NT$ {it.lineTotal.toLocaleString()}</td>
-                                  <td className="p-2 text-slate-500 font-sans truncate max-w-xs">{it.notes || '—'}</td>
-                                </tr>
-                              ))}
+                              {items.map((it, itemIdx) => {
+                                const isDirect = it.billingOwnership === 'PARTNER_DIRECT';
+                                return (
+                                  <tr key={it.id || itemIdx} className={isDirect ? 'bg-amber-50/40' : 'hover:bg-slate-50/80'}>
+                                    <td className="p-2 text-center text-slate-400 font-sans">{itemIdx + 1}</td>
+                                    <td className="p-2 font-sans">
+                                      <div className="font-bold text-slate-900">{it.itemName}</div>
+                                      {it.spec && <div className="text-[10px] text-slate-500">{it.spec}</div>}
+                                    </td>
+                                    <td className="p-2 text-slate-700 font-sans">{it.projectNameSnapshot || r.projectNameSnapshot || '—'}</td>
+                                    <td className="p-2 font-sans">
+                                      {isDirect ? (
+                                        <span className="inline-block px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold">
+                                          🤝 直付{it.directPayPartnerNameSnapshot ? ` (${it.directPayPartnerNameSnapshot})` : ''}
+                                        </span>
+                                      ) : (
+                                        <span className="text-[10px] text-slate-600">我方帳務</span>
+                                      )}
+                                    </td>
+                                    <td className="p-2 text-center text-slate-600 font-sans">{it.unit}</td>
+                                    <td className="p-2 text-right text-slate-800 font-bold">{it.quantity}</td>
+                                    <td className="p-2 text-right text-slate-600">NT$ {it.unitPrice.toLocaleString()}</td>
+                                    <td className={`p-2 text-right font-black ${isDirect ? 'text-amber-800 line-through' : 'text-slate-900'}`}>
+                                      NT$ {it.lineTotal.toLocaleString()}
+                                    </td>
+                                    <td className="p-2 text-slate-500 font-sans truncate max-w-xs">{it.notes || '—'}</td>
+                                  </tr>
+                                );
+                              })}
                             </tbody>
                           </table>
                         </div>

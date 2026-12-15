@@ -5,6 +5,7 @@ import {
   Subcontract
 } from '../../types/erp';
 import {
+  computeReceiptBillingAmounts,
   getAllApReconciliations,
   getAllInboundReceipts,
   getAllPaymentRecords,
@@ -145,12 +146,18 @@ export function buildVendorActivityBundle(
     if (r.status === 'POSTED') bucket.postedCount += 1;
     else if (r.status === 'DRAFT') bucket.draftCount += 1;
 
-    const projLabel = r.projectNameSnapshot || r.projectCodeSnapshot;
-    if (projLabel && !bucket.projectNames.includes(projLabel)) {
-      bucket.projectNames.push(projLabel);
+    const itemProjLabels = (r.items || [])
+      .map(it => it.projectNameSnapshot || it.projectCodeSnapshot)
+      .filter((n): n is string => Boolean(n && n !== '跨多案場／項目明細分別指定'));
+    const fallbackProjLabel = r.projectNameSnapshot || r.projectCodeSnapshot;
+    const labelsToAdd = itemProjLabels.length > 0 ? itemProjLabels : fallbackProjLabel ? [fallbackProjLabel] : [];
+    for (const lbl of labelsToAdd) {
+      if (lbl && !bucket.projectNames.includes(lbl)) {
+        bucket.projectNames.push(lbl);
+      }
     }
 
-    const amt = Number(r.totalAmount || 0);
+    const amt = computeReceiptBillingAmounts(r).selfPayableAmount;
     bucket.inboundTotalAmount += amt;
     if (r.billingStatus === 'BILLED' || Boolean(recon)) {
       bucket.reconciledInboundAmount += amt;

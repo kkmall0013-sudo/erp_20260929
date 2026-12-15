@@ -19,9 +19,11 @@ import {
   Company,
   PaymentRecord,
 } from '../../../types/erp';
-import { DuplicateApGroup } from '../../../db/sqlite';
+import { computeReceiptBillingAmounts, DuplicateApGroup } from '../../../db/sqlite';
+import { DeliveryNoteBadge } from '../../inbound/DeliveryNoteBadge';
 import { formatLocalYmd, recTouchesCompanyScope, VendorPoolGroup } from '../financeUtils';
 import { ApArchiveTable } from './ApArchiveTable';
+import { getSplitMode } from './ApInvoiceSplitsSection';
 
 interface ApReconciliationPoolMiniAppProps {
   reconciliations: AccountsPayableReconciliation[];
@@ -410,22 +412,34 @@ export const ApReconciliationPoolMiniApp: React.FC<ApReconciliationPoolMiniAppPr
                                   <tbody className="divide-y divide-slate-100 font-mono">
                                     {v.receipts.map((r) => {
                                       const rComp = companies.find(c => c.id === r.companyId);
+                                      const billing = computeReceiptBillingAmounts(r);
                                       return (
                                         <tr key={r.id} className="hover:bg-slate-50">
                                           <td className="p-2 font-bold text-slate-900">{r.receiptNumber}</td>
-                                          <td className="p-2 text-indigo-700 font-semibold">{r.deliveryNoteNumber}</td>
+                                          <td className="p-2">
+                                            <DeliveryNoteBadge deliveryNoteNumber={r.deliveryNoteNumber} compact />
+                                          </td>
                                           <td className="p-2 font-sans text-slate-600">{r.receivedDate}</td>
                                           <td className="p-2 font-sans text-slate-700">
                                             <span>{r.projectNameSnapshot}</span>
-                                            {rComp && (
+                                            {rComp ? (
                                               <span className="ml-1.5 text-[10px] px-1.5 py-0.2 rounded bg-purple-50 text-purple-800 border border-purple-200 font-bold">
                                                 {rComp.shortName || rComp.name}
                                               </span>
-                                            )}
+                                            ) : (!r.companyId || r.companyId === 'UNASSIGNED') ? (
+                                              <span className="ml-1.5 text-[10px] px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 font-bold">
+                                                ⏳ 待定開票公司
+                                              </span>
+                                            ) : null}
                                           </td>
                                           <td className="p-2 font-sans text-slate-600">{r.receivedBy}</td>
                                           <td className="p-2 text-right font-black text-slate-900">
-                                            NT$ {r.totalAmount.toLocaleString()}
+                                            <div>NT$ {billing.selfPayableAmount.toLocaleString()}</div>
+                                            {billing.partnerDirectAmount > 0 && (
+                                              <div className="text-[10px] font-normal text-amber-700">
+                                                另直付 ${billing.partnerDirectAmount.toLocaleString()}
+                                              </div>
+                                            )}
                                           </td>
                                           <td className="p-2 font-sans text-slate-500 max-w-xs truncate">
                                             {r.notes || '—'}
@@ -494,9 +508,10 @@ export const ApReconciliationPoolMiniApp: React.FC<ApReconciliationPoolMiniAppPr
                   const sentDateMs = new Date(rec.updatedAt || rec.createdAt || Date.now()).getTime();
                   const waitDays = Math.max(0, Math.floor((Date.now() - sentDateMs) / 86400000));
                   const activeSplits = (rec.invoiceSplits || []).filter(s => s.status !== 'VOIDED');
+                  const payableSplits = activeSplits.filter(s => getSplitMode(s) !== 'PARTNER_DIRECT');
                   const isMultiSplit = activeSplits.length > 1;
-                  const pendingSplits = activeSplits.filter(s => s.status === 'APPROVED');
-                  const paidCount = activeSplits.filter(s => s.status === 'PAID').length;
+                  const pendingSplits = payableSplits.filter(s => s.status === 'APPROVED');
+                  const paidCount = payableSplits.filter(s => s.status === 'PAID').length;
                   const hasPaidSplit = paidCount > 0;
                   const remainingTotal = isMultiSplit
                     ? pendingSplits.reduce((s, sp) => s + Number(sp.totalAmount || 0), 0)
@@ -508,7 +523,7 @@ export const ApReconciliationPoolMiniApp: React.FC<ApReconciliationPoolMiniAppPr
                         <div>{rec.reconciliationNumber}</div>
                         {isMultiSplit && (
                           <span className="text-[10px] font-sans px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-800 font-bold inline-block mt-0.5">
-                            拆帳 {paidCount}/{activeSplits.length} 已付
+                            拆帳 {paidCount}/{payableSplits.length} 已付
                           </span>
                         )}
                       </td>
@@ -518,7 +533,7 @@ export const ApReconciliationPoolMiniApp: React.FC<ApReconciliationPoolMiniAppPr
                       <td className="p-2.5 font-sans text-slate-700">
                         {isMultiSplit ? (
                           <div className="space-y-0.5">
-                            {Array.from(new Set(activeSplits.map(s => s.buyerCompanyId))).map(cid => {
+                            {Array.from(new Set(payableSplits.map(s => s.buyerCompanyId))).map(cid => {
                               const cp = companies.find(c => c.id === cid);
                               return (
                                 <span
@@ -545,7 +560,19 @@ export const ApReconciliationPoolMiniApp: React.FC<ApReconciliationPoolMiniAppPr
                         {isMultiSplit ? (
                           <div className="space-y-0.5">
                             {activeSplits.map(sp => {
+                              const isDirect = getSplitMode(sp) === 'PARTNER_DIRECT';
                               const spComp = companies.find(c => c.id === sp.buyerCompanyId);
+                              if (isDirect) {
+                                return (
+                                  <div key={sp.id} className="text-[10px] flex items-center gap-1 text-amber-900">
+                                    <span className="px-1 rounded font-bold bg-amber-100 text-amber-900">
+                                      #{sp.seqIndex} 🤝 直付
+                                    </span>
+                                    <span>{sp.directPayPartnerName || '協力廠商'}</span>
+                                    <span className="font-mono text-amber-700">轉出 ${sp.netAmount.toLocaleString()}</span>
+                                  </div>
+                                );
+                              }
                               return (
                                 <div key={sp.id} className="text-[10px] flex items-center gap-1">
                                   <span className={`px-1 rounded font-bold ${sp.status === 'PAID' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>

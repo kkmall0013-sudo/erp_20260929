@@ -12,11 +12,14 @@ import {
   ChevronRight,
   Scissors,
 } from 'lucide-react';
-import { InboundReceipt } from '../../types/erp';
+import { Company, InboundReceipt } from '../../types/erp';
 import { PrintDocumentModal } from '../widgets/PrintDocumentModal';
+import { DeliveryNoteBadge } from './DeliveryNoteBadge';
+import { computeReceiptBillingAmounts, isAutoDeliveryNote } from '../../db/sqlite';
 
 export interface InboundReceiptDetailModalProps {
   selectedReceipt: InboundReceipt | null;
+  companies?: Company[];
   isDetailOpen: boolean;
   isPrintOpen: boolean;
   canWrite: boolean;
@@ -34,6 +37,7 @@ export interface InboundReceiptDetailModalProps {
 
 export const InboundReceiptDetailModal: React.FC<InboundReceiptDetailModalProps> = ({
   selectedReceipt,
+  companies = [],
   isDetailOpen,
   isPrintOpen,
   canWrite,
@@ -49,6 +53,11 @@ export const InboundReceiptDetailModal: React.FC<InboundReceiptDetailModalProps>
   onSplitFromDetail,
 }) => {
   if (!selectedReceipt) return null;
+  const assignedComp =
+    selectedReceipt.companyId && selectedReceipt.companyId !== 'UNASSIGNED'
+      ? companies.find(c => c.id === selectedReceipt.companyId)
+      : undefined;
+  const billingSummary = computeReceiptBillingAmounts(selectedReceipt);
 
   return (
     <>
@@ -84,9 +93,7 @@ export const InboundReceiptDetailModal: React.FC<InboundReceiptDetailModalProps>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 p-4 bg-slate-50 rounded-lg border border-slate-200">
                 <div>
                   <span className="text-slate-400 block mb-0.5">廠商送貨單號</span>
-                  <span className="font-mono font-bold text-slate-800 text-sm">
-                    {selectedReceipt.deliveryNoteNumber}
-                  </span>
+                  <DeliveryNoteBadge deliveryNoteNumber={selectedReceipt.deliveryNoteNumber} />
                 </div>
 
                 <div>
@@ -128,6 +135,19 @@ export const InboundReceiptDetailModal: React.FC<InboundReceiptDetailModalProps>
                     {selectedReceipt.projectNameSnapshot}
                   </span>
                 </div>
+
+                <div className="col-span-2 sm:col-span-4 pt-2 border-t border-slate-200/80 flex items-center justify-between">
+                  <span className="text-slate-400">開票／歸屬公司</span>
+                  {assignedComp ? (
+                    <span className="font-bold text-slate-800">
+                      {assignedComp.name} {assignedComp.taxId ? `(統編: ${assignedComp.taxId})` : ''}
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+                      ⏳ 尚未指定開票公司（待確認補填或由會計對帳決定）
+                    </span>
+                  )}
+                </div>
               </div>
 
               {selectedReceipt.attachmentFileName && (
@@ -147,43 +167,63 @@ export const InboundReceiptDetailModal: React.FC<InboundReceiptDetailModalProps>
                   <table className="w-full text-left">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
-                        <th className="py-2 px-3 text-center w-8">#</th>
-                        <th className="py-2 px-3">品名</th>
-                        <th className="py-2 px-3">規格</th>
-                        <th className="py-2 px-3 text-center">單位</th>
-                        <th className="py-2 px-3 text-right">數量</th>
-                        <th className="py-2 px-3 text-right">單價</th>
-                        <th className="py-2 px-3 text-right">小計</th>
-                        <th className="py-2 px-3">備註</th>
+                        <th className="py-2 px-2.5 text-center w-8">#</th>
+                        <th className="py-2 px-2.5">明細歸屬案場</th>
+                        <th className="py-2 px-2.5">品名 / 款項歸屬</th>
+                        <th className="py-2 px-2.5">規格</th>
+                        <th className="py-2 px-2.5 text-center">單位</th>
+                        <th className="py-2 px-2.5 text-right">數量</th>
+                        <th className="py-2 px-2.5 text-right">單價</th>
+                        <th className="py-2 px-2.5 text-right">小計</th>
+                        <th className="py-2 px-2.5">備註</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {(selectedReceipt.items || []).map((it, idx) => (
-                        <tr key={it.id || idx}>
-                          <td className="py-2 px-3 text-center text-slate-400 font-mono">{idx + 1}</td>
-                          <td className="py-2 px-3 font-bold text-slate-900">{it.itemName}</td>
-                          <td className="py-2 px-3 text-slate-600">{it.spec || '—'}</td>
-                          <td className="py-2 px-3 text-center text-slate-600 font-medium">{it.unit}</td>
-                          <td className="py-2 px-3 text-right font-mono font-bold text-slate-800">{it.quantity}</td>
-                          <td className="py-2 px-3 text-right font-mono text-slate-600">
-                            ${Number(it.unitPrice).toLocaleString()}
-                          </td>
-                          <td className="py-2 px-3 text-right font-mono font-bold text-indigo-700">
-                            ${Number(it.lineTotal).toLocaleString()}
-                          </td>
-                          <td className="py-2 px-3 text-slate-500">{it.notes || '—'}</td>
-                        </tr>
-                      ))}
+                      {(selectedReceipt.items || []).map((it, idx) => {
+                        const isDirect = it.billingOwnership === 'PARTNER_DIRECT';
+                        return (
+                          <tr key={it.id || idx} className={isDirect ? 'bg-amber-50/40' : ''}>
+                            <td className="py-2 px-2.5 text-center text-slate-400 font-mono">{idx + 1}</td>
+                            <td className="py-2 px-2.5 text-indigo-700 font-semibold">
+                              {it.projectNameSnapshot || selectedReceipt.projectNameSnapshot || '—'}
+                            </td>
+                            <td className="py-2 px-2.5">
+                              <div className="font-bold text-slate-900">{it.itemName}</div>
+                              {isDirect && (
+                                <span className="inline-block mt-0.5 px-1.5 py-0.2 rounded text-[10px] bg-amber-100 text-amber-900 border border-amber-300 font-bold">
+                                  🤝 協力直付{it.directPayPartnerNameSnapshot ? `：${it.directPayPartnerNameSnapshot}` : ' (不入我帳)'}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-2.5 text-slate-600">{it.spec || '—'}</td>
+                            <td className="py-2 px-2.5 text-center text-slate-600 font-medium">{it.unit}</td>
+                            <td className="py-2 px-2.5 text-right font-mono font-bold text-slate-800">{it.quantity}</td>
+                            <td className="py-2 px-2.5 text-right font-mono text-slate-600">
+                              ${Number(it.unitPrice).toLocaleString()}
+                            </td>
+                            <td className={`py-2 px-2.5 text-right font-mono font-bold ${
+                              isDirect ? 'text-amber-700 line-through' : 'text-indigo-700'
+                            }`}>
+                              ${Number(it.lineTotal).toLocaleString()}
+                            </td>
+                            <td className="py-2 px-2.5 text-slate-500">{it.notes || '—'}</td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                     <tfoot>
                       <tr className="bg-slate-50 font-bold border-t border-slate-200">
-                        <td colSpan={6} className="py-2 px-3 text-right text-slate-700">
-                          合計未稅金額：
+                        <td colSpan={7} className="py-2 px-3 text-right text-slate-700">
+                          {billingSummary.partnerDirectAmount > 0 ? '我方應計未稅合計：' : '合計未稅金額：'}
                         </td>
                         <td className="py-2 px-3 text-right font-mono text-indigo-700">
-                          ${Number(selectedReceipt.totalAmount).toLocaleString()}
+                          ${billingSummary.selfPayableAmount.toLocaleString()}
                         </td>
-                        <td></td>
+                        <td className="py-2 px-2.5 text-[11px] font-normal text-amber-800">
+                          {billingSummary.partnerDirectAmount > 0
+                            ? `協力直付備查 $${billingSummary.partnerDirectAmount.toLocaleString()}`
+                            : ''}
+                        </td>
                       </tr>
                     </tfoot>
                   </table>
@@ -298,7 +338,8 @@ export const InboundReceiptDetailModal: React.FC<InboundReceiptDetailModalProps>
           <div className="text-center border-b pb-4">
             <h2 className="text-xl font-bold tracking-wider text-slate-900">工程現場進貨簽收單</h2>
             <div className="text-xs text-slate-500 font-mono mt-1">
-              單號: {selectedReceipt.receiptNumber} | 送貨單號: {selectedReceipt.deliveryNoteNumber}
+              單號: {selectedReceipt.receiptNumber} | 送貨單號: {selectedReceipt.deliveryNoteNumber || '待簽收自編'}
+              {isAutoDeliveryNote(selectedReceipt.deliveryNoteNumber) ? ' (系統自編)' : ''}
             </div>
           </div>
 
@@ -325,6 +366,7 @@ export const InboundReceiptDetailModal: React.FC<InboundReceiptDetailModalProps>
                 <thead className="bg-slate-100 border-b border-slate-300 font-bold">
                   <tr>
                     <th className="p-2 border-r border-slate-300 text-center w-10">項</th>
+                    <th className="p-2 border-r border-slate-300">案場</th>
                     <th className="p-2 border-r border-slate-300">品名</th>
                     <th className="p-2 border-r border-slate-300">規格</th>
                     <th className="p-2 border-r border-slate-300 text-center">單位</th>
@@ -337,7 +379,11 @@ export const InboundReceiptDetailModal: React.FC<InboundReceiptDetailModalProps>
                   {(selectedReceipt.items || []).map((it, i) => (
                     <tr key={i}>
                       <td className="p-2 border-r border-slate-200 text-center font-mono">{i + 1}</td>
-                      <td className="p-2 border-r border-slate-200 font-bold">{it.itemName}</td>
+                      <td className="p-2 border-r border-slate-200">{it.projectNameSnapshot || selectedReceipt.projectNameSnapshot}</td>
+                      <td className="p-2 border-r border-slate-200 font-bold">
+                        {it.itemName}
+                        {it.billingOwnership === 'PARTNER_DIRECT' ? ' (協力直付)' : ''}
+                      </td>
                       <td className="p-2 border-r border-slate-200">{it.spec || '-'}</td>
                       <td className="p-2 border-r border-slate-200 text-center">{it.unit}</td>
                       <td className="p-2 border-r border-slate-200 text-right font-mono">{it.quantity}</td>
@@ -350,10 +396,10 @@ export const InboundReceiptDetailModal: React.FC<InboundReceiptDetailModalProps>
                 </tbody>
                 <tfoot>
                   <tr className="bg-slate-50 border-t border-slate-300 font-bold">
-                    <td colSpan={6} className="p-2 text-right">
-                      合計未稅 (NT$)：
+                    <td colSpan={7} className="p-2 text-right">
+                      {billingSummary.partnerDirectAmount > 0 ? '我方應計未稅合計 (NT$)：' : '合計未稅 (NT$)：'}
                     </td>
-                    <td className="p-2 text-right font-mono">${selectedReceipt.totalAmount.toLocaleString()}</td>
+                    <td className="p-2 text-right font-mono">${billingSummary.selfPayableAmount.toLocaleString()}</td>
                   </tr>
                 </tfoot>
               </table>

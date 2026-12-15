@@ -40,6 +40,7 @@ interface SystemHubWorkspaceProps {
   onDataChanged: () => void;
   triggerToast: (msg: string) => void;
   onOpenDatabaseCenter?: () => void;
+  onCleanFactoryReset?: (operatorName?: string) => void;
   onSwitchToWorkspaceTest?: () => void;
 }
 
@@ -51,6 +52,7 @@ export const SystemHubWorkspace: React.FC<SystemHubWorkspaceProps> = ({
   onDataChanged,
   triggerToast,
   onOpenDatabaseCenter,
+  onCleanFactoryReset,
   onSwitchToWorkspaceTest
 }) => {
   const { currentUser, isSuperadmin, isBoss, isAdmin } = useAuth();
@@ -219,6 +221,7 @@ export const SystemHubWorkspace: React.FC<SystemHubWorkspaceProps> = ({
             onDataChanged={onDataChanged}
             triggerToast={triggerToast}
             onOpenDatabaseCenter={onOpenDatabaseCenter}
+            onCleanFactoryReset={onCleanFactoryReset}
           />
         )}
 

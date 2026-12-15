@@ -9,6 +9,8 @@ import {
   Scissors,
 } from 'lucide-react';
 import { Company, InboundReceipt } from '../../../types/erp';
+import { computeReceiptBillingAmounts } from '../../../db/sqlite';
+import { DeliveryNoteBadge } from '../../inbound/DeliveryNoteBadge';
 
 interface ApReconciliationReceiptsSelectorProps {
   visibleReceipts: InboundReceipt[];
@@ -114,8 +116,11 @@ export const ApReconciliationReceiptsSelector: React.FC<ApReconciliationReceipts
           visibleReceipts.map((rec) => {
             const isChecked = selectedReceiptIds.includes(rec.id);
             const isExpanded = expandedReceiptIds.includes(rec.id);
-            const rComp = companies.find(c => c.id === rec.companyId);
-            const isDiffCompany = Boolean(rec.companyId && rec.companyId !== recCompanyId);
+            const rComp = rec.companyId && rec.companyId !== 'UNASSIGNED'
+              ? companies.find(c => c.id === rec.companyId)
+              : undefined;
+            const isDiffCompany = Boolean(rec.companyId && rec.companyId !== 'UNASSIGNED' && rec.companyId !== recCompanyId);
+            const billing = computeReceiptBillingAmounts(rec);
 
             return (
               <div key={rec.id} className="transition-colors">
@@ -148,8 +153,8 @@ export const ApReconciliationReceiptsSelector: React.FC<ApReconciliationReceipts
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono font-bold text-slate-900">{rec.receiptNumber}</span>
-                        <span className="text-indigo-700 font-mono font-semibold">送貨單: {rec.deliveryNoteNumber}</span>
-                        {rComp && (
+                        <DeliveryNoteBadge deliveryNoteNumber={rec.deliveryNoteNumber} compact />
+                        {rComp ? (
                           <span className={`text-[10px] px-1.5 py-0.2 rounded font-bold border ${
                             isDiffCompany
                               ? 'bg-amber-100 text-amber-900 border-amber-300'
@@ -157,7 +162,11 @@ export const ApReconciliationReceiptsSelector: React.FC<ApReconciliationReceipts
                           }`}>
                             {rComp.shortName || rComp.name}
                           </span>
-                        )}
+                        ) : (!rec.companyId || rec.companyId === 'UNASSIGNED') ? (
+                          <span className="text-[10px] px-1.5 py-0.2 rounded font-bold border bg-amber-50 text-amber-800 border-amber-200">
+                            ⏳ 待定開票公司
+                          </span>
+                        ) : null}
                         <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded font-sans">
                           {rec.receivedDate}
                         </span>
@@ -169,9 +178,9 @@ export const ApReconciliationReceiptsSelector: React.FC<ApReconciliationReceipts
                             拆自 {rec.parentReceiptNumber}
                           </span>
                         )}
-                        {rec.splitGroupTag && (
-                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 border border-amber-300 font-bold">
-                            {rec.splitGroupTag}
+                        {billing.partnerDirectAmount > 0 && (
+                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-50 text-amber-900 border border-amber-200 font-bold">
+                            🤝 含直付備查
                           </span>
                         )}
                       </div>
@@ -202,8 +211,13 @@ export const ApReconciliationReceiptsSelector: React.FC<ApReconciliationReceipts
                       )}
                     <div className="text-right">
                       <div className="font-mono font-black text-slate-900">
-                        NT$ {rec.totalAmount.toLocaleString()}
+                        NT$ {billing.selfPayableAmount.toLocaleString()}
                       </div>
+                      {billing.partnerDirectAmount > 0 && (
+                        <div className="text-[10px] text-amber-700 font-mono">
+                          另直付 ${billing.partnerDirectAmount.toLocaleString()}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -230,7 +244,8 @@ export const ApReconciliationReceiptsSelector: React.FC<ApReconciliationReceipts
                             <tr>
                               <th className="p-1.5 w-8 text-center">#</th>
                               <th className="p-1.5">材料/品名名稱</th>
-                              <th className="p-1.5">規格/型號</th>
+                              <th className="p-1.5">歸屬案場</th>
+                              <th className="p-1.5">款項歸屬</th>
                               <th className="p-1.5 text-center">單位</th>
                               <th className="p-1.5 text-right">簽收數量</th>
                               <th className="p-1.5 text-right">採購單價</th>
@@ -239,18 +254,37 @@ export const ApReconciliationReceiptsSelector: React.FC<ApReconciliationReceipts
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100 font-mono">
-                            {rec.items.map((it, idx) => (
-                              <tr key={it.id || idx} className="hover:bg-slate-50/70">
-                                <td className="p-1.5 text-center text-slate-400">{idx + 1}</td>
-                                <td className="p-1.5 font-bold text-slate-900 font-sans">{it.itemName}</td>
-                                <td className="p-1.5 text-slate-600 font-sans">{it.spec || '標準規格'}</td>
-                                <td className="p-1.5 text-center text-slate-600 font-sans">{it.unit}</td>
-                                <td className="p-1.5 text-right text-slate-800">{it.quantity}</td>
-                                <td className="p-1.5 text-right text-slate-600">NT$ {it.unitPrice.toLocaleString()}</td>
-                                <td className="p-1.5 text-right font-black text-slate-900">NT$ {it.lineTotal.toLocaleString()}</td>
-                                <td className="p-1.5 text-slate-500 font-sans max-w-xs truncate">{it.notes || '—'}</td>
-                              </tr>
-                            ))}
+                            {rec.items.map((it, idx) => {
+                              const isDirect = it.billingOwnership === 'PARTNER_DIRECT';
+                              return (
+                                <tr key={it.id || idx} className={isDirect ? 'bg-amber-50/40' : 'hover:bg-slate-50/70'}>
+                                  <td className="p-1.5 text-center text-slate-400">{idx + 1}</td>
+                                  <td className="p-1.5 font-sans">
+                                    <div className="font-bold text-slate-900">{it.itemName}</div>
+                                    {it.spec && <div className="text-[10px] text-slate-500">{it.spec}</div>}
+                                  </td>
+                                  <td className="p-1.5 text-slate-700 font-sans">
+                                    {it.projectNameSnapshot || rec.projectNameSnapshot || '—'}
+                                  </td>
+                                  <td className="p-1.5 font-sans">
+                                    {isDirect ? (
+                                      <span className="inline-block px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold">
+                                        🤝 直付{it.directPayPartnerNameSnapshot ? ` (${it.directPayPartnerNameSnapshot})` : ''}
+                                      </span>
+                                    ) : (
+                                      <span className="text-[10px] text-slate-600">我方帳務</span>
+                                    )}
+                                  </td>
+                                  <td className="p-1.5 text-center text-slate-600 font-sans">{it.unit}</td>
+                                  <td className="p-1.5 text-right text-slate-800">{it.quantity}</td>
+                                  <td className="p-1.5 text-right text-slate-600">NT$ {it.unitPrice.toLocaleString()}</td>
+                                  <td className={`p-1.5 text-right font-black ${isDirect ? 'text-amber-800 line-through' : 'text-slate-900'}`}>
+                                    NT$ {it.lineTotal.toLocaleString()}
+                                  </td>
+                                  <td className="p-1.5 text-slate-500 font-sans max-w-xs truncate">{it.notes || '—'}</td>
+                                </tr>
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>

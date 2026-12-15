@@ -13,6 +13,9 @@ import {
   Shield
 } from 'lucide-react';
 import { BusinessPartner } from '../../types/erp';
+import { computeReceiptBillingAmounts } from '../../db/sqlite';
+import { DeliveryNoteBadge } from '../inbound/DeliveryNoteBadge';
+import { getSplitMode } from '../finance/ap/ApInvoiceSplitsSection';
 import { formatMonthLabel, PartnerMonthlyActivity } from './partnerActivityUtils';
 
 interface PartnerMonthlyDetailModalProps {
@@ -202,7 +205,9 @@ export const PartnerMonthlyDetailModal: React.FC<PartnerMonthlyDetailModalProps>
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {activity.receipts.map(({ receipt, partnerName, reconciliation, linkedPayment, linkedPayments, isPaid, isPartiallyPaid }) => (
+                  {activity.receipts.map(({ receipt, partnerName, reconciliation, linkedPayment, linkedPayments, isPaid, isPartiallyPaid }) => {
+                    const billing = computeReceiptBillingAmounts(receipt);
+                    return (
                     <div
                       key={receipt.id}
                       className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs"
@@ -223,11 +228,6 @@ export const PartnerMonthlyDetailModal: React.FC<PartnerMonthlyDetailModalProps>
                               拆自 {receipt.parentReceiptNumber}
                             </span>
                           )}
-                          {receipt.splitGroupTag && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 font-bold">
-                              {receipt.splitGroupTag}
-                            </span>
-                          )}
                           <span className="font-mono text-slate-500">{receipt.receivedDate}</span>
                           {(receipt.projectNameSnapshot || receipt.projectCodeSnapshot) && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-semibold text-[11px]">
@@ -235,11 +235,7 @@ export const PartnerMonthlyDetailModal: React.FC<PartnerMonthlyDetailModalProps>
                               <span>{receipt.projectNameSnapshot || receipt.projectCodeSnapshot}</span>
                             </span>
                           )}
-                          {receipt.deliveryNoteNumber && (
-                            <span className="text-[11px] text-slate-500 font-mono">
-                              送貨單：{receipt.deliveryNoteNumber}
-                            </span>
-                          )}
+                          <DeliveryNoteBadge deliveryNoteNumber={receipt.deliveryNoteNumber} compact />
                           <span
                             className={`text-[10px] px-2 py-0.5 rounded font-bold border ${
                               receipt.status === 'POSTED'
@@ -283,9 +279,16 @@ export const PartnerMonthlyDetailModal: React.FC<PartnerMonthlyDetailModalProps>
                           )}
 
                           {canViewInboundMoney && (
-                            <span className="font-mono font-bold text-slate-900 tabular-nums">
-                              NT$ {Number(receipt.totalAmount || 0).toLocaleString()}
-                            </span>
+                            <div className="text-right">
+                              <span className="font-mono font-bold text-slate-900 tabular-nums">
+                                NT$ {billing.selfPayableAmount.toLocaleString()}
+                              </span>
+                              {billing.partnerDirectAmount > 0 && (
+                                <span className="ml-1.5 text-[10px] font-mono text-amber-700">
+                                  (另直付 ${billing.partnerDirectAmount.toLocaleString()})
+                                </span>
+                              )}
+                            </div>
                           )}
                         </div>
                       </div>
@@ -297,6 +300,7 @@ export const PartnerMonthlyDetailModal: React.FC<PartnerMonthlyDetailModalProps>
                             <thead>
                               <tr className="bg-slate-50 text-slate-500 border-b border-slate-100">
                                 <th className="py-2 px-3 font-semibold">品名 / 料號</th>
+                                <th className="py-2 px-3 font-semibold">案場 / 款項歸屬</th>
                                 <th className="py-2 px-3 font-semibold">規格說明</th>
                                 <th className="py-2 px-3 font-semibold text-right">數量</th>
                                 <th className="py-2 px-3 font-semibold text-center">單位</th>
@@ -309,8 +313,10 @@ export const PartnerMonthlyDetailModal: React.FC<PartnerMonthlyDetailModalProps>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100">
-                              {receipt.items.map((item, idx) => (
-                                <tr key={item.id || idx} className="hover:bg-slate-50/70">
+                              {receipt.items.map((item, idx) => {
+                                const isDirect = item.billingOwnership === 'PARTNER_DIRECT';
+                                return (
+                                <tr key={item.id || idx} className={isDirect ? 'bg-amber-50/40' : 'hover:bg-slate-50/70'}>
                                   <td className="py-2 px-3 font-medium text-slate-800">
                                     {item.itemName}
                                     {item.itemCode && (
@@ -318,6 +324,16 @@ export const PartnerMonthlyDetailModal: React.FC<PartnerMonthlyDetailModalProps>
                                         [{item.itemCode}]
                                       </span>
                                     )}
+                                  </td>
+                                  <td className="py-2 px-3">
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      <span className="text-slate-700">{item.projectNameSnapshot || receipt.projectNameSnapshot || '—'}</span>
+                                      {isDirect && (
+                                        <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 border border-amber-300 font-bold">
+                                          🤝 直付{item.directPayPartnerNameSnapshot ? ` (${item.directPayPartnerNameSnapshot})` : ''}
+                                        </span>
+                                      )}
+                                    </div>
                                   </td>
                                   <td className="py-2 px-3 text-slate-500">{item.spec || '-'}</td>
                                   <td className="py-2 px-3 text-right font-mono font-bold text-slate-800 tabular-nums">
@@ -329,13 +345,14 @@ export const PartnerMonthlyDetailModal: React.FC<PartnerMonthlyDetailModalProps>
                                       <td className="py-2 px-3 text-right font-mono text-slate-600 tabular-nums">
                                         {Number(item.unitPrice || 0).toLocaleString()}
                                       </td>
-                                      <td className="py-2 px-3 text-right font-mono font-bold text-slate-900 tabular-nums">
+                                      <td className={`py-2 px-3 text-right font-mono font-bold tabular-nums ${isDirect ? 'text-amber-800 line-through' : 'text-slate-900'}`}>
                                         NT$ {Number(item.lineTotal || 0).toLocaleString()}
                                       </td>
                                     </>
                                   )}
                                 </tr>
-                              ))}
+                                );
+                              })}
                             </tbody>
                           </table>
                         </div>
@@ -345,7 +362,8 @@ export const PartnerMonthlyDetailModal: React.FC<PartnerMonthlyDetailModalProps>
                         </div>
                       )}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -404,18 +422,25 @@ export const PartnerMonthlyDetailModal: React.FC<PartnerMonthlyDetailModalProps>
                       </div>
                       {isMultiSplit && (
                         <div className="flex flex-wrap gap-1.5 pt-1 border-t border-slate-200/70">
-                          {activeSplits.map(sp => (
-                            <span
-                              key={sp.id}
-                              className={`text-[10px] px-2 py-0.5 rounded border font-mono ${
-                                sp.status === 'PAID'
-                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                  : 'bg-white text-slate-700 border-slate-200'
-                              }`}
-                            >
-                              #{sp.seqIndex} {sp.hasInvoice ? (sp.invoiceNumber || '待補票') : '免票現金'} · NT$ {sp.totalAmount.toLocaleString()} ({sp.status === 'PAID' ? '已付' : '待付'})
-                            </span>
-                          ))}
+                          {activeSplits.map(sp => {
+                            const isDirect = getSplitMode(sp) === 'PARTNER_DIRECT';
+                            return (
+                              <span
+                                key={sp.id}
+                                className={`text-[10px] px-2 py-0.5 rounded border font-mono ${
+                                  isDirect
+                                    ? 'bg-amber-50 text-amber-900 border-amber-300'
+                                    : sp.status === 'PAID'
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                    : 'bg-white text-slate-700 border-slate-200'
+                                }`}
+                              >
+                                {isDirect
+                                  ? `#${sp.seqIndex} 🤝 協力直付 (${sp.directPayPartnerName || '廠商另開'}) · 轉出 NT$ ${sp.netAmount.toLocaleString()}`
+                                  : `#${sp.seqIndex} ${sp.hasInvoice ? (sp.invoiceNumber || '待補票') : '免票現金'} · NT$ ${sp.totalAmount.toLocaleString()} (${sp.status === 'PAID' ? '已付' : '待付'})`}
+                              </span>
+                            );
+                          })}
                         </div>
                       )}
                     </div>

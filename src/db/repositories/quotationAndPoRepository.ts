@@ -3,9 +3,7 @@ import type {
   Quotation,
   QuotationBillingMilestone,
   QuotationItem,
-  QuotationRevision,
-  Subcontract,
-  Valuation
+  QuotationRevision
 } from '../../types/erp';
 import {
   getDbInstance,
@@ -391,63 +389,5 @@ export function getAllPurchaseOrders(): PurchaseOrder[] {
     version: Number(v[19]),
     createdAt: String(v[20]),
     updatedAt: String(v[21]),
-  }));
-}
-
-// 讀取下包合約
-export function getAllSubcontracts(): Subcontract[] {
-  const dbInstance = getDbInstance();
-  if (!dbInstance) return [];
-  const res = dbInstance.exec(`SELECT * FROM subcontracts ORDER BY contractCode DESC;`);
-  if (!res.length) return [];
-  return res[0].values.map(v => ({
-    id: String(v[0]),
-    contractCode: String(v[1]),
-    projectId: String(v[2]),
-    subcontractorId: String(v[3]),
-    companyId: String(v[4]),
-    subcontractorName: String(v[5]),
-    projectName: String(v[6]),
-    contractName: String(v[7]),
-    totalAmount: Number(v[8] || 0),
-    retentionRate: Number(v[9] || 10),
-    prepaidAmount: Number(v[10] || 0),
-    prepaidRemaining: Number(v[11] || 0),
-    startDate: String(v[12]),
-    endDate: String(v[13]),
-    status: v[14] as Subcontract['status'],
-  }));
-}
-
-// 讀取估驗單
-export function getAllValuations(): Valuation[] {
-  const dbInstance = getDbInstance();
-  if (!dbInstance) return [];
-  const res = dbInstance.exec(`SELECT * FROM valuations WHERE isDeleted = 0 ORDER BY valuationNumber DESC;`);
-  if (!res.length) return [];
-  return res[0].values.map(v => ({
-    id: String(v[0]),
-    valuationNumber: String(v[1]),
-    subcontractId: String(v[2]),
-    projectId: String(v[3]),
-    subcontractorId: String(v[4]),
-    companyId: String(v[5]),
-    periodIndex: Number(v[6]),
-    periodName: String(v[7]),
-    cumulativeProgressPct: Number(v[8] || 0),
-    grossAmount: Number(v[9] || 0),
-    retentionDeductionAmount: Number(v[10] || 0),
-    prepaidDeductionAmount: Number(v[11] || 0),
-    otherDeductionAmount: Number(v[12] || 0),
-    netPayableAmount: Number(v[13] || 0),
-    taxAmount: Number(v[14] || 0),
-    totalAmount: Number(v[15] || 0),
-    status: v[16] as Valuation['status'],
-    counterpartyNameSnapshot: String(v[17] || ''),
-    projectNameSnapshot: String(v[18] || ''),
-    isDeleted: Boolean(v[19]),
-    version: Number(v[20]),
-    createdAt: String(v[21]),
-    updatedAt: String(v[22]),
   }));
 }

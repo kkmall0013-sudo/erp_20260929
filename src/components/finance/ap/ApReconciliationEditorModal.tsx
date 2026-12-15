@@ -18,6 +18,7 @@ import {
   InboundReceipt,
 } from '../../../types/erp';
 import {
+  computeReceiptBillingAmounts,
   createApReconciliation,
   updateApReconciliation,
 } from '../../../db/sqlite';
@@ -34,6 +35,7 @@ import {
 import {
   ApInvoiceSplitsSection,
   evaluateInvoiceSplits,
+  getSplitMode,
 } from './ApInvoiceSplitsSection';
 
 interface ApReconciliationEditorModalProps {
@@ -145,6 +147,7 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
       const existingSplits = (editingRec.invoiceSplits || []).filter(s => s.status !== 'VOIDED');
       const shouldEnableSplit =
         existingSplits.length > 1 ||
+        existingSplits.some(s => getSplitMode(s) === 'PARTNER_DIRECT') ||
         (existingSplits.length === 1 &&
           (existingSplits[0].buyerCompanyId !== editingRec.companyId ||
             existingSplits[0].hasInvoice !== (editingRec.hasInvoice !== false)));
@@ -172,7 +175,7 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
       setRecIsBossAdvance(false);
       setRecReceiptCompanyFilter('ALL');
 
-      const receiptCompanyId = vPending.find(r => r.companyId)?.companyId;
+      const receiptCompanyId = vPending.find(r => r.companyId && r.companyId !== 'UNASSIGNED')?.companyId;
       const preferredCompanyId = receiptCompanyId || bp?.companyId || (companies.length > 0 ? companies[0].id : 'COMP-01');
       setRecCompanyId(preferredCompanyId);
       setRecPaymentTermNotes(bp?.paymentMethodNotes?.trim() || '');
@@ -196,7 +199,7 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
     setRecManualTax('');
     setRecIsBossAdvance(false);
 
-    const receiptCompanyId = vPending.find(r => r.companyId)?.companyId;
+    const receiptCompanyId = vPending.find(r => r.companyId && r.companyId !== 'UNASSIGNED')?.companyId;
     const preferredCompanyId = receiptCompanyId || bp?.companyId || (companies.length > 0 ? companies[0].id : 'COMP-01');
     setRecCompanyId(preferredCompanyId);
     setRecPaymentTermNotes(bp?.paymentMethodNotes?.trim() || '');
@@ -206,7 +209,13 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
 
   const recCalculations = useMemo(() => {
     const selectedReceipts = inboundReceipts.filter(r => recSelectedReceiptIds.includes(r.id));
-    const inboundTotal = selectedReceipts.reduce((sum, r) => sum + r.totalAmount, 0);
+    let inboundTotal = 0;
+    let inboundPartnerDirectMemo = 0;
+    for (const r of selectedReceipts) {
+      const b = computeReceiptBillingAmounts(r);
+      inboundTotal += b.selfPayableAmount;
+      inboundPartnerDirectMemo += b.partnerDirectAmount;
+    }
     const discount = Math.max(0, recDiscountAmount || 0);
     const baseAmount = Math.max(0, inboundTotal - discount);
 
@@ -243,6 +252,7 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
     return {
       selectedReceipts,
       inboundTotal,
+      inboundPartnerDirectMemo,
       discount,
       autoTax,
       finalTax,
@@ -279,6 +289,7 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
           reconciliationId: editingRecId || '',
           seqIndex: 1,
           buyerCompanyId: recCompanyId || companies[0]?.id || 'COMP-01',
+          splitMode: hasInv ? 'INVOICE' : 'NO_INVOICE_CASH',
           hasInvoice: hasInv,
           invoiceNumber: hasInv ? recInvoiceNumber.trim().toUpperCase() : '',
           invoiceDate: hasInv ? formatLocalYmd(new Date()) : undefined,
@@ -340,25 +351,36 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
     let payload: Parameters<typeof createApReconciliation>[0];
 
     if (multiSplitMode) {
-      const normalizedSplits: ApReconciliationInvoiceSplit[] = invoiceSplitsDraft.map((sp, idx) => ({
-        ...sp,
-        seqIndex: idx + 1,
-        taxAmount: sp.hasInvoice ? sp.taxAmount : 0,
-        totalAmount: Number(sp.netAmount || 0) + (sp.hasInvoice ? Number(sp.taxAmount || 0) : 0),
-        isBossAdvance: Boolean(
-          sp.hasInvoice && bossInvoicePolicy === 'ALLOW_BOSS_ADVANCE' && sp.isBossAdvance
-        ),
-        status: sp.status === 'PAID' ? 'PAID' : statusVal,
-      }));
-      const invoicedNums = normalizedSplits
+      const normalizedSplits: ApReconciliationInvoiceSplit[] = invoiceSplitsDraft.map((sp, idx) => {
+        const mode = getSplitMode(sp);
+        const isPartnerDirect = mode === 'PARTNER_DIRECT';
+        const hasInv = !isPartnerDirect && sp.hasInvoice;
+        const taxAmt = hasInv ? Number(sp.taxAmount || 0) : 0;
+        const totalAmt = isPartnerDirect ? 0 : Number(sp.netAmount || 0) + taxAmt;
+        return {
+          ...sp,
+          seqIndex: idx + 1,
+          splitMode: mode,
+          hasInvoice: hasInv,
+          taxType: hasInv ? 'TAX_EXCLUSIVE' : 'TAX_EXEMPT',
+          taxAmount: taxAmt,
+          totalAmount: totalAmt,
+          isBossAdvance: Boolean(
+            hasInv && bossInvoicePolicy === 'ALLOW_BOSS_ADVANCE' && sp.isBossAdvance
+          ),
+          status: sp.status === 'PAID' ? 'PAID' : isPartnerDirect && isApproved ? 'PAID' : statusVal,
+        };
+      });
+      const nonDirectSplits = normalizedSplits.filter(s => getSplitMode(s) !== 'PARTNER_DIRECT');
+      const invoicedNums = nonDirectSplits
         .filter(s => s.hasInvoice)
         .map(s => s.invoiceNumber?.trim() || 'PENDING_NEXT');
-      const anyInvoice = normalizedSplits.some(s => s.hasInvoice);
-      const anyBossAdv = normalizedSplits.some(s => s.isBossAdvance);
+      const anyInvoice = nonDirectSplits.some(s => s.hasInvoice);
+      const anyBossAdv = nonDirectSplits.some(s => s.isBossAdvance);
 
       payload = {
         reconciliationNumber: '',
-        companyId: normalizedSplits[0]?.buyerCompanyId || recCompanyId,
+        companyId: nonDirectSplits[0]?.buyerCompanyId || recCompanyId,
         vendorId: recTargetVendorId,
         vendorName,
         billingPeriod: recBillingPeriod,
@@ -453,10 +475,10 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
   );
   const visibleReceipts =
     recReceiptCompanyFilter === 'MATCH_COMPANY'
-      ? vendorPendingAll.filter(r => !r.companyId || r.companyId === recCompanyId)
+      ? vendorPendingAll.filter(r => !r.companyId || r.companyId === 'UNASSIGNED' || r.companyId === recCompanyId)
       : vendorPendingAll;
   const selectedMismatched = recCalculations.selectedReceipts.filter(
-    r => r.companyId && r.companyId !== recCompanyId
+    r => Boolean(r.companyId && r.companyId !== 'UNASSIGNED' && r.companyId !== recCompanyId)
   );
   const selectedBuyerComp = companies.find(c => c.id === recCompanyId);
 
@@ -655,7 +677,7 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
             )}
           </div>
 
-          {/* 多張發票／跨法人／混合現金拆帳模式 */}
+          {/* 多張發票／跨法人／混合現金／協力直付拆帳模式 */}
           <ApInvoiceSplitsSection
             multiSplitMode={multiSplitMode}
             onToggleMultiSplitMode={handleToggleMultiSplitMode}
@@ -665,6 +687,7 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
             defaultCompanyId={recCompanyId}
             defaultInvoiceDate={formatLocalYmd(new Date())}
             companies={companies}
+            partners={partners}
             taxRate={taxRate}
             taxRatePct={taxRatePct}
             taxTolerance={taxTolerance}
@@ -679,18 +702,27 @@ export const ApReconciliationEditorModal: React.FC<ApReconciliationEditorModalPr
               </div>
               <div className="text-xs text-indigo-700 mt-0.5">
                 {multiSplitMode
-                  ? `多筆拆帳 (${invoiceSplitsDraft.length} 筆憑證／現金) · 未稅淨額 NT$ ${baseNetForSplits.toLocaleString()} + 營業稅合計 NT$ ${splitEval.splitsTaxSum.toLocaleString()}`
+                  ? `多筆拆帳 (${invoiceSplitsDraft.length} 筆) · 我方實付未稅 NT$ ${splitEval.selfNetSum.toLocaleString()}${
+                      splitEval.partnerDirectNetSum > 0
+                        ? `（已扣除協力直付轉出 NT$ ${splitEval.partnerDirectNetSum.toLocaleString()}）`
+                        : ''
+                    } + 我方營業稅 NT$ ${splitEval.splitsTaxSum.toLocaleString()}`
                   : recTaxType === 'TAX_EXCLUSIVE'
                   ? `未稅進貨 NT$ ${recCalculations.inboundTotal.toLocaleString()} - 折讓 NT$ ${recCalculations.discount.toLocaleString()} + 營業稅 NT$ ${recCalculations.finalTax.toLocaleString()}`
                   : recTaxType === 'TAX_INCLUSIVE'
                   ? `未稅銷售額 NT$ ${recCalculations.netExclusiveAmount.toLocaleString()} + 營業稅 NT$ ${recCalculations.finalTax.toLocaleString()} = 含稅總額 NT$ ${recCalculations.netPayable.toLocaleString()}（原額 ${recCalculations.inboundTotal.toLocaleString()} - 折讓 ${recCalculations.discount.toLocaleString()}）`
                   : `免稅進貨 NT$ ${recCalculations.inboundTotal.toLocaleString()} - 折讓 NT$ ${recCalculations.discount.toLocaleString()}（免計稅額）`}
               </div>
+              {recCalculations.inboundPartnerDirectMemo > 0 && (
+                <div className="text-[11px] text-amber-800 font-semibold mt-0.5">
+                  🤝 所選進貨單另含「預先標記協力直付」NT$ {recCalculations.inboundPartnerDirectMemo.toLocaleString()}（純備查，已自動排除於我方應付之外）
+                </div>
+              )}
             </div>
 
             <div className="text-right">
               <div className="text-[11px] text-slate-500">
-                核定營業稅：NT$ {(multiSplitMode ? splitEval.splitsTaxSum : recCalculations.finalTax).toLocaleString()} · 本期應付淨額
+                核定營業稅：NT$ {(multiSplitMode ? splitEval.splitsTaxSum : recCalculations.finalTax).toLocaleString()} · 本期我方應付淨額
               </div>
               <div className="text-2xl font-mono font-black text-indigo-700">
                 NT$ {(multiSplitMode ? splitEval.splitsGrandTotal : recCalculations.netPayable).toLocaleString()}

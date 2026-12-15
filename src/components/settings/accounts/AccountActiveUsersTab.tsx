@@ -489,17 +489,25 @@ export const AccountActiveUsersTab: React.FC<AccountActiveUsersTabProps> = ({
                       {/* 授權營運法人 */}
                       <td className="py-2.5 px-3">
                         <div className="flex flex-wrap gap-1">
-                          {(user.allowedCompanies || ['COMP-01']).map(cId => {
-                            const c = companies.find(item => item.id === cId);
-                            return (
-                              <span
-                                key={cId}
-                                className="text-[10px] px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 border border-slate-200 font-mono"
-                              >
-                                {c?.shortName || cId}
-                              </span>
-                            );
-                          })}
+                          {(user.allowedCompanies || []).length > 0 ? (
+                            (user.allowedCompanies || []).map(cId => {
+                              const c = companies.find(item => item.id === cId);
+                              return (
+                                <span
+                                  key={cId}
+                                  className="text-[10px] px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 border border-slate-200 font-mono"
+                                >
+                                  {c?.shortName || cId}
+                                </span>
+                              );
+                            })
+                          ) : (
+                            <span className="text-[10px] text-slate-400 italic">
+                              {user.role === 'SUPERADMIN' || user.role === 'BOSS' || user.canManageAllCompanies
+                                ? '全集團通用'
+                                : '尚未指派法人'}
+                            </span>
+                          )}
                         </div>
                       </td>
 

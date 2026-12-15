@@ -386,26 +386,32 @@ export const CompanyEntityFormPanel: React.FC<CompanyEntityFormPanelProps> = ({
                   <ShieldCheck className="w-4 h-4 text-emerald-600" />
                   <span>公司法定資質 (具備台灣 8 碼統編加權防呆與標準郵遞地址選單)</span>
                 </div>
-                {formData.taxId && formData.entityType === 'CORPORATION' && (
-                  <span
-                    className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded flex items-center gap-1 ${
-                      taxIdFeedback.isValid
-                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-300'
-                        : 'bg-rose-50 text-rose-700 border border-rose-300'
-                    }`}
-                  >
-                    {taxIdFeedback.isValid ? (
-                      <>
-                        <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                        <span>{taxIdFeedback.message}</span>
-                      </>
-                    ) : (
-                      <>
-                        <AlertCircle className="w-3 h-3 text-rose-600" />
-                        <span>{taxIdFeedback.message}</span>
-                      </>
-                    )}
-                  </span>
+                {formData.entityType === 'CORPORATION' && (
+                  formData.taxId ? (
+                    <span
+                      className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded flex items-center gap-1 ${
+                        taxIdFeedback.isValid
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-300'
+                          : 'bg-rose-50 text-rose-700 border border-rose-300'
+                      }`}
+                    >
+                      {taxIdFeedback.isValid ? (
+                        <>
+                          <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                          <span>{taxIdFeedback.message}</span>
+                        </>
+                      ) : (
+                        <>
+                          <AlertCircle className="w-3 h-3 text-rose-600" />
+                          <span>{taxIdFeedback.message}</span>
+                        </>
+                      )}
+                    </span>
+                  ) : (
+                    <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-300">
+                      待補填 8 碼統編（可先暫存）
+                    </span>
+                  )
                 )}
               </div>
 
@@ -413,7 +419,7 @@ export const CompanyEntityFormPanel: React.FC<CompanyEntityFormPanelProps> = ({
                 {formData.entityType === 'CORPORATION' && (
                   <div>
                     <label className="block text-slate-600 font-semibold mb-1">
-                      法人統一編號 (8 碼) <span className="text-rose-500">*</span>
+                      法人統一編號 (8 碼) <span className="text-amber-600 font-normal">(可先留空暫存)</span>
                     </label>
                     <input
                       type="text"
@@ -423,9 +429,11 @@ export const CompanyEntityFormPanel: React.FC<CompanyEntityFormPanelProps> = ({
                       className={`w-full bg-slate-50 border rounded-md px-2.5 py-1.5 font-mono font-bold text-slate-800 outline-none ${
                         formData.taxId && !taxIdFeedback.isValid
                           ? 'border-rose-400 focus:ring-1 focus:ring-rose-500'
+                          : !formData.taxId
+                          ? 'border-amber-300 focus:ring-1 focus:ring-amber-500'
                           : 'border-slate-300 focus:ring-1 focus:ring-indigo-500'
                       }`}
-                      placeholder="如: 88991234"
+                      placeholder="尚未填寫（輸入 8 碼後自動檢核）"
                     />
                   </div>
                 )}

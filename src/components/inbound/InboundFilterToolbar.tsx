@@ -215,7 +215,7 @@ export const InboundFilterToolbar: React.FC<InboundFilterToolbarProps> = ({
 
           <div className="p-3 bg-purple-50/60 rounded-lg border border-purple-200">
             <div className="text-[11px] text-purple-900 font-medium flex items-center justify-between">
-              <span>預計進貨未稅額</span>
+              <span>我方應計進貨未稅額</span>
               <DollarSign className="w-3.5 h-3.5 text-purple-600" />
             </div>
             <div className="mt-1 flex items-baseline gap-1">
@@ -225,6 +225,11 @@ export const InboundFilterToolbar: React.FC<InboundFilterToolbarProps> = ({
             </div>
             <div className="text-[10px] text-purple-700 truncate mt-0.5">
               預估稅金 5%: ${stats.estimatedTax.toLocaleString()}
+              {stats.partnerDirectTotal > 0 && (
+                <span className="ml-1.5 text-amber-700 font-semibold">
+                  ｜ 協力直付備查 ${stats.partnerDirectTotal.toLocaleString()}
+                </span>
+              )}
             </div>
           </div>
         </div>

@@ -2,9 +2,41 @@ import type { Database } from 'sql.js';
 import type {
   AccountsPayableReconciliation,
   ApReconciliationInvoiceSplit,
+  ApSplitMode,
   ReconciliationStatus
 } from '../../types/erp';
 import { syncDocumentInvoice } from './invoiceAndTaxRepository';
+
+function mapSplitRow(r: unknown[]): ApReconciliationInvoiceSplit {
+  const hasInv = Boolean(r[4]);
+  const rawMode = r[18] ? String(r[18]) : (hasInv ? 'INVOICE' : 'NO_INVOICE_CASH');
+  const splitMode: ApSplitMode =
+    rawMode === 'PARTNER_DIRECT' || rawMode === 'NO_INVOICE_CASH' ? rawMode : 'INVOICE';
+
+  return {
+    id: String(r[0]),
+    reconciliationId: String(r[1]),
+    seqIndex: Number(r[2] || 1),
+    buyerCompanyId: String(r[3]),
+    hasInvoice: splitMode === 'PARTNER_DIRECT' ? false : hasInv,
+    invoiceNumber: r[5] ? String(r[5]) : undefined,
+    invoiceDate: r[6] ? String(r[6]) : undefined,
+    taxType: (r[7] || 'TAX_EXCLUSIVE') as ApReconciliationInvoiceSplit['taxType'],
+    netAmount: Number(r[8] || 0),
+    taxAmount: Number(r[9] || 0),
+    totalAmount: Number(r[10] || 0),
+    isBossAdvance: Boolean(r[11]),
+    status: (r[12] || 'APPROVED') as ReconciliationStatus,
+    paymentId: r[13] ? String(r[13]) : undefined,
+    disbursedAt: r[14] ? String(r[14]) : undefined,
+    notes: r[15] ? String(r[15]) : undefined,
+    createdAt: r[16] ? String(r[16]) : undefined,
+    updatedAt: r[17] ? String(r[17]) : undefined,
+    splitMode,
+    directPayPartnerId: r[19] ? String(r[19]) : undefined,
+    directPayPartnerName: r[20] ? String(r[20]) : undefined,
+  };
+}
 
 export function loadSplitsByRecMap(db: Database): Map<string, ApReconciliationInvoiceSplit[]> {
   const map = new Map<string, ApReconciliationInvoiceSplit[]>();
@@ -12,39 +44,20 @@ export function loadSplitsByRecMap(db: Database): Map<string, ApReconciliationIn
     const res = db.exec(`
       SELECT id, reconciliationId, seqIndex, buyerCompanyId, hasInvoice,
              invoiceNumber, invoiceDate, taxType, netAmount, taxAmount, totalAmount,
-             isBossAdvance, status, paymentId, disbursedAt, notes, createdAt, updatedAt
+             isBossAdvance, status, paymentId, disbursedAt, notes, createdAt, updatedAt,
+             splitMode, directPayPartnerId, directPayPartnerName
       FROM ap_reconciliation_splits
       ORDER BY seqIndex ASC, id ASC;
     `);
     if (!res.length || !res[0].values.length) return map;
     for (const r of res[0].values) {
-      const recId = String(r[1]);
-      const item: ApReconciliationInvoiceSplit = {
-        id: String(r[0]),
-        reconciliationId: recId,
-        seqIndex: Number(r[2] || 1),
-        buyerCompanyId: String(r[3]),
-        hasInvoice: Boolean(r[4]),
-        invoiceNumber: r[5] ? String(r[5]) : undefined,
-        invoiceDate: r[6] ? String(r[6]) : undefined,
-        taxType: (r[7] || 'TAX_EXCLUSIVE') as ApReconciliationInvoiceSplit['taxType'],
-        netAmount: Number(r[8] || 0),
-        taxAmount: Number(r[9] || 0),
-        totalAmount: Number(r[10] || 0),
-        isBossAdvance: Boolean(r[11]),
-        status: (r[12] || 'APPROVED') as ReconciliationStatus,
-        paymentId: r[13] ? String(r[13]) : undefined,
-        disbursedAt: r[14] ? String(r[14]) : undefined,
-        notes: r[15] ? String(r[15]) : undefined,
-        createdAt: r[16] ? String(r[16]) : undefined,
-        updatedAt: r[17] ? String(r[17]) : undefined,
-      };
-      const arr = map.get(recId);
+      const item = mapSplitRow(r);
+      const arr = map.get(item.reconciliationId);
       if (arr) arr.push(item);
-      else map.set(recId, [item]);
+      else map.set(item.reconciliationId, [item]);
     }
   } catch (_) {
-    // ap_reconciliation_splits 尚未建立時忽略
+    // ap_reconciliation_splits 尚未建立或升級時忽略
   }
   return map;
 }
@@ -54,33 +67,15 @@ export function getRecSplits(db: Database, reconciliationId: string): ApReconcil
     const res = db.exec(
       `SELECT id, reconciliationId, seqIndex, buyerCompanyId, hasInvoice,
               invoiceNumber, invoiceDate, taxType, netAmount, taxAmount, totalAmount,
-              isBossAdvance, status, paymentId, disbursedAt, notes, createdAt, updatedAt
+              isBossAdvance, status, paymentId, disbursedAt, notes, createdAt, updatedAt,
+              splitMode, directPayPartnerId, directPayPartnerName
        FROM ap_reconciliation_splits
        WHERE reconciliationId = ?
        ORDER BY seqIndex ASC, id ASC;`,
       [reconciliationId]
     );
     if (!res.length || !res[0].values.length) return [];
-    return res[0].values.map(r => ({
-      id: String(r[0]),
-      reconciliationId: String(r[1]),
-      seqIndex: Number(r[2] || 1),
-      buyerCompanyId: String(r[3]),
-      hasInvoice: Boolean(r[4]),
-      invoiceNumber: r[5] ? String(r[5]) : undefined,
-      invoiceDate: r[6] ? String(r[6]) : undefined,
-      taxType: (r[7] || 'TAX_EXCLUSIVE') as ApReconciliationInvoiceSplit['taxType'],
-      netAmount: Number(r[8] || 0),
-      taxAmount: Number(r[9] || 0),
-      totalAmount: Number(r[10] || 0),
-      isBossAdvance: Boolean(r[11]),
-      status: (r[12] || 'APPROVED') as ReconciliationStatus,
-      paymentId: r[13] ? String(r[13]) : undefined,
-      disbursedAt: r[14] ? String(r[14]) : undefined,
-      notes: r[15] ? String(r[15]) : undefined,
-      createdAt: r[16] ? String(r[16]) : undefined,
-      updatedAt: r[17] ? String(r[17]) : undefined,
-    }));
+    return res[0].values.map(mapSplitRow);
   } catch (_) {
     return [];
   }
@@ -104,7 +99,43 @@ export function normalizeRecSplits(
 ): ApReconciliationInvoiceSplit[] {
   if (data.invoiceSplits && data.invoiceSplits.length > 0) {
     return data.invoiceSplits.map((sp, idx) => {
-      const hasInv = sp.hasInvoice !== false;
+      const inferredMode: ApSplitMode =
+        sp.splitMode === 'PARTNER_DIRECT'
+          ? 'PARTNER_DIRECT'
+          : sp.splitMode === 'NO_INVOICE_CASH'
+          ? 'NO_INVOICE_CASH'
+          : sp.hasInvoice === false
+          ? 'NO_INVOICE_CASH'
+          : 'INVOICE';
+
+      if (inferredMode === 'PARTNER_DIRECT') {
+        const net = Math.max(0, Number(sp.netAmount || 0));
+        return {
+          id: sp.id || `APS-${Date.now()}-${idx + 1}-${Math.floor(Math.random() * 1000)}`,
+          reconciliationId: recId,
+          seqIndex: idx + 1,
+          splitMode: 'PARTNER_DIRECT',
+          buyerCompanyId: sp.buyerCompanyId || data.companyId,
+          hasInvoice: false,
+          invoiceNumber: undefined,
+          invoiceDate: undefined,
+          taxType: 'TAX_EXEMPT',
+          netAmount: net,
+          taxAmount: 0,
+          totalAmount: 0, // 協力直付不計入我方實付總出金
+          isBossAdvance: false,
+          directPayPartnerId: sp.directPayPartnerId || undefined,
+          directPayPartnerName: sp.directPayPartnerName?.trim() || undefined,
+          status: sp.status && sp.status !== 'VOIDED' ? data.status : (sp.status || data.status),
+          paymentId: undefined,
+          disbursedAt: undefined,
+          notes: sp.notes?.trim() || undefined,
+          createdAt: sp.createdAt || now,
+          updatedAt: now,
+        };
+      }
+
+      const hasInv = inferredMode === 'INVOICE';
       const net = Math.max(0, Number(sp.netAmount || 0));
       const tax = hasInv ? Math.max(0, Number(sp.taxAmount || 0)) : 0;
       const total = Math.max(0, Number(sp.totalAmount ?? net + tax));
@@ -112,6 +143,7 @@ export function normalizeRecSplits(
         id: sp.id || `APS-${Date.now()}-${idx + 1}-${Math.floor(Math.random() * 1000)}`,
         reconciliationId: recId,
         seqIndex: idx + 1,
+        splitMode: inferredMode,
         buyerCompanyId: sp.buyerCompanyId || data.companyId,
         hasInvoice: hasInv,
         invoiceNumber: hasInv && sp.invoiceNumber ? sp.invoiceNumber.trim().toUpperCase() : undefined,
@@ -121,6 +153,8 @@ export function normalizeRecSplits(
         taxAmount: tax,
         totalAmount: total,
         isBossAdvance: hasInv ? Boolean(sp.isBossAdvance) : false,
+        directPayPartnerId: undefined,
+        directPayPartnerName: undefined,
         status: sp.status && sp.status !== 'VOIDED' ? data.status : (sp.status || data.status),
         paymentId: sp.paymentId,
         disbursedAt: sp.disbursedAt,
@@ -138,6 +172,7 @@ export function normalizeRecSplits(
       id: `APS-${recId}-1`,
       reconciliationId: recId,
       seqIndex: 1,
+      splitMode: data.hasInvoice ? 'INVOICE' : 'NO_INVOICE_CASH',
       buyerCompanyId: data.companyId,
       hasInvoice: data.hasInvoice,
       invoiceNumber: data.hasInvoice && data.invoiceNumber ? data.invoiceNumber.trim().toUpperCase() : undefined,
@@ -163,18 +198,29 @@ export function replaceSplitsForReconciliation(
   db.run(`DELETE FROM ap_reconciliation_splits WHERE reconciliationId = ?;`, [recId]);
   for (let idx = 0; idx < splits.length; idx++) {
     const sp = splits[idx];
+    const mode: ApSplitMode =
+      sp.splitMode === 'PARTNER_DIRECT'
+        ? 'PARTNER_DIRECT'
+        : sp.splitMode === 'NO_INVOICE_CASH'
+        ? 'NO_INVOICE_CASH'
+        : sp.hasInvoice
+        ? 'INVOICE'
+        : 'NO_INVOICE_CASH';
+
     db.run(
       `INSERT INTO ap_reconciliation_splits (
-        id, reconciliationId, seqIndex, buyerCompanyId, hasInvoice,
+        id, reconciliationId, seqIndex, splitMode, buyerCompanyId, hasInvoice,
         invoiceNumber, invoiceDate, taxType, netAmount, taxAmount, totalAmount,
-        isBossAdvance, status, paymentId, disbursedAt, notes, createdAt, updatedAt
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        isBossAdvance, directPayPartnerId, directPayPartnerName,
+        status, paymentId, disbursedAt, notes, createdAt, updatedAt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
       [
         sp.id || `APS-${recId}-${idx + 1}`,
         recId,
         idx + 1,
+        mode,
         sp.buyerCompanyId,
-        sp.hasInvoice ? 1 : 0,
+        mode === 'INVOICE' ? 1 : 0,
         sp.invoiceNumber ? sp.invoiceNumber.trim().toUpperCase() : null,
         sp.invoiceDate || null,
         sp.taxType || 'TAX_EXCLUSIVE',
@@ -182,6 +228,8 @@ export function replaceSplitsForReconciliation(
         Number(sp.taxAmount || 0),
         Number(sp.totalAmount || 0),
         sp.isBossAdvance ? 1 : 0,
+        mode === 'PARTNER_DIRECT' ? (sp.directPayPartnerId || null) : null,
+        mode === 'PARTNER_DIRECT' ? (sp.directPayPartnerName || null) : null,
         sp.status || 'APPROVED',
         sp.paymentId || null,
         sp.disbursedAt || null,
@@ -234,7 +282,7 @@ export function syncSplitsInvoices(
 ): void {
   clearApInvoiceMappings(db, recId, params.now);
   for (const sp of params.splits) {
-    if (sp.status === 'VOIDED' || !sp.hasInvoice || !sp.invoiceNumber?.trim()) continue;
+    if (sp.status === 'VOIDED' || sp.splitMode === 'PARTNER_DIRECT' || !sp.hasInvoice || !sp.invoiceNumber?.trim()) continue;
     try {
       syncDocumentInvoice(db, {
         invoiceType: 'INPUT',
@@ -255,7 +303,7 @@ export function syncSplitsInvoices(
 }
 
 export function summarizeRecCompanyIds(rec: AccountsPayableReconciliation): string[] {
-  const splits = rec.invoiceSplits?.filter(sp => sp.status !== 'VOIDED') || [];
+  const splits = rec.invoiceSplits?.filter(sp => sp.status !== 'VOIDED' && sp.splitMode !== 'PARTNER_DIRECT') || [];
   if (splits.length === 0) return [rec.companyId];
   return Array.from(new Set(splits.map(sp => sp.buyerCompanyId)));
 }

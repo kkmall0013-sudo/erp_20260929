@@ -24,6 +24,9 @@ export interface ExcelGridRow {
   deliveryNoteNumber: string;
   orderNumber?: string;
   splitGroupTag?: string;
+  billingOwnership?: 'SELF' | 'PARTNER_DIRECT';
+  directPayPartnerId?: string;
+  directPayPartnerName?: string;
   notes: string;
 }
 
@@ -33,6 +36,7 @@ export interface InboundSpeedDraft {
   createdAt: string;
   updatedAt: string;
   defaultDate: string;
+  companyId?: string;
   rows: ExcelGridRow[];
   totalAmount: number;
   itemCount: number;
@@ -81,6 +85,10 @@ export function saveStoredSpeedDrafts(drafts: InboundSpeedDraft[]): void {
   } catch (e) {
     console.error('儲存極速打單草稿失敗:', e);
   }
+}
+
+export function clearAllSpeedDrafts(): void {
+  try { localStorage.removeItem(SPEED_DRAFTS_STORAGE_KEY); } catch (_) {}
 }
 
 export const CANONICAL_RULES: CanonicalRule[] = [
@@ -396,7 +404,34 @@ export function resolveSiteOrAsset(
   matchedAsset?: InternalAsset;
 } {
   const clean = (input || '').trim();
-  if (!clean) return { finalName: '', status: 'AMBIGUOUS' };
+  const cleanCode = (code || '').trim();
+  const cleanCodeLower = cleanCode.toLowerCase();
+
+  if (cleanCodeLower) {
+    const codeAsset = internalAssets.find(a => a.code.toLowerCase() === cleanCodeLower);
+    if (codeAsset) {
+      return {
+        finalName: codeAsset.name,
+        finalCode: codeAsset.code,
+        status: 'INTERNAL_ASSET',
+        matchedProjectId: 'PRJ-INTERNAL',
+        matchedAsset: codeAsset,
+      };
+    }
+    const codePrj = projects.find(
+      p => p.projectCode.toLowerCase() === cleanCodeLower || p.id.toLowerCase() === cleanCodeLower
+    );
+    if (codePrj) {
+      return {
+        finalName: codePrj.name,
+        finalCode: codePrj.projectCode,
+        status: 'MATCHED',
+        matchedProjectId: codePrj.id,
+      };
+    }
+  }
+
+  if (!clean) return { finalName: '', finalCode: cleanCode || undefined, status: 'AMBIGUOUS' };
   const cleanLower = clean.toLowerCase();
 
   for (const ast of internalAssets) {
@@ -651,6 +686,8 @@ export function parseCsvRowsToGrid(params: {
   const priceIdx = findHeaderIndex(headerCols, ['單價', 'price']);
   const dnIdx = findHeaderIndex(headerCols, ['送貨單號', '簽收單號', '單號', 'dn']);
   const splitTagIdx = findHeaderIndex(headerCols, ['結算分組', '拆單分組', '分組標籤', 'splitgroup']);
+  const ownershipIdx = findHeaderIndex(headerCols, ['款項歸屬', '歸屬方式', '付款歸屬', 'billingownership']);
+  const directPartnerIdx = findHeaderIndex(headerCols, ['直付協力廠商', '協力廠商', '代叫廠商', 'directpartner']);
   const notesIdx = findHeaderIndex(headerCols, ['備註', '說明', 'note', 'remark']);
 
   const newRows: ExcelGridRow[] = [];
@@ -671,6 +708,8 @@ export function parseCsvRowsToGrid(params: {
     let rowPrice = 0;
     let rowDn = '';
     let rowSplitTag = '';
+    let rowOwnership: 'SELF' | 'PARTNER_DIRECT' = 'SELF';
+    let rowDirectPartnerName = '';
     let rowNotes = '';
 
     if (hasHeader) {
@@ -689,6 +728,13 @@ export function parseCsvRowsToGrid(params: {
       if (priceIdx !== -1 && cols[priceIdx]) rowPrice = Number(cols[priceIdx]) || 0;
       if (dnIdx !== -1 && cols[dnIdx]) rowDn = cols[dnIdx];
       if (splitTagIdx !== -1 && cols[splitTagIdx]) rowSplitTag = cols[splitTagIdx];
+      if (ownershipIdx !== -1 && cols[ownershipIdx]) {
+        const rawOwn = cols[ownershipIdx].trim().toUpperCase();
+        if (rawOwn.includes('協力') || rawOwn.includes('直付') || rawOwn.includes('代叫') || rawOwn === 'PARTNER_DIRECT') {
+          rowOwnership = 'PARTNER_DIRECT';
+        }
+      }
+      if (directPartnerIdx !== -1 && cols[directPartnerIdx]) rowDirectPartnerName = cols[directPartnerIdx];
       if (notesIdx !== -1 && cols[notesIdx]) rowNotes = cols[notesIdx];
     } else if (cols[0]?.match(/^\d{4}/)) {
       rowDate = cols[0].replace(/\//g, '-');
@@ -712,6 +758,7 @@ export function parseCsvRowsToGrid(params: {
     const venCheck = validateVendorName(rowVendor, vendors);
     const finalVendorName = venCheck.matchedVen ? venCheck.matchedVen.name : rowVendor;
     const siteResolve = resolveSiteOrAsset(rowSite, projects, internalAssets, rowCode);
+    const dpCheck = rowDirectPartnerName ? validateVendorName(rowDirectPartnerName, vendors) : undefined;
 
     let finalItem = rowItem;
     let finalSpec = rowSpec;
@@ -741,6 +788,9 @@ export function parseCsvRowsToGrid(params: {
       unitPrice: rowPrice,
       deliveryNoteNumber: rowDn || '',
       splitGroupTag: rowSplitTag || '',
+      billingOwnership: rowOwnership,
+      directPayPartnerId: rowOwnership === 'PARTNER_DIRECT' ? dpCheck?.matchedVen?.id : undefined,
+      directPayPartnerName: rowOwnership === 'PARTNER_DIRECT' ? (dpCheck?.matchedVen?.name || rowDirectPartnerName || undefined) : undefined,
       notes: rowNotes,
     });
   }
@@ -749,23 +799,38 @@ export function parseCsvRowsToGrid(params: {
     return { rows: [], topUnmapped: null, errorMsg: '未能解析出有效進貨列資料，請檢查檔案格式' };
   }
 
-  const unmappedCounts: Record<string, { count: number; sampleRowIds: string[] }> = {};
-  for (const r of newRows) {
+  const topUnmapped = summarizeUnmappedGridSites(newRows)[0] || null;
+
+  return { rows: newRows, topUnmapped };
+}
+
+export interface UnmappedSiteSummary {
+  unmappedName: string;
+  count: number;
+  sampleRowIds: string[];
+}
+
+export function summarizeUnmappedGridSites(
+  rows: ExcelGridRow[],
+  dismissedNames: string[] = []
+): UnmappedSiteSummary[] {
+  const dismissedSet = new Set(dismissedNames.map(n => n.trim().toLowerCase()).filter(Boolean));
+  const unmappedCounts: Record<string, { unmappedName: string; count: number; sampleRowIds: string[] }> = {};
+
+  for (const r of rows) {
     if (r.projectStatus === 'NEW' && r.siteInputName.trim()) {
-      const key = r.siteInputName.trim();
-      if (!unmappedCounts[key]) unmappedCounts[key] = { count: 0, sampleRowIds: [] };
-      unmappedCounts[key].count++;
+      const display = r.siteInputName.trim();
+      const key = display.toLowerCase();
+      if (dismissedSet.has(key)) continue;
+      if (!unmappedCounts[key]) {
+        unmappedCounts[key] = { unmappedName: display, count: 0, sampleRowIds: [] };
+      }
+      unmappedCounts[key].count += 1;
       unmappedCounts[key].sampleRowIds.push(r.id);
     }
   }
 
-  const topEntry = Object.entries(unmappedCounts).sort((a, b) => b[1].count - a[1].count)[0];
-  const topUnmapped =
-    topEntry && topEntry[1].count >= 1
-      ? { unmappedName: topEntry[0], count: topEntry[1].count, sampleRowIds: topEntry[1].sampleRowIds }
-      : null;
-
-  return { rows: newRows, topUnmapped };
+  return Object.values(unmappedCounts).sort((a, b) => b.count - a.count);
 }
 
 export function exportGridRowsCsv(gridRows: ExcelGridRow[]): void {
@@ -782,7 +847,6 @@ export function exportGridRowsCsv(gridRows: ExcelGridRow[]): void {
     '單價',
     '金額',
     '送貨單號',
-    '結算分組標籤',
     '備註',
   ];
 
@@ -803,7 +867,6 @@ export function exportGridRowsCsv(gridRows: ExcelGridRow[]): void {
       price,
       lineTotal,
       r.deliveryNoteNumber || '',
-      r.splitGroupTag || '',
       r.notes || '',
     ];
   });
@@ -815,13 +878,14 @@ export function exportGridRowsCsv(gridRows: ExcelGridRow[]): void {
   });
 }
 
+// 方案 2 核心：同一廠商 + 同一進貨日 + 同一送貨單號 = 同一張進貨單（不因品項案場不同而拆成多張假單號）
 export function groupExcelGridRowsForPosting(
   validRows: ExcelGridRow[]
 ): { key: string; rows: ExcelGridRow[]; splitGroupTag: string }[] {
   const groups = new Map<string, { key: string; rows: ExcelGridRow[]; splitGroupTag: string }>();
   for (const r of validRows) {
     const tag = (r.splitGroupTag || '').trim();
-    const key = `${r.vendorInputName.trim()}___${r.siteInputName.trim()}___${r.deliveryNoteNumber.trim()}___${r.receivedDate.trim()}___${tag}`;
+    const key = `${r.vendorInputName.trim()}___${r.receivedDate.trim()}___${r.deliveryNoteNumber.trim()}`;
     const existing = groups.get(key);
     if (existing) {
       existing.rows.push(r);

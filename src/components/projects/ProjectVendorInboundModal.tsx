@@ -14,9 +14,10 @@ import {
   Clock,
   FileText
 } from 'lucide-react';
-import { Project, InboundReceipt } from '../../types/erp';
+import { Project } from '../../types/erp';
 import { useAuth } from '../../context/AuthContext';
-import { getAppConfigMap, getProjectPartnerBillingSummary } from '../../db/sqlite';
+import { computeReceiptBillingAmounts, getAppConfigMap, getProjectPartnerBillingSummary } from '../../db/sqlite';
+import { DeliveryNoteBadge } from '../inbound/DeliveryNoteBadge';
 
 interface ProjectVendorInboundModalProps {
   isOpen: boolean;
@@ -248,6 +249,7 @@ export const ProjectVendorInboundModal: React.FC<ProjectVendorInboundModalProps>
                 {summary.receipts.map(receipt => {
                   const isExpanded = expandedReceiptId === receipt.id;
                   const isBilled = receipt.billingStatus === 'BILLED';
+                  const billing = computeReceiptBillingAmounts(receipt);
 
                   return (
                     <div key={receipt.id} className="bg-white hover:bg-slate-50/60 transition-colors">
@@ -269,15 +271,11 @@ export const ProjectVendorInboundModal: React.FC<ProjectVendorInboundModalProps>
                           </button>
 
                           <div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <span className="font-mono font-bold text-slate-800">
                                 {receipt.receiptNumber}
                               </span>
-                              {receipt.deliveryNoteNumber && (
-                                <span className="text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.2 rounded font-mono">
-                                  隨貨單: {receipt.deliveryNoteNumber}
-                                </span>
-                              )}
+                              <DeliveryNoteBadge deliveryNoteNumber={receipt.deliveryNoteNumber} compact />
                               <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
                                 isBilled
                                   ? 'bg-purple-50 text-purple-700 border border-purple-200'
@@ -305,8 +303,13 @@ export const ProjectVendorInboundModal: React.FC<ProjectVendorInboundModalProps>
                         {canViewInboundMoney && (
                           <div className="text-right">
                             <div className="font-mono font-bold text-slate-900 text-sm">
-                              NT$ {receipt.totalAmount.toLocaleString()}
+                              NT$ {billing.selfPayableAmount.toLocaleString()}
                             </div>
+                            {billing.partnerDirectAmount > 0 && (
+                              <div className="text-[10px] font-mono text-amber-700">
+                                含直付備查 ${billing.partnerDirectAmount.toLocaleString()}
+                              </div>
+                            )}
                             {canViewProjectFinancials && (
                               <div className="text-[10px] text-slate-400 mt-0.5">
                                 {isBilled ? '已完成對帳審核' : '未轉請款單'}
@@ -328,8 +331,8 @@ export const ProjectVendorInboundModal: React.FC<ProjectVendorInboundModalProps>
                             <table className="w-full text-left border border-slate-200 rounded-lg overflow-hidden bg-white">
                               <thead className="bg-slate-100 text-[10px] text-slate-500 font-semibold border-b border-slate-200">
                                 <tr>
-                                  <th className="py-1.5 px-3">品名</th>
-                                  <th className="py-1.5 px-3">規格尺寸</th>
+                                  <th className="py-1.5 px-3">品名 / 規格</th>
+                                  <th className="py-1.5 px-3">歸屬案場 / 款項</th>
                                   <th className="py-1.5 px-3 text-right">數量</th>
                                   <th className="py-1.5 px-3 text-center">單位</th>
                                   {canViewInboundMoney && (
@@ -341,13 +344,23 @@ export const ProjectVendorInboundModal: React.FC<ProjectVendorInboundModalProps>
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-100 text-[11px]">
-                                {receipt.items.map((item, idx) => (
-                                  <tr key={item.id || idx} className="hover:bg-slate-50/50">
-                                    <td className="py-1.5 px-3 font-semibold text-slate-800">
-                                      {item.itemName}
+                                {receipt.items.map((item, idx) => {
+                                  const isDirect = item.billingOwnership === 'PARTNER_DIRECT';
+                                  return (
+                                  <tr key={item.id || idx} className={isDirect ? 'bg-amber-50/40' : 'hover:bg-slate-50/50'}>
+                                    <td className="py-1.5 px-3">
+                                      <div className="font-semibold text-slate-800">{item.itemName}</div>
+                                      {item.spec && <div className="text-[10px] text-slate-500 font-mono">{item.spec}</div>}
                                     </td>
-                                    <td className="py-1.5 px-3 text-slate-500 font-mono">
-                                      {item.spec || '-'}
+                                    <td className="py-1.5 px-3">
+                                      <div className="flex flex-wrap items-center gap-1">
+                                        <span className="text-slate-700">{item.projectNameSnapshot || receipt.projectNameSnapshot || '—'}</span>
+                                        {isDirect && (
+                                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 border border-amber-300 font-bold">
+                                            🤝 直付{item.directPayPartnerNameSnapshot ? ` (${item.directPayPartnerNameSnapshot})` : ''}
+                                          </span>
+                                        )}
+                                      </div>
                                     </td>
                                     <td className="py-1.5 px-3 text-right font-mono font-semibold text-slate-700">
                                       {item.quantity?.toLocaleString()}
@@ -360,13 +373,14 @@ export const ProjectVendorInboundModal: React.FC<ProjectVendorInboundModalProps>
                                         <td className="py-1.5 px-3 text-right font-mono text-slate-600">
                                           {item.unitPrice?.toLocaleString()}
                                         </td>
-                                        <td className="py-1.5 px-3 text-right font-mono font-bold text-slate-900">
+                                        <td className={`py-1.5 px-3 text-right font-mono font-bold ${isDirect ? 'text-amber-800 line-through' : 'text-slate-900'}`}>
                                           {item.lineTotal?.toLocaleString()}
                                         </td>
                                       </>
                                     )}
                                   </tr>
-                                ))}
+                                  );
+                                })}
                               </tbody>
                             </table>
                           )}

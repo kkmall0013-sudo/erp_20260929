@@ -243,10 +243,12 @@ export const CompanyHierarchyGrid: React.FC<CompanyHierarchyGridProps> = ({
               </div>
 
               <div className="text-[11px] text-slate-500 mt-2.5 pt-2 border-t border-slate-200/60 flex items-center justify-between">
-                <span className="truncate">
+                <span className={`truncate ${!isPersonal && !isGroup && !c.taxId ? 'text-amber-700 font-semibold' : ''}`}>
                   {isPersonal
                     ? c.nationalId ? `身分證: ${c.nationalId.slice(0, 4)}***` : '身分證: 未填'
-                    : c.taxId ? `統編: ${c.taxId}` : '集團控股'}
+                    : isGroup
+                    ? '集團控股'
+                    : c.taxId ? `統編: ${c.taxId}` : '統編: 待補填'}
                 </span>
                 {c.documentPrefix && (
                   <span className="font-mono text-[10px] font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-200 shrink-0">

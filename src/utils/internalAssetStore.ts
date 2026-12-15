@@ -3,6 +3,7 @@
 // 統一提供 InboundWorkspace、ExcelInboundGridModal、InternalAssetManagerModal、BasicSettingsHubWorkspace、SuperadminRecoveryCenterModal 調用
 
 import { recordAuditLog } from '../db/sqlite';
+import { isFactoryCleanMode } from '../db/core/dbContext';
 
 export interface AssetMaintenanceRecord {
   id: string;
@@ -309,18 +310,35 @@ export function saveStoredInternalAssets(assets: InternalAsset[]): void {
   }
 }
 
+export function clearAllInternalAssets(): void {
+  saveStoredInternalAssets([]);
+}
+
+export function resetInternalAssetsToDefault(): void {
+  saveStoredInternalAssets(DEFAULT_INTERNAL_ASSETS);
+}
+
 // 載入廠內資產清單 (預設 includeDeleted = false，一般 User 與 Admin 100% 隱蔽已刪除資產)
 export function loadStoredInternalAssets(includeDeleted: boolean = false): InternalAsset[] {
   try {
     const raw = localStorage.getItem(INTERNAL_ASSETS_STORAGE_KEY);
     if (!raw) {
+      if (isFactoryCleanMode()) {
+        return [];
+      }
       saveStoredInternalAssets(DEFAULT_INTERNAL_ASSETS);
       return DEFAULT_INTERNAL_ASSETS;
     }
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed) || parsed.length === 0) {
+    if (!Array.isArray(parsed)) {
+      if (isFactoryCleanMode()) {
+        return [];
+      }
       saveStoredInternalAssets(DEFAULT_INTERNAL_ASSETS);
       return DEFAULT_INTERNAL_ASSETS;
+    }
+    if (parsed.length === 0) {
+      return [];
     }
     const mapped = parsed.map((a: InternalAsset) => ({
       ...a,
@@ -332,7 +350,7 @@ export function loadStoredInternalAssets(includeDeleted: boolean = false): Inter
     return mapped.filter((a: InternalAsset) => !a.isDeleted);
   } catch (e) {
     console.warn('載入廠內資產清單失敗:', e);
-    return DEFAULT_INTERNAL_ASSETS;
+    return isFactoryCleanMode() ? [] : DEFAULT_INTERNAL_ASSETS;
   }
 }
 

@@ -11,6 +11,7 @@ import {
   Project,
   SuspenseReceipt,
 } from '../../types/erp';
+import { computeReceiptBillingAmounts } from '../../db/sqlite';
 
 export interface VendorPoolGroup {
   vendorId: string;
@@ -245,13 +246,15 @@ export function resolveProjectArContract(
   };
 }
 
-/** 判斷 AP 對帳單是否涵蓋目前公司範圍（單一立帳公司或任一有效拆帳列買受公司） */
+/** 判斷 AP 對帳單是否涵蓋目前公司範圍（單一立帳公司或任一有效我方拆帳列買受公司） */
 export function recTouchesCompanyScope(
   rec: AccountsPayableReconciliation,
   matchesCompanyScope: (compId?: string) => boolean
 ): boolean {
   if (matchesCompanyScope(rec.companyId)) return true;
-  const activeSplits = (rec.invoiceSplits || []).filter(s => s.status !== 'VOIDED');
+  const activeSplits = (rec.invoiceSplits || []).filter(
+    s => s.status !== 'VOIDED' && s.splitMode !== 'PARTNER_DIRECT'
+  );
   return activeSplits.some(s => matchesCompanyScope(s.buyerCompanyId));
 }
 
@@ -266,25 +269,32 @@ export function computeFinanceKpis(params: {
 }): FinanceKpiMetrics {
   const { inboundReceipts, reconciliations, bankAccounts, checks, suspenses, matchesCompanyScope } = params;
 
-  const pendingReceipts = inboundReceipts.filter(
-    r => r.billingStatus === 'PENDING_BILLING' && r.status === 'POSTED' && matchesCompanyScope(r.companyId)
+  const pendingReceipts = inboundReceipts.filter(r => {
+    if (r.billingStatus !== 'PENDING_BILLING' || r.status !== 'POSTED' || !matchesCompanyScope(r.companyId)) {
+      return false;
+    }
+    return computeReceiptBillingAmounts(r).selfPayableAmount > 0;
+  });
+  const pendingInboundTotal = pendingReceipts.reduce(
+    (sum, r) => sum + computeReceiptBillingAmounts(r).selfPayableAmount,
+    0
   );
-  const pendingInboundTotal = pendingReceipts.reduce((sum, r) => sum + r.totalAmount, 0);
 
   const approvedRecsAll = reconciliations.filter(r => r.status === 'APPROVED');
   let pendingApTotal = 0;
   let pendingApCount = 0;
   for (const r of approvedRecsAll) {
-    const activeSplits = (r.invoiceSplits || []).filter(s => s.status !== 'VOIDED');
-    if (activeSplits.length > 0) {
-      const scopedUnpaid = activeSplits.filter(
+    const allActiveSplits = (r.invoiceSplits || []).filter(s => s.status !== 'VOIDED');
+    const payableSplits = allActiveSplits.filter(s => s.splitMode !== 'PARTNER_DIRECT');
+    if (allActiveSplits.length > 0) {
+      const scopedUnpaid = payableSplits.filter(
         s => s.status === 'APPROVED' && matchesCompanyScope(s.buyerCompanyId)
       );
       if (scopedUnpaid.length > 0) {
         pendingApCount += 1;
         pendingApTotal += scopedUnpaid.reduce((sum, s) => sum + Number(s.totalAmount || 0), 0);
       }
-    } else if (matchesCompanyScope(r.companyId)) {
+    } else if (matchesCompanyScope(r.companyId) && Number(r.netPayableAmount || 0) > 0) {
       pendingApCount += 1;
       pendingApTotal += Number(r.netPayableAmount || 0);
     }
@@ -323,19 +333,23 @@ export function computeFinanceKpis(params: {
   };
 }
 
-/** 按廠商彙整待對帳進貨簽收單大水池 */
+/** 按廠商彙整待對帳進貨簽收單大水池（僅納入含我方應付金額 > 0 之單據，排除純協力直付備查單） */
 export function buildVendorPoolList(params: {
   inboundReceipts: InboundReceipt[];
   partners: BusinessPartner[];
   matchesCompanyScope: (compId?: string) => boolean;
 }): VendorPoolGroup[] {
   const { inboundReceipts, partners, matchesCompanyScope } = params;
-  const pendingReceipts = inboundReceipts.filter(
-    r => r.billingStatus === 'PENDING_BILLING' && r.status === 'POSTED' && matchesCompanyScope(r.companyId)
-  );
+  const pendingReceipts = inboundReceipts.filter(r => {
+    if (r.billingStatus !== 'PENDING_BILLING' || r.status !== 'POSTED' || !matchesCompanyScope(r.companyId)) {
+      return false;
+    }
+    return computeReceiptBillingAmounts(r).selfPayableAmount > 0;
+  });
   const map: Record<string, VendorPoolGroup> = {};
 
   pendingReceipts.forEach(r => {
+    const billing = computeReceiptBillingAmounts(r);
     if (!map[r.vendorId]) {
       const bp = partners.find(p => p.id === r.vendorId);
       map[r.vendorId] = {
@@ -350,7 +364,7 @@ export function buildVendorPoolList(params: {
       };
     }
     map[r.vendorId].receipts.push(r);
-    map[r.vendorId].totalAmount += r.totalAmount;
+    map[r.vendorId].totalAmount += billing.selfPayableAmount;
   });
 
   return Object.values(map).sort((a, b) => b.totalAmount - a.totalAmount);

@@ -153,6 +153,16 @@ export const DEFAULT_DOCUMENT_RULES: DocumentSequenceRule[] = [
     description: '專業工項連續壁/鋼構分包合約書字號',
   },
   {
+    moduleKey: 'CO',
+    moduleName: '分包合約追加減變更單 (Change Order)',
+    prefix: 'CO',
+    dateFormat: 'YYYYMM',
+    delimiter: '-',
+    serialLength: 3,
+    resetFrequency: 'MONTHLY',
+    description: '發包合約加項追加與減項追減變更單編號',
+  },
+  {
     moduleKey: 'INV',
     moduleName: '發票庫存憑單 (Invoice & Inventory)',
     prefix: 'INV',

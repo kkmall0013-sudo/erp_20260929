@@ -11,6 +11,13 @@ import {
 } from '../core/dbContext';
 import { ensureDatabaseIntegrity } from '../core/dbIntegrity';
 import { logAudit } from './auditRepository';
+import {
+  applyInboundItemsProjectCostDelta,
+  computeReceiptBillingAmounts,
+  getNextAutoDeliveryNoteNumber,
+  insertInboundReceiptItems,
+  resolveReceiptItemsAndHeaderProjectSummary
+} from './inboundCostAndAutoHelper';
 import { getNextDocumentNumber } from './sequenceRepository';
 
 // ============================================================================
@@ -39,9 +46,6 @@ export function getAllInboundReceipts(filters?: {
   if (filters?.companyId) {
     query += ` AND companyId = '${filters.companyId}'`;
   }
-  if (filters?.projectId) {
-    query += ` AND projectId = '${filters.projectId}'`;
-  }
   if (filters?.vendorId) {
     query += ` AND vendorId = '${filters.vendorId}'`;
   }
@@ -54,83 +58,85 @@ export function getAllInboundReceipts(filters?: {
 
   query += ` ORDER BY receivedDate DESC, receiptNumber DESC;`;
 
-  try {
-    dbInstance.run('ALTER TABLE inbound_receipts ADD COLUMN projectCodeSnapshot TEXT;');
-  } catch (_) {}
-  try {
-    dbInstance.run('ALTER TABLE inbound_receipts ADD COLUMN orderNumber TEXT;');
-  } catch (_) {}
-
   const res = dbInstance.exec(query);
   if (!res.length || !res[0].values.length) return [];
 
   const cols = res[0].columns;
   const colIdx = (name: string) => cols.indexOf(name);
-  const idIdx = colIdx('id');
-  const receiptNumberIdx = colIdx('receiptNumber');
-  const companyIdIdx = colIdx('companyId');
-  const projectIdIdx = colIdx('projectId');
-  const projectNameSnapshotIdx = colIdx('projectNameSnapshot');
-  const projectCodeSnapshotIdx = colIdx('projectCodeSnapshot');
-  const vendorIdIdx = colIdx('vendorId');
-  const vendorNameSnapshotIdx = colIdx('vendorNameSnapshot');
-  const vendorTaxIdSnapshotIdx = colIdx('vendorTaxIdSnapshot');
-  const deliveryNoteNumberIdx = colIdx('deliveryNoteNumber');
-  const orderNumberIdx = colIdx('orderNumber');
-  const receivedDateIdx = colIdx('receivedDate');
-  const receivedByIdx = colIdx('receivedBy');
-  const totalAmountIdx = colIdx('totalAmount');
-  const billingStatusIdx = colIdx('billingStatus');
-  const reconciliationIdIdx = colIdx('reconciliationId');
-  const reconciliationNumberIdx = colIdx('reconciliationNumber');
-  const purchaseOrderIdIdx = colIdx('purchaseOrderId');
-  const parentReceiptIdIdx = colIdx('parentReceiptId');
-  const parentReceiptNumberIdx = colIdx('parentReceiptNumber');
-  const splitGroupTagIdx = colIdx('splitGroupTag');
-  const statusIdx = colIdx('status');
-  const attachmentFileIdIdx = colIdx('attachmentFileId');
-  const attachmentFileNameIdx = colIdx('attachmentFileName');
-  const notesIdx = colIdx('notes');
-  const isDeletedIdx = colIdx('isDeleted');
-  const versionIdx = colIdx('version');
-  const createdAtIdx = colIdx('createdAt');
-  const updatedAtIdx = colIdx('updatedAt');
+  const idx = {
+    id: colIdx('id'),
+    receiptNumber: colIdx('receiptNumber'),
+    companyId: colIdx('companyId'),
+    projectId: colIdx('projectId'),
+    projectNameSnapshot: colIdx('projectNameSnapshot'),
+    projectCodeSnapshot: colIdx('projectCodeSnapshot'),
+    vendorId: colIdx('vendorId'),
+    vendorNameSnapshot: colIdx('vendorNameSnapshot'),
+    vendorTaxIdSnapshot: colIdx('vendorTaxIdSnapshot'),
+    deliveryNoteNumber: colIdx('deliveryNoteNumber'),
+    orderNumber: colIdx('orderNumber'),
+    receivedDate: colIdx('receivedDate'),
+    receivedBy: colIdx('receivedBy'),
+    totalAmount: colIdx('totalAmount'),
+    billingStatus: colIdx('billingStatus'),
+    reconciliationId: colIdx('reconciliationId'),
+    reconciliationNumber: colIdx('reconciliationNumber'),
+    purchaseOrderId: colIdx('purchaseOrderId'),
+    parentReceiptId: colIdx('parentReceiptId'),
+    parentReceiptNumber: colIdx('parentReceiptNumber'),
+    splitGroupTag: colIdx('splitGroupTag'),
+    status: colIdx('status'),
+    attachmentFileId: colIdx('attachmentFileId'),
+    attachmentFileName: colIdx('attachmentFileName'),
+    notes: colIdx('notes'),
+    isDeleted: colIdx('isDeleted'),
+    version: colIdx('version'),
+    createdAt: colIdx('createdAt'),
+    updatedAt: colIdx('updatedAt'),
+  };
 
   const receipts: InboundReceipt[] = res[0].values.map(row => ({
-    id: String(row[idIdx !== -1 ? idIdx : 0]),
-    receiptNumber: String(row[receiptNumberIdx !== -1 ? receiptNumberIdx : 1]),
-    companyId: String(row[companyIdIdx !== -1 ? companyIdIdx : 2]),
-    projectId: String(row[projectIdIdx !== -1 ? projectIdIdx : 3]),
-    projectNameSnapshot: projectNameSnapshotIdx !== -1 && row[projectNameSnapshotIdx] ? String(row[projectNameSnapshotIdx]) : undefined,
-    projectCodeSnapshot: projectCodeSnapshotIdx !== -1 && row[projectCodeSnapshotIdx] ? String(row[projectCodeSnapshotIdx]) : undefined,
-    vendorId: String(row[vendorIdIdx !== -1 ? vendorIdIdx : 5]),
-    vendorNameSnapshot: vendorNameSnapshotIdx !== -1 && row[vendorNameSnapshotIdx] ? String(row[vendorNameSnapshotIdx]) : undefined,
-    vendorTaxIdSnapshot: vendorTaxIdSnapshotIdx !== -1 && row[vendorTaxIdSnapshotIdx] ? String(row[vendorTaxIdSnapshotIdx]) : undefined,
-    deliveryNoteNumber: deliveryNoteNumberIdx !== -1 && row[deliveryNoteNumberIdx] ? String(row[deliveryNoteNumberIdx]) : '',
-    orderNumber: orderNumberIdx !== -1 && row[orderNumberIdx] ? String(row[orderNumberIdx]) : undefined,
-    receivedDate: receivedDateIdx !== -1 && row[receivedDateIdx] ? String(row[receivedDateIdx]) : '',
-    receivedBy: receivedByIdx !== -1 && row[receivedByIdx] ? String(row[receivedByIdx]) : '',
-    totalAmount: Number(totalAmountIdx !== -1 ? row[totalAmountIdx] : 0),
-    billingStatus: ((billingStatusIdx !== -1 && row[billingStatusIdx]) || 'PENDING_BILLING') as InboundBillingStatus,
-    reconciliationId: reconciliationIdIdx !== -1 && row[reconciliationIdIdx] ? String(row[reconciliationIdIdx]) : undefined,
-    reconciliationNumber: reconciliationNumberIdx !== -1 && row[reconciliationNumberIdx] ? String(row[reconciliationNumberIdx]) : undefined,
-    purchaseOrderId: purchaseOrderIdIdx !== -1 && row[purchaseOrderIdIdx] ? String(row[purchaseOrderIdIdx]) : undefined,
-    parentReceiptId: parentReceiptIdIdx !== -1 && row[parentReceiptIdIdx] ? String(row[parentReceiptIdIdx]) : undefined,
-    parentReceiptNumber: parentReceiptNumberIdx !== -1 && row[parentReceiptNumberIdx] ? String(row[parentReceiptNumberIdx]) : undefined,
-    splitGroupTag: splitGroupTagIdx !== -1 && row[splitGroupTagIdx] ? String(row[splitGroupTagIdx]) : undefined,
-    status: ((statusIdx !== -1 && row[statusIdx]) || 'DRAFT') as InboundReceiptStatus,
-    attachmentFileId: attachmentFileIdIdx !== -1 && row[attachmentFileIdIdx] ? String(row[attachmentFileIdIdx]) : undefined,
-    attachmentFileName: attachmentFileNameIdx !== -1 && row[attachmentFileNameIdx] ? String(row[attachmentFileNameIdx]) : undefined,
-    notes: notesIdx !== -1 && row[notesIdx] ? String(row[notesIdx]) : undefined,
-    isDeleted: isDeletedIdx !== -1 ? Boolean(row[isDeletedIdx]) : false,
-    version: versionIdx !== -1 ? Number(row[versionIdx] || 1) : 1,
-    createdAt: createdAtIdx !== -1 && row[createdAtIdx] ? String(row[createdAtIdx]) : '',
-    updatedAt: updatedAtIdx !== -1 && row[updatedAtIdx] ? String(row[updatedAtIdx]) : '',
+    id: String(row[idx.id !== -1 ? idx.id : 0]),
+    receiptNumber: String(row[idx.receiptNumber !== -1 ? idx.receiptNumber : 1]),
+    companyId: String(row[idx.companyId !== -1 ? idx.companyId : 2]),
+    projectId: String(row[idx.projectId !== -1 ? idx.projectId : 3]),
+    projectNameSnapshot: idx.projectNameSnapshot !== -1 && row[idx.projectNameSnapshot] ? String(row[idx.projectNameSnapshot]) : undefined,
+    projectCodeSnapshot: idx.projectCodeSnapshot !== -1 && row[idx.projectCodeSnapshot] ? String(row[idx.projectCodeSnapshot]) : undefined,
+    vendorId: String(row[idx.vendorId !== -1 ? idx.vendorId : 5]),
+    vendorNameSnapshot: idx.vendorNameSnapshot !== -1 && row[idx.vendorNameSnapshot] ? String(row[idx.vendorNameSnapshot]) : undefined,
+    vendorTaxIdSnapshot: idx.vendorTaxIdSnapshot !== -1 && row[idx.vendorTaxIdSnapshot] ? String(row[idx.vendorTaxIdSnapshot]) : undefined,
+    deliveryNoteNumber: idx.deliveryNoteNumber !== -1 && row[idx.deliveryNoteNumber] ? String(row[idx.deliveryNoteNumber]) : '',
+    orderNumber: idx.orderNumber !== -1 && row[idx.orderNumber] ? String(row[idx.orderNumber]) : undefined,
+    receivedDate: idx.receivedDate !== -1 && row[idx.receivedDate] ? String(row[idx.receivedDate]) : '',
+    receivedBy: idx.receivedBy !== -1 && row[idx.receivedBy] ? String(row[idx.receivedBy]) : '',
+    totalAmount: Number(idx.totalAmount !== -1 ? row[idx.totalAmount] : 0),
+    billingStatus: ((idx.billingStatus !== -1 && row[idx.billingStatus]) || 'PENDING_BILLING') as InboundBillingStatus,
+    reconciliationId: idx.reconciliationId !== -1 && row[idx.reconciliationId] ? String(row[idx.reconciliationId]) : undefined,
+    reconciliationNumber: idx.reconciliationNumber !== -1 && row[idx.reconciliationNumber] ? String(row[idx.reconciliationNumber]) : undefined,
+    purchaseOrderId: idx.purchaseOrderId !== -1 && row[idx.purchaseOrderId] ? String(row[idx.purchaseOrderId]) : undefined,
+    parentReceiptId: idx.parentReceiptId !== -1 && row[idx.parentReceiptId] ? String(row[idx.parentReceiptId]) : undefined,
+    parentReceiptNumber: idx.parentReceiptNumber !== -1 && row[idx.parentReceiptNumber] ? String(row[idx.parentReceiptNumber]) : undefined,
+    splitGroupTag: idx.splitGroupTag !== -1 && row[idx.splitGroupTag] ? String(row[idx.splitGroupTag]) : undefined,
+    status: ((idx.status !== -1 && row[idx.status]) || 'DRAFT') as InboundReceiptStatus,
+    attachmentFileId: idx.attachmentFileId !== -1 && row[idx.attachmentFileId] ? String(row[idx.attachmentFileId]) : undefined,
+    attachmentFileName: idx.attachmentFileName !== -1 && row[idx.attachmentFileName] ? String(row[idx.attachmentFileName]) : undefined,
+    notes: idx.notes !== -1 && row[idx.notes] ? String(row[idx.notes]) : undefined,
+    isDeleted: idx.isDeleted !== -1 ? Boolean(row[idx.isDeleted]) : false,
+    version: idx.version !== -1 ? Number(row[idx.version] || 1) : 1,
+    createdAt: idx.createdAt !== -1 && row[idx.createdAt] ? String(row[idx.createdAt]) : '',
+    updatedAt: idx.updatedAt !== -1 && row[idx.updatedAt] ? String(row[idx.updatedAt]) : '',
     items: [],
   }));
 
   for (const r of receipts) {
     r.items = getInboundReceiptItems(r.id);
+  }
+
+  if (filters?.projectId) {
+    const pid = filters.projectId;
+    return receipts.filter(
+      r => r.projectId === pid || (r.items || []).some(it => it.projectId === pid)
+    );
   }
 
   return receipts;
@@ -139,7 +145,15 @@ export function getAllInboundReceipts(filters?: {
 export function getInboundReceiptItems(receiptId: string): InboundReceiptItem[] {
   const dbInstance = getDbInstance();
   if (!dbInstance) return [];
-  const res = dbInstance.exec(`SELECT * FROM inbound_receipt_items WHERE receiptId = '${receiptId}' ORDER BY id ASC;`);
+  const res = dbInstance.exec(
+    `SELECT id, receiptId, itemCode, itemName, spec, unit, quantity, unitPrice, lineTotal, notes,
+            projectId, projectNameSnapshot, projectCodeSnapshot,
+            billingOwnership, directPayPartnerId, directPayPartnerNameSnapshot
+     FROM inbound_receipt_items
+     WHERE receiptId = ?
+     ORDER BY id ASC;`,
+    [receiptId]
+  );
   if (!res.length || !res[0].values.length) return [];
 
   return res[0].values.map(row => ({
@@ -153,13 +167,19 @@ export function getInboundReceiptItems(receiptId: string): InboundReceiptItem[] 
     unitPrice: Number(row[7] || 0),
     lineTotal: Number(row[8] || 0),
     notes: row[9] ? String(row[9]) : undefined,
+    projectId: row[10] ? String(row[10]) : undefined,
+    projectNameSnapshot: row[11] ? String(row[11]) : undefined,
+    projectCodeSnapshot: row[12] ? String(row[12]) : undefined,
+    billingOwnership: row[13] === 'PARTNER_DIRECT' ? 'PARTNER_DIRECT' : 'SELF',
+    directPayPartnerId: row[14] ? String(row[14]) : undefined,
+    directPayPartnerNameSnapshot: row[15] ? String(row[15]) : undefined,
   }));
 }
 
 export function getInboundReceiptById(id: string): InboundReceipt | null {
   const dbInstance = getDbInstance();
   if (!dbInstance) return null;
-  const receipts = getAllInboundReceipts();
+  const receipts = getAllInboundReceipts({ includeDeleted: true });
   return receipts.find(r => r.id === id) || null;
 }
 
@@ -169,35 +189,30 @@ export function createInboundReceipt(
 ): InboundReceipt {
   const dbInstance = getDbInstance();
   if (!dbInstance) throw new Error('資料庫尚未就緒');
+  ensureDatabaseIntegrity(dbInstance);
 
   const now = new Date().toISOString();
   const id = data.id || `INB-REC-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
   const receivedDate = data.receivedDate || now.slice(0, 10);
+  const status: InboundReceiptStatus = data.status || 'DRAFT';
+  const billingStatus: InboundBillingStatus = data.billingStatus || 'PENDING_BILLING';
 
   let receiptNumber = data.receiptNumber;
   if (!receiptNumber || receiptNumber.trim() === '') {
-    if (data.status === 'POSTED') {
-      receiptNumber = getNextDocumentNumber('INB', receivedDate);
-    } else {
-      receiptNumber = `TEMP-${Date.now().toString().slice(-6)}`;
-    }
+    receiptNumber = status === 'POSTED'
+      ? getNextDocumentNumber('INB', receivedDate)
+      : `TEMP-${Date.now().toString().slice(-6)}`;
   }
 
-  // 直接以 SQL 查詢專案與夥伴快照，維持 DAG 無環依賴
-  let projectNameSnapshot = data.projectNameSnapshot;
-  let projectCodeSnapshot = data.projectCodeSnapshot;
-  if ((!projectNameSnapshot || !projectCodeSnapshot) && data.projectId) {
-    const prjRes = dbInstance.exec(`SELECT name, projectCode FROM projects WHERE id = '${data.projectId.replace(/'/g, "''")}' AND isDeleted = 0;`);
-    if (prjRes.length && prjRes[0].values.length) {
-      if (!projectNameSnapshot && prjRes[0].values[0][0]) projectNameSnapshot = String(prjRes[0].values[0][0]);
-      if (!projectCodeSnapshot && prjRes[0].values[0][1]) projectCodeSnapshot = String(prjRes[0].values[0][1]);
-    }
+  let deliveryNoteNumber = (data.deliveryNoteNumber || '').trim();
+  if (status === 'POSTED' && !deliveryNoteNumber) {
+    deliveryNoteNumber = getNextAutoDeliveryNoteNumber(undefined, dbInstance);
   }
 
   let vendorNameSnapshot = data.vendorNameSnapshot;
   let vendorTaxIdSnapshot = data.vendorTaxIdSnapshot;
   if ((!vendorNameSnapshot || !vendorTaxIdSnapshot) && data.vendorId) {
-    const bpRes = dbInstance.exec(`SELECT name, taxId FROM business_partners WHERE id = '${data.vendorId.replace(/'/g, "''")}';`);
+    const bpRes = dbInstance.exec(`SELECT name, taxId FROM business_partners WHERE id = ?;`, [data.vendorId]);
     if (bpRes.length && bpRes[0].values.length) {
       vendorNameSnapshot = vendorNameSnapshot || String(bpRes[0].values[0][0]);
       vendorTaxIdSnapshot = vendorTaxIdSnapshot || String(bpRes[0].values[0][1]);
@@ -205,12 +220,11 @@ export function createInboundReceipt(
   }
 
   let totalAmount = 0;
-  const processedItems: InboundReceiptItem[] = items.map((it, idx) => {
+  const rawItems: InboundReceiptItem[] = items.map((it, idx) => {
     const qty = Number(it.quantity || 0);
     const price = Number(it.unitPrice || 0);
     const lineTotal = Number(it.lineTotal !== undefined ? it.lineTotal : (qty * price));
     totalAmount += lineTotal;
-
     return {
       id: it.id || `INBI-${Date.now()}-${idx + 1}`,
       receiptId: id,
@@ -222,17 +236,27 @@ export function createInboundReceipt(
       unitPrice: price,
       lineTotal,
       notes: it.notes || '',
+      projectId: it.projectId,
+      projectNameSnapshot: it.projectNameSnapshot,
+      projectCodeSnapshot: it.projectCodeSnapshot,
+      billingOwnership: it.billingOwnership === 'PARTNER_DIRECT' ? 'PARTNER_DIRECT' : 'SELF',
+      directPayPartnerId: it.directPayPartnerId,
+      directPayPartnerNameSnapshot: it.directPayPartnerNameSnapshot,
     };
   });
 
-  const status = data.status || 'DRAFT';
-  const billingStatus = data.billingStatus || 'PENDING_BILLING';
-
-  try { dbInstance.run('ALTER TABLE inbound_receipts ADD COLUMN projectCodeSnapshot TEXT;'); } catch (_) {}
-  try { dbInstance.run('ALTER TABLE inbound_receipts ADD COLUMN orderNumber TEXT;'); } catch (_) {}
-  try { dbInstance.run('ALTER TABLE inbound_receipts ADD COLUMN parentReceiptId TEXT;'); } catch (_) {}
-  try { dbInstance.run('ALTER TABLE inbound_receipts ADD COLUMN parentReceiptNumber TEXT;'); } catch (_) {}
-  try { dbInstance.run('ALTER TABLE inbound_receipts ADD COLUMN splitGroupTag TEXT;'); } catch (_) {}
+  const {
+    resolvedItems,
+    primaryProjectId,
+    projectNameSnapshot,
+    projectCodeSnapshot,
+  } = resolveReceiptItemsAndHeaderProjectSummary(
+    dbInstance,
+    rawItems,
+    data.projectId || '',
+    data.projectNameSnapshot,
+    data.projectCodeSnapshot
+  );
 
   dbInstance.run(
     `INSERT INTO inbound_receipts (
@@ -247,14 +271,14 @@ export function createInboundReceipt(
     [
       id,
       receiptNumber,
-      data.companyId || 'COMP-01',
-      data.projectId || '',
-      projectNameSnapshot || '',
-      projectCodeSnapshot || '',
+      data.companyId || 'UNASSIGNED',
+      primaryProjectId,
+      projectNameSnapshot,
+      projectCodeSnapshot,
       data.vendorId || '',
       vendorNameSnapshot || '',
       vendorTaxIdSnapshot || '',
-      data.deliveryNoteNumber || '',
+      deliveryNoteNumber,
       data.orderNumber || null,
       receivedDate,
       data.receivedBy || '點收人',
@@ -275,33 +299,10 @@ export function createInboundReceipt(
     ]
   );
 
-  for (const item of processedItems) {
-    dbInstance.run(`
-      INSERT INTO inbound_receipt_items (id, receiptId, itemCode, itemName, spec, unit, quantity, unitPrice, lineTotal, notes)
-      VALUES (
-        '${item.id}',
-        '${id}',
-        '${(item.itemCode || '').replace(/'/g, "''")}',
-        '${item.itemName.replace(/'/g, "''")}',
-        '${(item.spec || '').replace(/'/g, "''")}',
-        '${item.unit.replace(/'/g, "''")}',
-        ${item.quantity},
-        ${item.unitPrice},
-        ${item.lineTotal},
-        '${(item.notes || '').replace(/'/g, "''")}'
-      );
-    `);
-  }
+  insertInboundReceiptItems(dbInstance, id, resolvedItems);
 
-  if (status === 'POSTED' && data.projectId && totalAmount > 0) {
-    try {
-      dbInstance.run(`
-        UPDATE projects 
-        SET actualCost = actualCost + ${totalAmount},
-            updatedAt = '${now}'
-        WHERE id = '${data.projectId}';
-      `);
-    } catch (_) {}
+  if (status === 'POSTED') {
+    applyInboundItemsProjectCostDelta(dbInstance, resolvedItems, primaryProjectId, 1, now);
   }
 
   saveDatabaseSnapshot();
@@ -310,14 +311,14 @@ export function createInboundReceipt(
   return {
     id,
     receiptNumber,
-    companyId: data.companyId || 'COMP-01',
-    projectId: data.projectId || '',
+    companyId: data.companyId || 'UNASSIGNED',
+    projectId: primaryProjectId,
     projectNameSnapshot,
     projectCodeSnapshot,
     vendorId: data.vendorId || '',
     vendorNameSnapshot,
     vendorTaxIdSnapshot,
-    deliveryNoteNumber: data.deliveryNoteNumber || '',
+    deliveryNoteNumber,
     orderNumber: data.orderNumber,
     receivedDate,
     receivedBy: data.receivedBy || '點收人',
@@ -337,7 +338,7 @@ export function createInboundReceipt(
     version: 1,
     createdAt: now,
     updatedAt: now,
-    items: processedItems,
+    items: resolvedItems,
   };
 }
 
@@ -348,98 +349,115 @@ export function updateInboundReceipt(
 ): InboundReceipt {
   const dbInstance = getDbInstance();
   if (!dbInstance) throw new Error('資料庫尚未就緒');
+  ensureDatabaseIntegrity(dbInstance);
+
   const existing = getInboundReceiptById(id);
   if (!existing) throw new Error(`找不到進貨簽收單: ${id}`);
-
   if (existing.billingStatus === 'BILLED') {
     throw new Error('該進貨簽收單已納入會計對帳單請款，依法鎖定禁止修改');
   }
 
-  try {
-    dbInstance.run('ALTER TABLE inbound_receipts ADD COLUMN projectCodeSnapshot TEXT;');
-  } catch (_) {}
-  try {
-    dbInstance.run('ALTER TABLE inbound_receipts ADD COLUMN orderNumber TEXT;');
-  } catch (_) {}
-
   const now = new Date().toISOString();
   const newVersion = (existing.version || 1) + 1;
+  const nextStatus = (data.status || existing.status) as InboundReceiptStatus;
+
+  if (existing.status === 'POSTED') {
+    applyInboundItemsProjectCostDelta(dbInstance, existing.items || [], existing.projectId, -1, now);
+  }
+
+  const headerProjectIdInput = data.projectId !== undefined ? data.projectId : existing.projectId;
+  const headerProjectNameInput = data.projectNameSnapshot !== undefined ? data.projectNameSnapshot : existing.projectNameSnapshot;
+  const headerProjectCodeInput = data.projectCodeSnapshot !== undefined ? data.projectCodeSnapshot : existing.projectCodeSnapshot;
 
   let totalAmount = existing.totalAmount;
+  let finalItems: InboundReceiptItem[] = existing.items || [];
+  let primaryProjectId = headerProjectIdInput;
+  let finalProjectName = headerProjectNameInput || '';
+  let finalProjectCode = headerProjectCodeInput || '';
 
   if (items && items.length > 0) {
-    dbInstance.run(`DELETE FROM inbound_receipt_items WHERE receiptId = '${id}';`);
+    dbInstance.run(`DELETE FROM inbound_receipt_items WHERE receiptId = ?;`, [id]);
     totalAmount = 0;
-    for (let idx = 0; idx < items.length; idx++) {
-      const it = items[idx];
+    const rawItems: InboundReceiptItem[] = items.map((it, idx) => {
       const qty = Number(it.quantity || 0);
       const price = Number(it.unitPrice || 0);
       const lineTotal = Number(it.lineTotal !== undefined ? it.lineTotal : (qty * price));
       totalAmount += lineTotal;
+      return {
+        id: it.id || `INBI-${Date.now()}-${idx + 1}`,
+        receiptId: id,
+        itemCode: it.itemCode || '',
+        itemName: it.itemName || '材料',
+        spec: it.spec || '',
+        unit: it.unit || '式',
+        quantity: qty,
+        unitPrice: price,
+        lineTotal,
+        notes: it.notes || '',
+        projectId: it.projectId,
+        projectNameSnapshot: it.projectNameSnapshot,
+        projectCodeSnapshot: it.projectCodeSnapshot,
+        billingOwnership: it.billingOwnership === 'PARTNER_DIRECT' ? 'PARTNER_DIRECT' : 'SELF',
+        directPayPartnerId: it.directPayPartnerId,
+        directPayPartnerNameSnapshot: it.directPayPartnerNameSnapshot,
+      };
+    });
 
-      const itemId = it.id || `INBI-${Date.now()}-${idx + 1}`;
-      dbInstance.run(`
-        INSERT INTO inbound_receipt_items (id, receiptId, itemCode, itemName, spec, unit, quantity, unitPrice, lineTotal, notes)
-        VALUES (
-          '${itemId}',
-          '${id}',
-          '${(it.itemCode || '').replace(/'/g, "''")}',
-          '${(it.itemName || '材料').replace(/'/g, "''")}',
-          '${(it.spec || '').replace(/'/g, "''")}',
-          '${(it.unit || '式').replace(/'/g, "''")}',
-          ${qty},
-          ${price},
-          ${lineTotal},
-          '${(it.notes || '').replace(/'/g, "''")}'
-        );
-      `);
-    }
+    const summary = resolveReceiptItemsAndHeaderProjectSummary(
+      dbInstance,
+      rawItems,
+      headerProjectIdInput,
+      headerProjectNameInput,
+      headerProjectCodeInput
+    );
+    finalItems = summary.resolvedItems;
+    primaryProjectId = summary.primaryProjectId;
+    finalProjectName = summary.projectNameSnapshot;
+    finalProjectCode = summary.projectCodeSnapshot;
+    insertInboundReceiptItems(dbInstance, id, finalItems);
+  } else if (data.projectId !== undefined) {
+    const summary = resolveReceiptItemsAndHeaderProjectSummary(
+      dbInstance,
+      finalItems,
+      headerProjectIdInput,
+      headerProjectNameInput,
+      headerProjectCodeInput
+    );
+    primaryProjectId = summary.primaryProjectId;
+    finalProjectName = summary.projectNameSnapshot;
+    finalProjectCode = summary.projectCodeSnapshot;
+  }
+
+  let effectiveDn = data.deliveryNoteNumber !== undefined
+    ? data.deliveryNoteNumber.trim()
+    : (existing.deliveryNoteNumber || '').trim();
+  if (nextStatus === 'POSTED' && !effectiveDn) {
+    effectiveDn = getNextAutoDeliveryNoteNumber(undefined, dbInstance);
   }
 
   const updates: string[] = [
     `version = ${newVersion}`,
     `updatedAt = '${now}'`,
     `totalAmount = ${totalAmount}`,
+    `projectId = '${primaryProjectId.replace(/'/g, "''")}'`,
+    `projectNameSnapshot = '${finalProjectName.replace(/'/g, "''")}'`,
+    `projectCodeSnapshot = '${finalProjectCode.replace(/'/g, "''")}'`,
+    `deliveryNoteNumber = '${effectiveDn.replace(/'/g, "''")}'`,
   ];
 
-  if (data.deliveryNoteNumber !== undefined) updates.push(`deliveryNoteNumber = '${data.deliveryNoteNumber.replace(/'/g, "''")}'`);
+  if (data.companyId !== undefined) updates.push(`companyId = '${data.companyId.replace(/'/g, "''")}'`);
   if (data.orderNumber !== undefined) updates.push(`orderNumber = ${data.orderNumber ? `'${data.orderNumber.replace(/'/g, "''")}'` : 'NULL'}`);
   if (data.receivedDate !== undefined) updates.push(`receivedDate = '${data.receivedDate}'`);
   if (data.receivedBy !== undefined) updates.push(`receivedBy = '${data.receivedBy.replace(/'/g, "''")}'`);
   if (data.notes !== undefined) updates.push(`notes = '${(data.notes || '').replace(/'/g, "''")}'`);
   if (data.status !== undefined) updates.push(`status = '${data.status}'`);
   if (data.purchaseOrderId !== undefined) updates.push(`purchaseOrderId = ${data.purchaseOrderId ? `'${data.purchaseOrderId}'` : 'NULL'}`);
-
-  if (data.projectId !== undefined) {
-    updates.push(`projectId = '${data.projectId}'`);
-  }
-
-  let queriedProject: { name: string; projectCode: string } | null = null;
-  if ((data.projectNameSnapshot === undefined || data.projectCodeSnapshot === undefined) && data.projectId !== undefined) {
-    const prjRes = dbInstance.exec(`SELECT name, projectCode FROM projects WHERE id = '${data.projectId.replace(/'/g, "''")}' AND isDeleted = 0;`);
-    if (prjRes.length && prjRes[0].values.length) {
-      queriedProject = {
-        name: String(prjRes[0].values[0][0] || ''),
-        projectCode: String(prjRes[0].values[0][1] || ''),
-      };
-    }
-  }
-
-  if (data.projectNameSnapshot !== undefined) {
-    updates.push(`projectNameSnapshot = '${data.projectNameSnapshot.replace(/'/g, "''")}'`);
-  } else if (queriedProject) {
-    updates.push(`projectNameSnapshot = '${queriedProject.name.replace(/'/g, "''")}'`);
-  }
-
-  if (data.projectCodeSnapshot !== undefined) {
-    updates.push(`projectCodeSnapshot = '${data.projectCodeSnapshot.replace(/'/g, "''")}'`);
-  } else if (queriedProject) {
-    updates.push(`projectCodeSnapshot = '${queriedProject.projectCode.replace(/'/g, "''")}'`);
-  }
+  if (data.attachmentFileId !== undefined) updates.push(`attachmentFileId = ${data.attachmentFileId ? `'${data.attachmentFileId}'` : 'NULL'}`);
+  if (data.attachmentFileName !== undefined) updates.push(`attachmentFileName = ${data.attachmentFileName ? `'${data.attachmentFileName.replace(/'/g, "''")}'` : 'NULL'}`);
 
   if (data.vendorId !== undefined) {
     updates.push(`vendorId = '${data.vendorId}'`);
-    const venRes = dbInstance.exec(`SELECT name, taxId FROM business_partners WHERE id = '${data.vendorId.replace(/'/g, "''")}' AND isDeleted = 0;`);
+    const venRes = dbInstance.exec(`SELECT name, taxId FROM business_partners WHERE id = ? AND isDeleted = 0;`, [data.vendorId]);
     if (venRes.length && venRes[0].values.length) {
       const venName = String(venRes[0].values[0][0] || '');
       const venTax = String(venRes[0].values[0][1] || '');
@@ -447,34 +465,11 @@ export function updateInboundReceipt(
       updates.push(`vendorTaxIdSnapshot = '${venTax.replace(/'/g, "''")}'`);
     }
   }
-  if (data.attachmentFileId !== undefined) updates.push(`attachmentFileId = ${data.attachmentFileId ? `'${data.attachmentFileId}'` : 'NULL'}`);
-  if (data.attachmentFileName !== undefined) updates.push(`attachmentFileName = ${data.attachmentFileName ? `'${data.attachmentFileName.replace(/'/g, "''")}'` : 'NULL'}`);
 
   dbInstance.run(`UPDATE inbound_receipts SET ${updates.join(', ')} WHERE id = '${id}';`);
 
-  if (existing.status === 'POSTED') {
-    const oldPrjId = existing.projectId;
-    const newPrjId = data.projectId !== undefined ? data.projectId : oldPrjId;
-    const oldAmount = existing.totalAmount;
-    const newAmount = totalAmount;
-
-    if (oldPrjId !== newPrjId) {
-      if (oldPrjId && oldAmount > 0) {
-        try {
-          dbInstance.run(`UPDATE projects SET actualCost = MAX(0, actualCost - ${oldAmount}), updatedAt = '${now}' WHERE id = '${oldPrjId}';`);
-        } catch (_) {}
-      }
-      if (newPrjId && newAmount > 0) {
-        try {
-          dbInstance.run(`UPDATE projects SET actualCost = actualCost + ${newAmount}, updatedAt = '${now}' WHERE id = '${newPrjId}';`);
-        } catch (_) {}
-      }
-    } else if (oldAmount !== newAmount && newPrjId) {
-      const delta = newAmount - oldAmount;
-      try {
-        dbInstance.run(`UPDATE projects SET actualCost = MAX(0, actualCost + ${delta}), updatedAt = '${now}' WHERE id = '${newPrjId}';`);
-      } catch (_) {}
-    }
+  if (nextStatus === 'POSTED') {
+    applyInboundItemsProjectCostDelta(dbInstance, finalItems, primaryProjectId, 1, now);
   }
 
   saveDatabaseSnapshot();
@@ -494,25 +489,27 @@ export function postInboundReceipt(id: string): InboundReceipt {
     receiptNumber = getNextDocumentNumber('INB', existing.receivedDate);
   }
 
-  const now = new Date().toISOString();
-  dbInstance.run(`
-    UPDATE inbound_receipts 
-    SET status = 'POSTED',
-        billingStatus = 'PENDING_BILLING',
-        receiptNumber = '${receiptNumber}',
-        updatedAt = '${now}'
-    WHERE id = '${id}';
-  `);
+  let deliveryNoteNumber = (existing.deliveryNoteNumber || '').trim();
+  if (!deliveryNoteNumber) {
+    deliveryNoteNumber = getNextAutoDeliveryNoteNumber(undefined, dbInstance);
+  }
 
-  if (existing.projectId && existing.totalAmount > 0) {
-    try {
-      dbInstance.run(`
-        UPDATE projects 
-        SET actualCost = actualCost + ${existing.totalAmount},
-            updatedAt = '${now}'
-        WHERE id = '${existing.projectId}';
-      `);
-    } catch (_) {}
+  const now = new Date().toISOString();
+  const alreadyPosted = existing.status === 'POSTED';
+
+  dbInstance.run(
+    `UPDATE inbound_receipts
+     SET status = 'POSTED',
+         billingStatus = 'PENDING_BILLING',
+         receiptNumber = ?,
+         deliveryNoteNumber = ?,
+         updatedAt = ?
+     WHERE id = ?;`,
+    [receiptNumber, deliveryNoteNumber, now, id]
+  );
+
+  if (!alreadyPosted) {
+    applyInboundItemsProjectCostDelta(dbInstance, existing.items || [], existing.projectId, 1, now);
   }
 
   saveDatabaseSnapshot();
@@ -534,23 +531,13 @@ export function voidInboundReceipt(id: string, notes?: string): InboundReceipt {
   const now = new Date().toISOString();
   const updatedNotes = notes ? `${existing.notes || ''} [作廢原因: ${notes}]` : existing.notes;
 
-  dbInstance.run(`
-    UPDATE inbound_receipts 
-    SET status = 'VOIDED',
-        notes = '${(updatedNotes || '').replace(/'/g, "''")}',
-        updatedAt = '${now}'
-    WHERE id = '${id}';
-  `);
+  dbInstance.run(
+    `UPDATE inbound_receipts SET status = 'VOIDED', notes = ?, updatedAt = ? WHERE id = ?;`,
+    [updatedNotes || null, now, id]
+  );
 
-  if (existing.status === 'POSTED' && existing.projectId && existing.totalAmount > 0) {
-    try {
-      dbInstance.run(`
-        UPDATE projects 
-        SET actualCost = MAX(0, actualCost - ${existing.totalAmount}),
-            updatedAt = '${now}'
-        WHERE id = '${existing.projectId}';
-      `);
-    } catch (_) {}
+  if (existing.status === 'POSTED') {
+    applyInboundItemsProjectCostDelta(dbInstance, existing.items || [], existing.projectId, -1, now);
   }
 
   saveDatabaseSnapshot();
@@ -595,10 +582,7 @@ export function splitInboundReceiptByItems(
   let seq = 1;
   let childNumber = `${existing.receiptNumber}-${seq}`;
   while (true) {
-    const dupCheck = dbInstance.exec(
-      `SELECT id FROM inbound_receipts WHERE receiptNumber = ?;`,
-      [childNumber]
-    );
+    const dupCheck = dbInstance.exec(`SELECT id FROM inbound_receipts WHERE receiptNumber = ?;`, [childNumber]);
     if (!dupCheck.length || !dupCheck[0].values.length) break;
     seq++;
     childNumber = `${existing.receiptNumber}-${seq}`;
@@ -608,8 +592,12 @@ export function splitInboundReceiptByItems(
   const childId = `INB-REC-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
   const childTotal = selectedItems.reduce((s, it) => s + Number(it.lineTotal || 0), 0);
   const parentRemainingTotal = remainingItems.reduce((s, it) => s + Number(it.lineTotal || 0), 0);
+
+  const childProj = resolveReceiptItemsAndHeaderProjectSummary(dbInstance, selectedItems, existing.projectId, existing.projectNameSnapshot, existing.projectCodeSnapshot);
+  const parentProj = resolveReceiptItemsAndHeaderProjectSummary(dbInstance, remainingItems, existing.projectId, existing.projectNameSnapshot, existing.projectCodeSnapshot);
+
   const splitTag = options?.splitTag?.trim() || undefined;
-  const childCompanyId = options?.companyId || existing.companyId;
+  const childCompanyId = options?.companyId || existing.companyId || 'UNASSIGNED';
   const childNotes = [
     options?.notes?.trim(),
     splitTag ? `[${splitTag}]` : '',
@@ -632,9 +620,9 @@ export function splitInboundReceiptByItems(
       childId,
       childNumber,
       childCompanyId,
-      existing.projectId,
-      existing.projectNameSnapshot || '',
-      existing.projectCodeSnapshot || '',
+      childProj.primaryProjectId,
+      childProj.projectNameSnapshot,
+      childProj.projectCodeSnapshot,
       existing.vendorId,
       existing.vendorNameSnapshot || '',
       existing.vendorTaxIdSnapshot || '',
@@ -664,21 +652,11 @@ export function splitInboundReceiptByItems(
   }
 
   dbInstance.run(
-    `UPDATE inbound_receipts SET totalAmount = ?, version = version + 1, updatedAt = ? WHERE id = ?;`,
-    [parentRemainingTotal, now, existing.id]
+    `UPDATE inbound_receipts
+     SET totalAmount = ?, projectId = ?, projectNameSnapshot = ?, projectCodeSnapshot = ?, version = version + 1, updatedAt = ?
+     WHERE id = ?;`,
+    [parentRemainingTotal, parentProj.primaryProjectId, parentProj.projectNameSnapshot, parentProj.projectCodeSnapshot, now, existing.id]
   );
-
-  if (existing.status === 'POSTED' && existing.projectId) {
-    const costDelta = (parentRemainingTotal + childTotal) - existing.totalAmount;
-    if (Math.abs(costDelta) > 0.001) {
-      try {
-        dbInstance.run(
-          `UPDATE projects SET actualCost = MAX(0, actualCost + ?), updatedAt = ? WHERE id = ?;`,
-          [costDelta, now, existing.projectId]
-        );
-      } catch (_) {}
-    }
-  }
 
   const operatorName = options?.operatorName || '系統操作員';
   logAudit(
@@ -746,7 +724,7 @@ export function deleteInboundReceipt(
 export function restoreInboundReceipt(id: string, operatorName: string = 'Superadmin'): boolean {
   const dbInstance = getDbInstance();
   if (!dbInstance) return false;
-  const res = dbInstance.exec(`SELECT receiptNumber, vendorNameSnapshot, deliveryNoteNumber FROM inbound_receipts WHERE id = '${id}';`);
+  const res = dbInstance.exec(`SELECT receiptNumber, vendorNameSnapshot FROM inbound_receipts WHERE id = '${id}';`);
   const receiptNumber = res[0]?.values[0]?.[0] ? String(res[0].values[0][0]) : id;
   const vendorName = res[0]?.values[0]?.[1] ? String(res[0].values[0][1]) : '';
   const now = new Date().toISOString();
@@ -769,7 +747,7 @@ export function restoreInboundReceipt(id: string, operatorName: string = 'Supera
 export function purgeInboundReceipt(id: string, operatorName: string = 'Superadmin'): boolean {
   const dbInstance = getDbInstance();
   if (!dbInstance) return false;
-  const res = dbInstance.exec(`SELECT receiptNumber, vendorNameSnapshot FROM inbound_receipts WHERE id = '${id}';`);
+  const res = dbInstance.exec(`SELECT receiptNumber FROM inbound_receipts WHERE id = '${id}';`);
   const receiptNumber = res[0]?.values[0]?.[0] ? String(res[0].values[0][0]) : id;
   const now = new Date().toISOString();
   dbInstance.run(`DELETE FROM inbound_receipt_items WHERE receiptId = '${id}';`);
@@ -813,6 +791,8 @@ export function getVendorLedgerPoolSummary(companyId?: string): VendorPoolSummar
 
   for (const r of receipts) {
     if (r.status === 'VOIDED') continue;
+    const { selfPayableAmount } = computeReceiptBillingAmounts(r);
+    if (selfPayableAmount <= 0) continue;
 
     let item = poolMap.get(r.vendorId);
     if (!item) {
@@ -832,10 +812,10 @@ export function getVendorLedgerPoolSummary(companyId?: string): VendorPoolSummar
 
     if (r.billingStatus === 'PENDING_BILLING' && r.status === 'POSTED') {
       item.pendingCount++;
-      item.pendingTotalAmount += r.totalAmount;
+      item.pendingTotalAmount += selfPayableAmount;
     } else if (r.billingStatus === 'BILLED') {
       item.billedCount++;
-      item.billedTotalAmount += r.totalAmount;
+      item.billedTotalAmount += selfPayableAmount;
     }
 
     if (r.receivedDate < item.earliestDate) item.earliestDate = r.receivedDate;

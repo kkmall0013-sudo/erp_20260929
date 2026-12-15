@@ -24,13 +24,23 @@ export function exportSqlDump(): string {
   if (!dbInstance) return '-- 資料庫尚未載入';
   const tables = [
     'users', 'user_groups', 'group_module_permissions',
-    'app_configs', 'companies', 'system_configs', 'taiwan_postal_cities', 'taiwan_postal_codes', 'audit_logs', 'document_sequences',
+    'app_configs', 'companies', 'company_bank_accounts', 'system_configs',
+    'taiwan_postal_cities', 'taiwan_postal_codes', 'regulatory_schedules',
+    'audit_logs', 'document_sequences', 'document_sequence_rules',
     'annual_archive_snapshots', 'system_files', 'external_folder_links', 'file_links',
-    'projects', 'project_sites',
-    'project_wbs', 'business_partners', 'bp_bank_accounts', 'partner_addresses', 'partner_contacts', 'partner_cheque_records', 'items', 'quotations', 'quotation_revisions',
-    'quotation_items', 'quotation_billing_milestones', 'purchase_orders',
-    'purchase_order_items', 'inbound_receipts', 'inbound_receipt_items', 'subcontracts', 'valuations', 'valuation_items',
-    'accounts_payable', 'accounts_receivable', 'bank_checks'
+    'projects', 'project_sites', 'project_wbs', 'project_budget_partners',
+    'business_partners', 'bp_bank_accounts', 'partner_addresses', 'partner_contacts',
+    'partner_business_cards', 'partner_cheque_records', 'items',
+    'quotations', 'quotation_revisions', 'quotation_items', 'quotation_billing_milestones',
+    'purchase_orders', 'purchase_order_items',
+    'inbound_receipts', 'inbound_receipt_items',
+    'subcontracts', 'subcontract_change_orders', 'valuations', 'valuation_items',
+    'ap_reconciliations', 'ap_reconciliation_splits',
+    'accounts_payable', 'fin_payment_records', 'fin_payment_line_items',
+    'accounts_receivable', 'fin_ar_collections', 'fin_project_advances',
+    'fin_invoices', 'fin_billing_invoice_mappings', 'fin_planned_invoices',
+    'fin_company_tax_settings', 'fin_suspense_receipts', 'fin_overpayment_pools',
+    'bank_checks'
   ];
 
   let dump = `-- ==========================================================================\n`;

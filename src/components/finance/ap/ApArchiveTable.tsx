@@ -16,6 +16,7 @@ import {
   PaymentRecord,
 } from '../../../types/erp';
 import { formatLocalYmd } from '../financeUtils';
+import { getSplitMode } from './ApInvoiceSplitsSection';
 
 interface ApArchiveTableProps {
   filteredRecs: AccountsPayableReconciliation[];
@@ -123,9 +124,10 @@ export const ApArchiveTable: React.FC<ApArchiveTableProps> = ({
                 const isDueSoon = rec.status === 'APPROVED' && rec.paymentDueDate >= today && rec.paymentDueDate <= formatLocalYmd(new Date(Date.now() + 7 * 86400000));
                 const payComp = companies.find(c => c.id === rec.companyId);
                 const activeSplits = (rec.invoiceSplits || []).filter(s => s.status !== 'VOIDED');
+                const payableSplits = activeSplits.filter(s => getSplitMode(s) !== 'PARTNER_DIRECT');
                 const isMultiSplit = activeSplits.length > 1;
-                const pendingSplits = activeSplits.filter(s => s.status === 'APPROVED');
-                const hasPaidSplit = activeSplits.some(s => s.status === 'PAID');
+                const pendingSplits = payableSplits.filter(s => s.status === 'APPROVED');
+                const hasPaidSplit = payableSplits.some(s => s.status === 'PAID');
                 const matchedPays = payments.filter(
                   p => p.status !== 'VOIDED' && p.lineItems?.some(li => li.sourceId === rec.id)
                 );
@@ -137,7 +139,7 @@ export const ApArchiveTable: React.FC<ApArchiveTableProps> = ({
                       <div>{rec.reconciliationNumber}</div>
                       {isMultiSplit && (
                         <span className="text-[10px] font-sans px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold inline-block mt-0.5">
-                          多憑證拆帳 ({activeSplits.filter(s => s.status === 'PAID').length}/{activeSplits.length} 已付)
+                          多憑證拆帳 ({payableSplits.filter(s => s.status === 'PAID').length}/{payableSplits.length} 已付)
                         </span>
                       )}
                     </td>
@@ -158,7 +160,19 @@ export const ApArchiveTable: React.FC<ApArchiveTableProps> = ({
                       {isMultiSplit ? (
                         <div className="space-y-0.5">
                           {activeSplits.map(sp => {
+                            const isDirect = getSplitMode(sp) === 'PARTNER_DIRECT';
                             const spComp = companies.find(c => c.id === sp.buyerCompanyId);
+                            if (isDirect) {
+                              return (
+                                <div key={sp.id} className="text-[10px] flex items-center gap-1 text-amber-900">
+                                  <span className="px-1 rounded font-bold bg-amber-100 text-amber-900">
+                                    #{sp.seqIndex} 🤝 直付
+                                  </span>
+                                  <span>{sp.directPayPartnerName || '協力廠商'}</span>
+                                  <span className="font-mono text-amber-700">轉出 ${sp.netAmount.toLocaleString()}</span>
+                                </div>
+                              );
+                            }
                             return (
                               <div key={sp.id} className="text-[10px] flex items-center gap-1">
                                 <span className={`px-1 rounded font-bold ${sp.status === 'PAID' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-50 text-amber-800'}`}>
@@ -184,7 +198,7 @@ export const ApArchiveTable: React.FC<ApArchiveTableProps> = ({
                     <td className="p-2.5 font-sans">
                       <div className="font-bold text-slate-800 text-[11px]">
                         {isMultiSplit
-                          ? Array.from(new Set(activeSplits.map(sp => companies.find(c => c.id === sp.buyerCompanyId)?.shortName || sp.buyerCompanyId))).join(' + ')
+                          ? (Array.from(new Set(payableSplits.map(sp => companies.find(c => c.id === sp.buyerCompanyId)?.shortName || sp.buyerCompanyId))).join(' + ') || '全協力直付轉出')
                           : payComp?.shortName || payComp?.name || '未指定公司'}
                       </div>
                       <div className="flex flex-wrap items-center gap-1 mt-0.5 text-[10px] text-slate-500">

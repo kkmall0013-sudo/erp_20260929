@@ -276,7 +276,7 @@ export const FinanceCashierWorkspace: React.FC<FinanceCashierWorkspaceProps> = (
 
   const authorizedCorpIds = useMemo(() => new Set(authorizedCorps.map(c => c.id)), [authorizedCorps]);
   const matchesCompanyScope = (compId?: string): boolean => {
-    if (!compId) return true;
+    if (!compId || compId === 'UNASSIGNED') return true;
     if (compId === 'BOSS-01') return true;
     if (financeCompanyScope === 'ALL') return authorizedCorpIds.size === 0 || authorizedCorpIds.has(compId);
     return compId === financeCompanyScope;

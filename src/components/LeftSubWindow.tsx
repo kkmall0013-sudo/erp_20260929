@@ -84,10 +84,10 @@ export const LeftSubWindow: React.FC<LeftSubWindowProps> = ({
     badgeCount?: number;
   }[] = [
     { id: 'DASHBOARD', label: '營運儀表', icon: LayoutDashboard },
-    { id: 'PROJECTS', label: '案場工程', icon: FolderGit2, badgeCount: 3 },
+    { id: 'PROJECTS', label: '案場工程', icon: FolderGit2 },
     { id: 'PARTNERS', label: '聯絡明細', icon: Users2 },
     { id: 'QUOTATIONS', label: '報價預算', icon: FileSpreadsheet },
-    { id: 'INBOUND', label: '進貨管理', icon: Truck, badgeCount: 4 },
+    { id: 'INBOUND', label: '進貨管理', icon: Truck },
     { id: 'VALUATIONS', label: '估驗請款', icon: HardHat },
     { id: 'FINANCE', label: '財務收支', icon: Receipt },
     { id: 'VAULT', label: '保險箱', icon: FolderLock },

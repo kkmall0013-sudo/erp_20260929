@@ -10,22 +10,27 @@ import {
   Save,
   X,
   Upload,
+  Bot,
 } from 'lucide-react';
 import {
+  Company,
   InboundReceipt,
   InboundReceiptItem,
   Project,
   BusinessPartner,
 } from '../../types/erp';
 import { InternalAsset, getAssetCategory } from '../../utils/internalAssetStore';
+import { isAutoDeliveryNote } from '../../db/sqlite';
 
 export interface InboundReceiptEditorModalProps {
   isOpen: boolean;
   formData: Partial<InboundReceipt>;
   onChangeFormData: React.Dispatch<React.SetStateAction<Partial<InboundReceipt>>>;
   formItems: Partial<InboundReceiptItem>[];
+  companies?: Company[];
   projects: Project[];
   vendors: BusinessPartner[];
+  partners?: BusinessPartner[];
   internalAssets: InternalAsset[];
   showCompletedProjectsInForm: boolean;
   onToggleCompletedProjectsInForm: () => void;
@@ -44,8 +49,10 @@ export const InboundReceiptEditorModal: React.FC<InboundReceiptEditorModalProps>
   formData,
   onChangeFormData,
   formItems,
+  companies = [],
   projects,
   vendors,
+  partners: _partners,
   internalAssets,
   showCompletedProjectsInForm,
   onToggleCompletedProjectsInForm,
@@ -59,6 +66,10 @@ export const InboundReceiptEditorModal: React.FC<InboundReceiptEditorModalProps>
   onClose,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const assignableCompanies = useMemo(
+    () => companies.filter(c => !c.isDeleted && c.entityType !== 'GROUP'),
+    [companies]
+  );
 
   // 🏗️ 施工工程案場 (區隔「正在施工中」與「已完工/封存」案場，保持現場打單視圖乾淨)
   const activeProjects = useMemo(() => {
@@ -99,15 +110,26 @@ export const InboundReceiptEditorModal: React.FC<InboundReceiptEditorModalProps>
     return completedProjects.find(p => p.id === formData.projectId) || null;
   }, [formData.projectId, completedProjects]);
 
-  const calculatedFormTotal = useMemo(() => {
-    return formItems.reduce((acc, it) => acc + (Number(it.lineTotal) || 0), 0);
+  const { selfPayableTotal, partnerDirectTotal, calculatedFormTotal } = useMemo(() => {
+    let selfSum = 0;
+    let dpSum = 0;
+    for (const it of formItems) {
+      const amt = Number(it.lineTotal) || 0;
+      if (it.billingOwnership === 'PARTNER_DIRECT') dpSum += amt;
+      else selfSum += amt;
+    }
+    return {
+      selfPayableTotal: selfSum,
+      partnerDirectTotal: dpSum,
+      calculatedFormTotal: selfSum + dpSum,
+    };
   }, [formItems]);
 
   if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-4xl my-8 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-6xl my-8 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -295,15 +317,21 @@ export const InboundReceiptEditorModal: React.FC<InboundReceiptEditorModalProps>
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                廠商紙本送貨單號 / 簽收單號 <span className="text-rose-500">*</span>
+                廠商紙本送貨單號 <span className="text-slate-400 font-normal">(選填 · 留空簽收將自編 SYS-AUTO)</span>
               </label>
               <input
                 type="text"
-                placeholder="例如: TC-889922、CSC-003"
+                placeholder="例如: TC-889922（留空簽收自編 SYS-AUTO）"
                 value={formData.deliveryNoteNumber || ''}
                 onChange={e => onChangeFormData(prev => ({ ...prev, deliveryNoteNumber: e.target.value }))}
                 className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 font-mono"
               />
+              {isAutoDeliveryNote(formData.deliveryNoteNumber) && (
+                <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
+                  <Bot className="w-3 h-3" />
+                  <span>此單號為系統自編（非廠商紙本原單號）</span>
+                </div>
+              )}
             </div>
 
             <div>
@@ -379,6 +407,24 @@ export const InboundReceiptEditorModal: React.FC<InboundReceiptEditorModalProps>
                 </button>
               </div>
             </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                開票／歸屬公司 <span className="text-slate-400 font-normal">(選填，預設待會計確認)</span>
+              </label>
+              <select
+                value={formData.companyId || 'UNASSIGNED'}
+                onChange={e => onChangeFormData(prev => ({ ...prev, companyId: e.target.value }))}
+                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 bg-white font-medium text-slate-800"
+              >
+                <option value="UNASSIGNED">⏳ 尚未指定開票公司（先打單 · 確認後補填或由會計決定）</option>
+                {assignableCompanies.map(c => (
+                  <option key={c.id} value={c.id}>
+                    {c.shortName || c.name} {c.taxId ? `(${c.taxId})` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           {/* 物料明細分欄表格 */}
@@ -401,109 +447,155 @@ export const InboundReceiptEditorModal: React.FC<InboundReceiptEditorModalProps>
               </button>
             </div>
 
-            <div className="border border-slate-200 rounded-lg overflow-hidden">
-              <table className="w-full text-left text-xs">
+            <div className="border border-slate-200 rounded-lg overflow-x-auto">
+              <table className="w-full text-left text-xs min-w-[840px]">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-semibold">
-                    <th className="py-2.5 px-3 w-8 text-center">#</th>
-                    <th className="py-2.5 px-3 min-w-[160px]">
+                    <th className="py-2.5 px-2.5 w-8 text-center">#</th>
+                    <th className="py-2.5 px-2.5 min-w-[155px]">明細歸屬案場／資產</th>
+                    <th className="py-2.5 px-2.5 min-w-[150px]">
                       材料品名 <span className="text-rose-500">*</span>
                     </th>
-                    <th className="py-2.5 px-3 min-w-[120px]">規格型號</th>
-                    <th className="py-2.5 px-3 w-20 text-center">單位</th>
-                    <th className="py-2.5 px-3 w-24 text-right">進貨數量</th>
-                    <th className="py-2.5 px-3 w-28 text-right">約定單價</th>
-                    <th className="py-2.5 px-3 w-28 text-right">小計金額</th>
-                    <th className="py-2.5 px-3 min-w-[100px]">備註</th>
-                    <th className="py-2.5 px-3 w-10 text-center">刪</th>
+                    <th className="py-2.5 px-2.5 min-w-[110px]">規格型號</th>
+                    <th className="py-2.5 px-2.5 w-16 text-center">單位</th>
+                    <th className="py-2.5 px-2.5 w-20 text-right">數量</th>
+                    <th className="py-2.5 px-2.5 w-24 text-right">約定單價</th>
+                    <th className="py-2.5 px-2.5 w-24 text-right">小計金額</th>
+                    <th className="py-2.5 px-2.5 min-w-[120px]">備註</th>
+                    <th className="py-2.5 px-2.5 w-10 text-center">刪</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {formItems.map((item, index) => (
-                    <tr key={item.id || index} className="hover:bg-slate-50/50">
-                      <td className="py-2 px-3 text-center text-slate-400 font-mono">
-                        {index + 1}
-                      </td>
-                      <td className="py-2 px-3">
-                        <input
-                          type="text"
-                          placeholder="如: 4000psi 預拌混凝土"
-                          value={item.itemName || ''}
-                          onChange={e => onItemChange(index, 'itemName', e.target.value)}
-                          className="w-full px-2 py-1 text-xs border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-500 font-semibold text-slate-900"
-                        />
-                      </td>
-                      <td className="py-2 px-3">
-                        <input
-                          type="text"
-                          placeholder="規格/型號"
-                          value={item.spec || ''}
-                          onChange={e => onItemChange(index, 'spec', e.target.value)}
-                          className="w-full px-2 py-1 text-xs border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                        />
-                      </td>
-                      <td className="py-2 px-3">
-                        <input
-                          type="text"
-                          placeholder="包/m³/噸"
-                          value={item.unit || '式'}
-                          onChange={e => onItemChange(index, 'unit', e.target.value)}
-                          className="w-full px-2 py-1 text-xs border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-500 text-center"
-                        />
-                      </td>
-                      <td className="py-2 px-3">
-                        <input
-                          type="number"
-                          min="0"
-                          step="any"
-                          value={item.quantity || 0}
-                          onChange={e => onItemChange(index, 'quantity', parseFloat(e.target.value) || 0)}
-                          className="w-full px-2 py-1 text-xs border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-500 text-right font-mono font-bold"
-                        />
-                      </td>
-                      <td className="py-2 px-3">
-                        <input
-                          type="number"
-                          min="0"
-                          step="any"
-                          value={item.unitPrice || 0}
-                          onChange={e => onItemChange(index, 'unitPrice', parseFloat(e.target.value) || 0)}
-                          className="w-full px-2 py-1 text-xs border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-500 text-right font-mono"
-                        />
-                      </td>
-                      <td className="py-2 px-3 text-right font-mono font-bold text-indigo-700 tabular-nums">
-                        ${(Number(item.lineTotal) || 0).toLocaleString()}
-                      </td>
-                      <td className="py-2 px-3">
-                        <input
-                          type="text"
-                          placeholder="車號/備忘"
-                          value={item.notes || ''}
-                          onChange={e => onItemChange(index, 'notes', e.target.value)}
-                          className="w-full px-2 py-1 text-xs border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                        />
-                      </td>
-                      <td className="py-2 px-3 text-center">
-                        <button
-                          type="button"
-                          onClick={() => onRemoveItemRow(index)}
-                          className="text-slate-400 hover:text-rose-600 transition-colors p-1 cursor-pointer"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {formItems.map((item, index) => {
+                    const isPartnerDirect = item.billingOwnership === 'PARTNER_DIRECT';
+                    const effProjectId = item.projectId || formData.projectId || '';
+                    return (
+                      <tr key={item.id || index} className={isPartnerDirect ? 'bg-amber-50/40 hover:bg-amber-50/70' : 'hover:bg-slate-50/50'}>
+                        <td className="py-2 px-2.5 text-center text-slate-400 font-mono">
+                          {index + 1}
+                        </td>
+                        <td className="py-2 px-2.5">
+                          <select
+                            value={effProjectId}
+                            onChange={e => onItemChange(index, 'projectId', e.target.value)}
+                            className="w-full px-2 py-1 text-xs border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-500 bg-white text-slate-800 font-medium"
+                          >
+                            <option value="">沿用單頭案場</option>
+                            <optgroup label="🏗️ 施工案場">
+                              {activeProjects.map(p => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name} ({p.projectCode})
+                                </option>
+                              ))}
+                              {(showCompletedProjectsInForm || completedProjectInUse) &&
+                                completedProjects.map(p => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.name} ({p.projectCode}) [已完工]
+                                  </option>
+                                ))}
+                            </optgroup>
+                            {(movableAssets.length > 0 || realEstateAssets.length > 0 || inventoryAssets.length > 0) && (
+                              <optgroup label="🚚 廠內資產 / 庫存">
+                                {activeInternalAssets.map(a => (
+                                  <option key={a.id} value={a.id}>
+                                    {a.name} ({a.code})
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                          </select>
+                        </td>
+                        <td className="py-2 px-2.5">
+                          <input
+                            type="text"
+                            placeholder="如: 4000psi 預拌混凝土"
+                            value={item.itemName || ''}
+                            onChange={e => onItemChange(index, 'itemName', e.target.value)}
+                            className="w-full px-2 py-1 text-xs border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-500 font-semibold text-slate-900"
+                          />
+                        </td>
+                        <td className="py-2 px-2.5">
+                          <input
+                            type="text"
+                            placeholder="規格/型號"
+                            value={item.spec || ''}
+                            onChange={e => onItemChange(index, 'spec', e.target.value)}
+                            className="w-full px-2 py-1 text-xs border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                          />
+                        </td>
+                        <td className="py-2 px-2.5">
+                          <input
+                            type="text"
+                            placeholder="包/m³/噸"
+                            value={item.unit || '式'}
+                            onChange={e => onItemChange(index, 'unit', e.target.value)}
+                            className="w-full px-2 py-1 text-xs border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-500 text-center"
+                          />
+                        </td>
+                        <td className="py-2 px-2.5">
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={item.quantity || 0}
+                            onChange={e => onItemChange(index, 'quantity', parseFloat(e.target.value) || 0)}
+                            className="w-full px-2 py-1 text-xs border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-500 text-right font-mono font-bold"
+                          />
+                        </td>
+                        <td className="py-2 px-2.5">
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={item.unitPrice || 0}
+                            onChange={e => onItemChange(index, 'unitPrice', parseFloat(e.target.value) || 0)}
+                            className="w-full px-2 py-1 text-xs border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-500 text-right font-mono"
+                          />
+                        </td>
+                        <td className={`py-2 px-2.5 text-right font-mono font-bold tabular-nums ${
+                          isPartnerDirect ? 'text-amber-700 line-through decoration-amber-400/70' : 'text-indigo-700'
+                        }`}>
+                          ${(Number(item.lineTotal) || 0).toLocaleString()}
+                        </td>
+                        <td className="py-2 px-2.5">
+                          <input
+                            type="text"
+                            placeholder="車號/備忘"
+                            value={item.notes || ''}
+                            onChange={e => onItemChange(index, 'notes', e.target.value)}
+                            className="w-full px-2 py-1 text-xs border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                          />
+                        </td>
+                        <td className="py-2 px-2.5 text-center">
+                          <button
+                            type="button"
+                            onClick={() => onRemoveItemRow(index)}
+                            className="text-slate-400 hover:text-rose-600 transition-colors p-1 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
                 <tfoot>
                   <tr className="bg-slate-50/80 font-bold border-t border-slate-200">
-                    <td colSpan={6} className="py-2.5 px-3 text-right text-slate-700">
-                      進貨未稅金額總計 (NT$)：
+                    <td colSpan={7} className="py-2.5 px-3 text-right text-slate-700">
+                      進貨未稅合計 (NT$)：
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono text-indigo-700 text-sm tabular-nums">
-                      ${calculatedFormTotal.toLocaleString()}
+                      ${selfPayableTotal.toLocaleString()}
                     </td>
-                    <td colSpan={2}></td>
+                    <td colSpan={2} className="py-2.5 px-3 text-[11px] font-normal text-slate-600">
+                      {partnerDirectTotal > 0 ? (
+                        <span className="text-amber-800 font-semibold">
+                          含歷史協力直付備查 NT$ {partnerDirectTotal.toLocaleString()}（單面總額 NT$ {calculatedFormTotal.toLocaleString()}）
+                        </span>
+                      ) : (
+                        <span>可於左側「明細歸屬案場」指定各材料所屬不同案場；拆帳直付由會計對帳處理</span>
+                      )}
+                    </td>
                   </tr>
                 </tfoot>
               </table>

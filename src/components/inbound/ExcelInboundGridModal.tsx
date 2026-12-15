@@ -20,9 +20,11 @@ import {
   FolderOpen,
   RotateCcw,
   FileCheck,
-  Truck
+  Truck,
+  ArrowDown,
+  Bot
 } from 'lucide-react';
-import { Project, BusinessPartner, Item, InboundReceipt } from '../../types/erp';
+import { Company, Project, BusinessPartner, Item, InboundReceipt } from '../../types/erp';
 import { InternalAssetManagerModal } from '../widgets/InternalAssetManagerModal';
 import { InternalAsset, loadStoredInternalAssets, saveStoredInternalAssets } from '../../utils/internalAssetStore';
 import {
@@ -37,22 +39,33 @@ import {
   buildHistoricalItemMemory,
   parseCsvRowsToGrid,
   exportGridRowsCsv,
-  groupExcelGridRowsForPosting
+  summarizeUnmappedGridSites
 } from './excelInboundEngine';
+import {
+  FillDownField,
+  FillDownMode,
+  GridCommitValidationResult,
+  commitGridRowsToReceipts,
+  fillDownColumnValues,
+  mapReceiptToExcelRows,
+  saveGridAsDraftToDb,
+  validateGridRowsForCommit
+} from './excelInboundGridActions';
+import { InboundBatchMappingBanner } from './InboundBatchMappingBanner';
 import { InboundDraftDrawer } from './InboundDraftDrawer';
 import { InboundGridDropdown, ActiveDropdownState } from './InboundGridDropdown';
 import { InboundQuickCreateModal, QuickCreateRequest } from './InboundQuickCreateModal';
+import { ConfirmDialogModal } from '../widgets/ConfirmDialogModal';
 import { computeFloatingPopoverCoords } from '../../utils/floatingPopover';
 import { readFileAsText } from '../../utils/fileIO';
 import {
+  getAllCompanies,
   getAllProjects,
   getAllBusinessPartners,
   getAllItems,
   getAllInboundReceipts,
-  createInboundReceipt,
-  updateInboundReceipt,
   deleteInboundReceipt,
-  postInboundReceipt
+  isAutoDeliveryNote
 } from '../../db/sqlite';
 
 // 向下相容匯出
@@ -82,6 +95,7 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
   onClearInitialDraft
 }) => {
   // 主檔資料庫列表
+  const [companies, setCompanies] = useState<Company[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [vendors, setVendors] = useState<BusinessPartner[]>([]);
   const [items, setItems] = useState<Item[]>([]);
@@ -90,6 +104,7 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
   // 表格全域預設設定
   const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const [defaultDate, setDefaultDate] = useState<string>(todayStr);
+  const [defaultCompanyId, setDefaultCompanyId] = useState<string>('UNASSIGNED');
   const [autoPostDirectly, setAutoPostDirectly] = useState<boolean>(true);
   const [gridRows, setGridRows] = useState<ExcelGridRow[]>([]);
 
@@ -104,18 +119,21 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
   const [isAssetManagerOpen, setIsAssetManagerOpen] = useState<boolean>(false);
   const [activeDropdown, setActiveDropdown] = useState<ActiveDropdownState | null>(null);
 
-  // 📥 匯入後未知歸屬批次校正看板狀態
-  const [batchMappingAlert, setBatchMappingAlert] = useState<{
-    unmappedName: string;
-    count: number;
-    sampleRowIds: string[];
+  // 📥 匯入／登打未知歸屬批次校正與過帳前防呆確認狀態
+  const [dismissedUnmappedNames, setDismissedUnmappedNames] = useState<string[]>([]);
+  const [commitValidationDialog, setCommitValidationDialog] = useState<{
+    mode: 'BLOCKING_MASTER_DATA' | 'CONFIRM_UNMAPPED_SITES';
+    validation: GridCommitValidationResult;
+    validRows: ExcelGridRow[];
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const reloadMasterData = () => {
+    setCompanies(getAllCompanies().filter(c => !c.isDeleted && c.entityType !== 'GROUP'));
     setProjects(getAllProjects());
-    setVendors(getAllBusinessPartners().filter(b => b.isVendor || b.type === 'VENDOR' || b.type === 'BOTH'));
+    const bps = getAllBusinessPartners().filter(b => !b.isDeleted);
+    setVendors(bps.filter(b => b.isVendor || b.type === 'VENDOR' || b.type === 'BOTH'));
     setItems(getAllItems());
     setInternalAssets(loadStoredInternalAssets());
   };
@@ -138,6 +156,7 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
     unitPrice: 0,
     deliveryNoteNumber: '',
     splitGroupTag: '',
+    billingOwnership: 'SELF',
     notes: ''
   });
 
@@ -149,28 +168,8 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
   };
 
   const mapReceiptToRows = (dr: InboundReceipt): ExcelGridRow[] => {
-    const drItems = dr.items || [];
-    if (drItems.length === 0) return [createBlankRow(1)];
-    return drItems.map((it, idx) => ({
-      id: `row-${dr.id}-${it.id || idx}`,
-      seq: idx + 1,
-      receivedDate: dr.receivedDate || defaultDate,
-      vendorInputName: dr.vendorNameSnapshot || '',
-      matchedVendorId: dr.vendorId,
-      vendorStatus: dr.vendorId ? 'MATCHED' : 'AMBIGUOUS',
-      siteInputName: dr.projectNameSnapshot || '',
-      matchedProjectId: dr.projectId,
-      projectCodeSnapshot: dr.projectCodeSnapshot,
-      projectStatus: dr.projectId ? 'MATCHED' : 'AMBIGUOUS',
-      itemName: it.itemName,
-      spec: it.spec || '',
-      unit: it.unit || '包',
-      quantity: Number(it.quantity) || 1,
-      unitPrice: Number(it.unitPrice) || 0,
-      deliveryNoteNumber: dr.deliveryNoteNumber || '',
-      splitGroupTag: dr.splitGroupTag || '',
-      notes: it.notes || dr.notes || ''
-    }));
+    const mapped = mapReceiptToExcelRows(dr, defaultDate, projects, internalAssets);
+    return mapped.length > 0 ? mapped : [createBlankRow(1)];
   };
 
   const reloadDraftsList = () => {
@@ -187,6 +186,7 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
             createdAt: dr.createdAt,
             updatedAt: dr.updatedAt,
             defaultDate: dr.receivedDate || defaultDate,
+            companyId: dr.companyId || 'UNASSIGNED',
             rows,
             totalAmount: Number(dr.totalAmount) || 0,
             itemCount: (dr.items || []).length,
@@ -210,16 +210,23 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
       reloadDraftsList();
       if (initialDraftToLoad) {
         setGridRows(mapReceiptToRows(initialDraftToLoad));
+        setDefaultCompanyId(initialDraftToLoad.companyId || 'UNASSIGNED');
         setActiveDraftId(initialDraftToLoad.id);
         setActiveDraftTitle(
           `草稿: ${initialDraftToLoad.projectNameSnapshot || '未定案場'} · ${initialDraftToLoad.vendorNameSnapshot || '未定廠商'}`
         );
         if (onClearInitialDraft) onClearInitialDraft();
       } else if (gridRows.length === 0) {
+        setDefaultCompanyId('UNASSIGNED');
         generateInitialRows(5);
       }
     }
   }, [isOpen, initialDraftToLoad]);
+
+  const unmappedSiteGroups = useMemo(
+    () => summarizeUnmappedGridSites(gridRows, dismissedUnmappedNames),
+    [gridRows, dismissedUnmappedNames]
+  );
 
   // 建立歷史進貨自適應記憶索引
   const historicalMemory = useMemo(() => {
@@ -370,14 +377,41 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
     setActiveDropdown(null);
   };
 
-  const handleBatchMapSite = (unmappedName: string, targetAsset: InternalAsset) => {
+  const handleBatchMapToProject = (unmappedName: string, targetProject: Project) => {
     const cleanUnmapped = unmappedName.trim();
     if (!cleanUnmapped) return;
 
     setGridRows(prev =>
       prev.map(r =>
         r.siteInputName.trim().toLowerCase() === cleanUnmapped.toLowerCase()
-          ? { ...r, siteInputName: targetAsset.name, projectCodeSnapshot: targetAsset.code, projectStatus: 'INTERNAL_ASSET' }
+          ? {
+              ...r,
+              siteInputName: targetProject.name,
+              matchedProjectId: targetProject.id,
+              projectCodeSnapshot: targetProject.projectCode,
+              projectStatus: 'MATCHED'
+            }
+          : r
+      )
+    );
+
+    triggerToast(`🏗️ 批次對應成功！已將「${cleanUnmapped}」全面指定為【${targetProject.name}】`, 'success');
+  };
+
+  const handleBatchMapToAsset = (unmappedName: string, targetAsset: InternalAsset) => {
+    const cleanUnmapped = unmappedName.trim();
+    if (!cleanUnmapped) return;
+
+    setGridRows(prev =>
+      prev.map(r =>
+        r.siteInputName.trim().toLowerCase() === cleanUnmapped.toLowerCase()
+          ? {
+              ...r,
+              siteInputName: targetAsset.name,
+              matchedProjectId: 'PRJ-INTERNAL',
+              projectCodeSnapshot: targetAsset.code,
+              projectStatus: 'INTERNAL_ASSET'
+            }
           : r
       )
     );
@@ -390,7 +424,6 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
       saveStoredInternalAssets(updated);
     }
 
-    setBatchMappingAlert(null);
     triggerToast(`⚡ 批次校正成功！已將「${cleanUnmapped}」全面對齊為【${targetAsset.name}】，系統已自動記住別名！`, 'success');
   };
 
@@ -473,17 +506,23 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
   };
 
   const handleDeleteRow = (rowId: string) => {
+    if (gridRows.length <= 1) {
+      triggerToast('至少保留一筆資料列', 'warn');
+      return;
+    }
     setGridRows(prev => {
-      if (prev.length <= 1) {
-        triggerToast('至少保留一筆資料列', 'warn');
-        return prev;
-      }
+      if (prev.length <= 1) return prev;
       return prev.filter(r => r.id !== rowId).map((r, i) => ({ ...r, seq: i + 1 }));
     });
   };
 
   const handleClearAllRows = () => {
     generateInitialRows(5);
+    setDefaultCompanyId('UNASSIGNED');
+    setActiveDraftId(null);
+    setActiveDraftTitle('');
+    setDismissedUnmappedNames([]);
+    setActiveDropdown(null);
     triggerToast('已清空目前表格，並重設為 5 筆空白輸入列', 'success');
   };
 
@@ -508,9 +547,15 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
         triggerToast(result.errorMsg, 'warn');
         return;
       }
-      setBatchMappingAlert(result.topUnmapped);
+      setDismissedUnmappedNames([]);
       setGridRows(result.rows);
-      triggerToast(`🎉 成功匯入 ${result.rows.length} 筆進貨資料！案場車輛已自動智慧辨識對齊！`, 'success');
+      const unmatchedCount = result.rows.filter(r => r.projectStatus === 'NEW' || r.projectStatus === 'AMBIGUOUS').length;
+      triggerToast(
+        unmatchedCount > 0
+          ? `📥 已匯入 ${result.rows.length} 筆進貨資料（其中 ${unmatchedCount} 筆案場待確認對齊，請見上方校正條）`
+          : `🎉 成功匯入 ${result.rows.length} 筆進貨資料！案場與廠商已自動智慧辨識對齊！`,
+        unmatchedCount > 0 ? 'warn' : 'success'
+      );
     } catch (err) {
       triggerToast('❌ 讀取 CSV 失敗：' + (err as Error).message, 'error');
     } finally {
@@ -518,41 +563,32 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
     }
   };
 
-  // 解析歸屬 Helper（供暫存草稿與正式過帳共用）
-  const resolveGroupMasterIds = (firstRow: ExcelGridRow) => {
-    let finalProjectId = firstRow.matchedProjectId;
-    let finalProjectName = firstRow.siteInputName.trim();
-
-    if (firstRow.projectStatus === 'INTERNAL_ASSET' || !finalProjectId) {
-      const resolved = resolveSiteOrAsset(firstRow.siteInputName, projects, internalAssets);
-      if (resolved.status === 'INTERNAL_ASSET') {
-        finalProjectId = 'PRJ-INTERNAL';
-        finalProjectName = resolved.finalName || firstRow.siteInputName.trim() || '廠內自用';
-      } else if (resolved.status === 'MATCHED' && resolved.matchedProjectId) {
-        finalProjectId = resolved.matchedProjectId;
-        finalProjectName = resolved.finalName;
-      } else {
-        finalProjectId = 'PRJ-INTERNAL';
-        finalProjectName = firstRow.siteInputName.trim() || '廠內自用';
-      }
-    }
-
-    let finalVendorId = firstRow.matchedVendorId;
-    let finalVendorName = firstRow.vendorInputName.trim();
-    if (!finalVendorId && firstRow.vendorInputName.trim()) {
-      const venCheck = validateVendorName(firstRow.vendorInputName, vendors);
-      if (venCheck.status === 'MATCHED' && venCheck.matchedVen) {
-        finalVendorId = venCheck.matchedVen.id;
-        finalVendorName = venCheck.matchedVen.name;
-      }
-    }
-
-    return {
-      finalProjectId: finalProjectId || 'PRJ-INTERNAL',
-      finalProjectName,
-      finalVendorId: finalVendorId || 'BP-03',
-      finalVendorName
+  // ⬇ 仿 Excel 向下填滿欄位（Ctrl+D 或點選向下鈕）
+  const handleFillDown = (rowIndex: number, field: FillDownField, mode: FillDownMode = 'ALL_BELOW') => {
+    const labelMap: Record<FillDownField, string> = {
+      deliveryNoteNumber: '送貨單號',
+      siteInputName: '案場歸屬',
+      vendorInputName: '廠商名稱',
+      receivedDate: '進貨日',
     };
+    const { nextRows, filledCount } = fillDownColumnValues(gridRows, rowIndex, field, mode);
+    if (filledCount === 0) {
+      triggerToast(`下方已無可填入之「${labelMap[field]}」目標列`, 'warn');
+      return;
+    }
+    setGridRows(nextRows);
+    triggerToast(`⬇ 已將第 ${rowIndex + 1} 列【${labelMap[field]}】向下填滿 ${filledCount} 列`, 'success');
+  };
+
+  const handleCellFillShortcut = (
+    e: React.KeyboardEvent<HTMLInputElement>,
+    rowIndex: number,
+    field: FillDownField
+  ) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+      e.preventDefault();
+      handleFillDown(rowIndex, field, e.shiftKey ? 'BLANKS_BELOW' : 'ALL_BELOW');
+    }
   };
 
   // 草稿暫存 / 載入 / 刪除
@@ -564,90 +600,35 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
     }
 
     try {
-      const now = new Date();
-      const timeStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-      const firstRow = validRows[0];
-      const prjName = firstRow.siteInputName.trim() || '未定案場';
-      const venName = firstRow.vendorInputName.trim() || '未定廠商';
-      const total = validRows.reduce((sum, r) => sum + (Number(r.quantity) || 0) * (Number(r.unitPrice) || 0), 0);
-
-      let draftId = activeDraftId;
-      const existingDraft = drafts.find(d => d.id === draftId);
-      const draftTitle = options.customTitle || activeDraftTitle || `草稿 ${drafts.length + 1}：${prjName} · ${venName}`;
-      if (!draftId) draftId = `draft-${Date.now()}`;
-
-      let dbReceiptId = existingDraft?.dbReceiptId || (draftId.startsWith('INB-') ? draftId : undefined);
-      const { finalProjectId, finalProjectName, finalVendorId, finalVendorName } = resolveGroupMasterIds(firstRow);
-
-      const receiptItems = validRows.map((r, idx) => ({
-        id: `it-draft-${Date.now()}-${idx + 1}`,
-        itemName: r.itemName || '現場材料',
-        spec: r.spec || '',
-        unit: r.unit || '式',
-        quantity: Number(r.quantity) || 0,
-        unitPrice: Number(r.unitPrice) || 0,
-        lineTotal: (Number(r.quantity) || 0) * (Number(r.unitPrice) || 0),
-        notes: r.notes || ''
-      }));
-
-      const payload = {
-        projectId: finalProjectId,
-        projectNameSnapshot: finalProjectName,
-        vendorId: finalVendorId,
-        vendorNameSnapshot: finalVendorName,
-        deliveryNoteNumber: firstRow.deliveryNoteNumber || `DN-${Date.now().toString().slice(-4)}`,
-        orderNumber: firstRow.orderNumber || undefined,
-        receivedDate: firstRow.receivedDate || defaultDate,
-        totalAmount: total,
-        status: 'DRAFT' as const,
-        notes: `[極速打單草稿] ${draftTitle}`
-      };
-
-      if (dbReceiptId) {
-        try {
-          updateInboundReceipt(dbReceiptId, payload, receiptItems);
-        } catch {
-          const created = createInboundReceipt(
-            { ...payload, companyId: 'COMP-01', receivedBy: currentUserFullName, billingStatus: 'PENDING_BILLING' },
-            receiptItems
-          );
-          dbReceiptId = created.id;
-        }
-      } else {
-        const created = createInboundReceipt(
-          { ...payload, companyId: 'COMP-01', receivedBy: currentUserFullName, billingStatus: 'PENDING_BILLING' },
-          receiptItems
-        );
-        dbReceiptId = created.id;
-      }
-
-      const updatedDraft: InboundSpeedDraft = {
-        id: draftId,
-        title: draftTitle,
-        createdAt: existingDraft?.createdAt || timeStr,
-        updatedAt: timeStr,
+      const { updatedDraft, dbReceiptId } = saveGridAsDraftToDb({
+        gridRows,
+        validRows,
         defaultDate,
-        rows: gridRows,
-        totalAmount: total,
-        itemCount: validRows.length,
-        primaryProjectName: prjName,
-        primaryVendorName: venName,
-        dbReceiptId
-      };
+        defaultCompanyId,
+        currentUserFullName,
+        activeDraftId,
+        activeDraftTitle,
+        customTitle: options.customTitle,
+        drafts,
+        projects,
+        vendors,
+        internalAssets,
+      });
 
-      const nextDrafts = [updatedDraft, ...drafts.filter(d => d.id !== draftId && d.dbReceiptId !== dbReceiptId)];
+      const nextDrafts = [updatedDraft, ...drafts.filter(d => d.id !== updatedDraft.id && d.dbReceiptId !== dbReceiptId)];
       setDrafts(nextDrafts);
       saveStoredSpeedDrafts(nextDrafts);
 
       if (options.clearAfter) {
         setGridRows(generateInitialRows(5));
+        setDefaultCompanyId('UNASSIGNED');
         setActiveDraftId(null);
         setActiveDraftTitle('');
-        triggerToast(`🎉 已成功儲存【${draftTitle}】！打單工作台已清空，可直接登打下一張單！`, 'success');
+        triggerToast(`🎉 已成功儲存【${updatedDraft.title}】！打單工作台已清空，可直接登打下一張單！`, 'success');
       } else {
-        setActiveDraftId(draftId);
-        setActiveDraftTitle(draftTitle);
-        triggerToast(`💾 已儲存至【${draftTitle}】！可隨時繼續編輯或在草稿箱切換。`, 'success');
+        setActiveDraftId(updatedDraft.id);
+        setActiveDraftTitle(updatedDraft.title);
+        triggerToast(`💾 已儲存至【${updatedDraft.title}】！可隨時繼續編輯或在草稿箱切換。`, 'success');
       }
 
       onSaved();
@@ -658,6 +639,7 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
 
   const handleLoadDraft = (draft: InboundSpeedDraft) => {
     setGridRows(draft.rows);
+    setDefaultCompanyId(draft.companyId || 'UNASSIGNED');
     setActiveDraftId(draft.id);
     setActiveDraftTitle(draft.title);
     setIsDraftDrawerOpen(false);
@@ -683,6 +665,7 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
 
     if (activeDraftId === draftId) {
       setGridRows(generateInitialRows(5));
+      setDefaultCompanyId('UNASSIGNED');
       setActiveDraftId(null);
       setActiveDraftTitle('');
     }
@@ -693,110 +676,32 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
 
   const handleClearAndStartNew = () => {
     setGridRows(generateInitialRows(5));
+    setDefaultCompanyId('UNASSIGNED');
     setActiveDraftId(null);
     setActiveDraftTitle('');
+    setDismissedUnmappedNames([]);
+    setActiveDropdown(null);
     setIsDraftDrawerOpen(false);
     triggerToast('打單工作台已清空重置，備妥 5 筆全新空白列！', 'success');
   };
 
-  // 審核存入正式單
-  const handleCommitFormalReceipts = () => {
-    const validRows = gridRows.filter(r => r.itemName.trim().length > 0 || r.vendorInputName.trim().length > 0);
-    if (validRows.length === 0) {
-      triggerToast('請至少填寫一筆進貨品項或廠商名稱，方可審核存入', 'warn');
-      return;
-    }
-
+  // 執行正式存入（通過防呆檢查或使用者確認後）
+  const executeCommitFormalReceipts = (validRows: ExcelGridRow[]) => {
     try {
-      let createdCount = 0;
       const currentDraft = drafts.find(d => d.id === activeDraftId);
       const existingDbId = currentDraft?.dbReceiptId || (activeDraftId?.startsWith('INB-') ? activeDraftId : undefined);
 
-      const groupedList = groupExcelGridRowsForPosting(validRows);
-
-      if (existingDbId && groupedList.length === 1) {
-        const { rows, splitGroupTag } = groupedList[0];
-        const firstRow = rows[0];
-        const { finalProjectId, finalProjectName, finalVendorId, finalVendorName } = resolveGroupMasterIds(firstRow);
-        const receiptItems = rows.map((r, idx) => ({
-          id: `it-${Date.now()}-${idx + 1}`,
-          itemName: r.itemName || '現場材料',
-          spec: r.spec || '',
-          unit: r.unit || '式',
-          quantity: Number(r.quantity) || 0,
-          unitPrice: Number(r.unitPrice) || 0,
-          lineTotal: (Number(r.quantity) || 0) * (Number(r.unitPrice) || 0),
-          notes: r.notes || ''
-        }));
-        const groupTotal = receiptItems.reduce((acc, it) => acc + it.lineTotal, 0);
-        const noteText = [splitGroupTag ? `[${splitGroupTag}]` : '', firstRow.notes.trim()].filter(Boolean).join(' ');
-
-        updateInboundReceipt(
-          existingDbId,
-          {
-            projectId: finalProjectId,
-            projectNameSnapshot: finalProjectName,
-            vendorId: finalVendorId,
-            vendorNameSnapshot: finalVendorName,
-            deliveryNoteNumber: firstRow.deliveryNoteNumber || `DN-${Date.now().toString().slice(-4)}`,
-            receivedDate: firstRow.receivedDate || defaultDate,
-            receivedBy: currentUserFullName,
-            totalAmount: groupTotal,
-            splitGroupTag: splitGroupTag || undefined,
-            status: 'POSTED',
-            billingStatus: 'PENDING_BILLING',
-            notes: noteText
-          },
-          receiptItems
-        );
-        postInboundReceipt(existingDbId);
-        createdCount = 1;
-      } else {
-        if (existingDbId) {
-          try {
-            deleteInboundReceipt(existingDbId);
-          } catch (e) {
-            console.warn('清理原草稿記錄失敗:', e);
-          }
-        }
-        for (const { rows, splitGroupTag } of groupedList) {
-          const firstRow = rows[0];
-          const { finalProjectId, finalProjectName, finalVendorId, finalVendorName } = resolveGroupMasterIds(firstRow);
-          const receiptItems = rows.map((r, idx) => ({
-            id: `it-${Date.now()}-${idx + 1}`,
-            itemName: r.itemName || '現場材料',
-            spec: r.spec || '',
-            unit: r.unit || '式',
-            quantity: Number(r.quantity) || 0,
-            unitPrice: Number(r.unitPrice) || 0,
-            lineTotal: (Number(r.quantity) || 0) * (Number(r.unitPrice) || 0),
-            notes: r.notes || ''
-          }));
-          const groupTotal = receiptItems.reduce((acc, it) => acc + it.lineTotal, 0);
-          const noteText = [splitGroupTag ? `[${splitGroupTag}]` : '', firstRow.notes.trim()].filter(Boolean).join(' ');
-
-          createInboundReceipt(
-            {
-              companyId: 'COMP-01',
-              projectId: finalProjectId,
-              projectNameSnapshot: finalProjectName,
-              vendorId: finalVendorId,
-              vendorNameSnapshot: finalVendorName,
-              deliveryNoteNumber: firstRow.deliveryNoteNumber || `DN-${Date.now().toString().slice(-4)}`,
-              orderNumber: firstRow.orderNumber || undefined,
-              splitGroupTag: splitGroupTag || undefined,
-              receivedDate: firstRow.receivedDate || defaultDate,
-              receivedBy: currentUserFullName,
-              totalAmount: groupTotal,
-              status: 'POSTED',
-              billingStatus: 'PENDING_BILLING',
-              notes: noteText
-            },
-            receiptItems
-          );
-          createdCount++;
-        }
-      }
+      const { createdCount, autoGeneratedDnCount } = commitGridRowsToReceipts({
+        validRows,
+        defaultDate,
+        defaultCompanyId,
+        currentUserFullName,
+        autoPostDirectly,
+        existingDbId,
+        projects,
+        vendors,
+        internalAssets,
+      });
 
       if (activeDraftId) {
         const nextDrafts = drafts.filter(d => d.id !== activeDraftId && d.dbReceiptId !== existingDbId);
@@ -805,9 +710,18 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
       }
 
       setGridRows(generateInitialRows(5));
+      setDefaultCompanyId('UNASSIGNED');
       setActiveDraftId(null);
       setActiveDraftTitle('');
-      triggerToast(`🎉 成功儲存並正式過帳 ${createdCount} 筆現場進貨簽收單！直入案場累計成本，工作台已為您清空備妥！`, 'success');
+      setDismissedUnmappedNames([]);
+      setCommitValidationDialog(null);
+      const autoHint = autoGeneratedDnCount > 0 ? `（含 ${autoGeneratedDnCount} 張無紙本單號自動編列 SYS-AUTO）` : '';
+      triggerToast(
+        autoPostDirectly
+          ? `🎉 成功儲存並正式過帳 ${createdCount} 筆現場進貨簽收單${autoHint}！直入案場累計成本！`
+          : `💾 已儲存 ${createdCount} 筆現場草稿單，待主任覆核簽收。`,
+        'success'
+      );
       onSaved();
       onClose();
     } catch (e: any) {
@@ -815,10 +729,55 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
     }
   };
 
+  // 審核存入正式單（過帳前主檔完整性與未對應案場防呆檢查）
+  const handleCommitFormalReceipts = () => {
+    const validRows = gridRows.filter(r => r.itemName.trim().length > 0 || r.vendorInputName.trim().length > 0);
+    if (validRows.length === 0) {
+      triggerToast('請至少填寫一筆進貨品項或廠商名稱，方可審核存入', 'warn');
+      return;
+    }
+
+    if (autoPostDirectly) {
+      const validation = validateGridRowsForCommit(validRows);
+      if (validation.missingVendorRows.length > 0 || validation.missingSiteRows.length > 0) {
+        setCommitValidationDialog({
+          mode: 'BLOCKING_MASTER_DATA',
+          validation,
+          validRows,
+        });
+        return;
+      }
+      if (validation.unmatchedSiteGroups.length > 0) {
+        setCommitValidationDialog({
+          mode: 'CONFIRM_UNMAPPED_SITES',
+          validation,
+          validRows,
+        });
+        return;
+      }
+    }
+
+    executeCommitFormalReceipts(validRows);
+  };
+
   const summaryStats = useMemo(() => {
-    const subtotal = gridRows.reduce((sum, r) => sum + (Number(r.quantity) || 0) * (Number(r.unitPrice) || 0), 0);
+    let selfSubtotal = 0;
+    let partnerDirectSubtotal = 0;
+    for (const r of gridRows) {
+      const lineTotal = (Number(r.quantity) || 0) * (Number(r.unitPrice) || 0);
+      if (r.billingOwnership === 'PARTNER_DIRECT') {
+        partnerDirectSubtotal += lineTotal;
+      } else {
+        selfSubtotal += lineTotal;
+      }
+    }
     const filledCount = gridRows.filter(r => r.itemName.trim() || r.vendorInputName.trim()).length;
-    return { subtotal, filledCount, totalRows: gridRows.length };
+    return {
+      subtotal: selfSubtotal,
+      partnerDirectSubtotal,
+      filledCount,
+      totalRows: gridRows.length,
+    };
   }, [gridRows]);
 
   if (!isOpen) return null;
@@ -923,51 +882,19 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
         onClearAndStartNew={handleClearAndStartNew}
       />
 
-      {/* 匯入未知歸屬批次校正看板 */}
-      {batchMappingAlert && (
-        <div className="bg-amber-950/80 text-amber-200 border-b border-amber-500/50 px-4 py-2 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0 animate-in slide-in-from-top-1 duration-150 shadow-md">
-          <div className="flex items-center gap-2.5">
-            <span className="px-2 py-0.5 rounded bg-amber-500 text-slate-950 font-bold text-[10px] flex items-center gap-1 shadow-xs">
-              <Sparkles className="w-3 h-3 text-slate-950" />
-              <span>匯入智慧校正</span>
-            </span>
-            <span>
-              Excel 匯入發現 <strong className="text-white font-mono bg-amber-900/90 px-1.5 py-0.2 rounded border border-amber-600/50">{batchMappingAlert.count}</strong> 筆未辨識名稱：
-              【<strong className="text-amber-300 font-bold">{batchMappingAlert.unmappedName}</strong>】
-            </span>
-            <span className="text-[11px] text-slate-300 hidden md:inline">
-              （一鍵批次指定歸屬，系統自動將此名稱記為別名，下次匯入即 100% 自動對齊！）
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] text-amber-300 font-medium">批次指派為：</span>
-            <select
-              onChange={e => {
-                const ast = internalAssets.find(a => a.id === e.target.value);
-                if (ast) handleBatchMapSite(batchMappingAlert.unmappedName, ast);
-              }}
-              defaultValue=""
-              className="px-2.5 py-1 bg-slate-900 border border-amber-400/80 rounded text-amber-200 text-xs font-bold outline-none cursor-pointer hover:border-amber-300 transition-colors shadow-xs"
-            >
-              <option value="" disabled>點擊選擇對應之廠內資產或車輛...</option>
-              {internalAssets.map(a => (
-                <option key={a.id} value={a.id}>
-                  {a.categoryLabel} {a.name}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={() => setBatchMappingAlert(null)}
-              className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800 transition-colors cursor-pointer"
-              title="忽略此次批次建議"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      )}
+      {/* 匯入／登打未知歸屬批次校正看板 */}
+      <InboundBatchMappingBanner
+        activeGroup={unmappedSiteGroups[0] || null}
+        totalGroups={unmappedSiteGroups.length}
+        projects={projects}
+        internalAssets={internalAssets}
+        onMapToProject={handleBatchMapToProject}
+        onMapToAsset={handleBatchMapToAsset}
+        onQuickCreateProject={(unmappedName, sampleRowId) =>
+          setQuickCreateRequest({ type: 'PROJECT', rowId: sampleRowId, initialName: unmappedName })
+        }
+        onDismiss={name => setDismissedUnmappedNames(prev => [...prev, name])}
+      />
 
       {/* 批次工具列 */}
       <div className="bg-slate-50 border-b border-slate-200 px-4 py-2 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
@@ -980,6 +907,22 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
               onChange={e => setDefaultDate(e.target.value)}
               className="px-2 py-1 bg-white border border-slate-300 rounded font-mono text-xs focus:ring-1 focus:ring-indigo-500 outline-none"
             />
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <span className="text-slate-500 font-semibold">開票／歸屬公司 (選填):</span>
+            <select
+              value={defaultCompanyId}
+              onChange={e => setDefaultCompanyId(e.target.value)}
+              className="px-2 py-1 bg-white border border-slate-300 rounded text-xs font-semibold text-slate-800 focus:ring-1 focus:ring-indigo-500 outline-none max-w-[260px]"
+            >
+              <option value="UNASSIGNED">⏳ 尚未指定（待確認或由會計對帳決定）</option>
+              {companies.map(c => (
+                <option key={c.id} value={c.id}>
+                  {c.shortName || c.name} {c.taxId ? `(${c.taxId})` : ''}
+                </option>
+              ))}
+            </select>
           </div>
 
           <label className="flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer select-none">
@@ -1024,65 +967,91 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
 
       {/* 試算表主網格 */}
       <div className="flex-1 overflow-auto bg-slate-100 p-2 sm:p-3">
-        <div className="bg-white rounded-xl border border-slate-300 shadow-sm overflow-hidden min-w-[1250px]">
-          <table className="w-full text-left text-xs border-collapse">
+        <div className="bg-white rounded-xl border border-slate-300 shadow-sm overflow-hidden min-w-[1300px]">
+          <table className="w-full table-fixed text-left text-xs border-collapse">
             <thead className="bg-slate-800 text-white sticky top-0 z-20 select-none text-[11px]">
               <tr className="divide-x divide-slate-700">
-                <th className="py-2.5 px-2 text-center w-12 font-bold">序號</th>
-                <th className="py-2.5 px-2 text-center w-32 font-bold">進貨日</th>
-                <th className="py-2.5 px-2 w-52 font-bold">
+                <th className="py-2.5 px-1.5 text-center w-[38px] font-bold">序號</th>
+                <th className="py-2.5 px-2 text-center w-[112px] font-bold">進貨日</th>
+                <th className="py-2.5 px-2 w-[140px] font-bold">
                   <span>廠商名稱</span>
-                  <span className="text-[10px] text-slate-400 block font-normal">檢驗/比對狀態</span>
+                  <span className="text-[10px] text-slate-400 block font-normal truncate">Ctrl+D/⬇向下填滿</span>
                 </th>
-                <th className="py-2.5 px-2 w-60 font-bold">
+                <th className="py-2.5 px-2 w-[180px] font-bold">
                   <span>個案用料 / 案場</span>
-                  <span className="text-[10px] text-slate-400 block font-normal">專案代碼/檢驗</span>
+                  <span className="text-[10px] text-slate-400 block font-normal truncate">每列獨立 · ⬇向下填滿</span>
                 </th>
-                <th className="py-2.5 px-2 w-48 font-bold">品名 (料件名稱)</th>
-                <th className="py-2.5 px-2 w-32 font-bold">規格</th>
-                <th className="py-2.5 px-2 text-center w-24 font-bold">單位</th>
-                <th className="py-2.5 px-2 text-right w-24 font-bold">數量</th>
-                <th className="py-2.5 px-2 text-right w-28 font-bold">單價</th>
-                <th className="py-2.5 px-2 text-right w-32 font-bold bg-slate-900 text-emerald-400">金額 (小計)</th>
-                <th className="py-2.5 px-2 w-40 font-bold">送貨單號 / 簽收單號</th>
-                <th className="py-2.5 px-2 w-36 font-bold">結算分組 (拆單)</th>
-                <th className="py-2.5 px-2 w-44 font-bold">備註</th>
-                <th className="py-2.5 px-2 text-center w-20 font-bold">操作</th>
+                <th className="py-2.5 px-2 w-[124px] font-bold">品名 (料件)</th>
+                <th className="py-2.5 px-2 w-[92px] font-bold">規格</th>
+                <th className="py-2.5 px-1.5 text-center w-[48px] font-bold">單位</th>
+                <th className="py-2.5 px-3 text-right w-[112px] font-bold">數量</th>
+                <th className="py-2.5 px-3 text-right w-[116px] font-bold">單價</th>
+                <th className="py-2.5 px-3 text-right w-[116px] font-bold bg-slate-900 text-emerald-400">金額 (小計)</th>
+                <th className="py-2.5 px-2 w-[104px] font-bold" title="留空正式簽收時自動編列 SYS-AUTO">
+                  <span>送貨單號</span>
+                  <span className="text-[10px] text-slate-400 block font-normal truncate">留空自編</span>
+                </th>
+                <th className="py-2.5 px-2 w-[84px] font-bold">備註</th>
+                <th className="py-2.5 px-1.5 text-center w-[54px] font-bold">操作</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {gridRows.map(row => {
+              {gridRows.map((row, rowIndex) => {
                 const lineTotal = (Number(row.quantity) || 0) * (Number(row.unitPrice) || 0);
                 const cellDetectedSpec = detectSpecInItemName(row.itemName);
+                const isPartnerDirect = row.billingOwnership === 'PARTNER_DIRECT';
+                const isAutoDn = isAutoDeliveryNote(row.deliveryNoteNumber);
 
                 return (
-                  <tr key={row.id} className="hover:bg-indigo-50/40 transition-colors divide-x divide-slate-200 group">
-                    <td className="py-1.5 px-2 text-center font-mono font-bold text-slate-500 bg-slate-50/70">{row.seq}</td>
+                  <tr
+                    key={row.id}
+                    className={`transition-colors divide-x divide-slate-200 group ${
+                      isPartnerDirect ? 'bg-amber-50/40 hover:bg-amber-50/70' : 'hover:bg-indigo-50/40'
+                    }`}
+                  >
+                    <td className="py-1.5 px-1.5 text-center font-mono font-bold text-slate-500 bg-slate-50/70">{row.seq}</td>
                     <td className="p-1">
                       <input
                         type="date"
                         value={row.receivedDate}
+                        onKeyDown={e => handleCellFillShortcut(e, rowIndex, 'receivedDate')}
                         onChange={e => handleCellChange(row.id, 'receivedDate', e.target.value)}
-                        className="w-full px-1.5 py-1 bg-transparent hover:bg-white focus:bg-white border border-transparent focus:border-indigo-500 rounded font-mono text-xs outline-none transition-colors"
+                        className="w-full min-w-0 px-1 py-1 bg-transparent hover:bg-white focus:bg-white border border-transparent focus:border-indigo-500 rounded font-mono text-xs outline-none transition-colors"
                       />
                     </td>
 
                     {/* 廠商 */}
                     <td className="p-1 relative" data-dropdown-trigger>
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-0.5 min-w-0">
                         <input
                           type="text"
                           placeholder="輸入廠商或拉選"
+                          title={row.vendorInputName}
                           value={row.vendorInputName}
                           onFocus={e => openDropdown(e.currentTarget, row.id, 'vendor')}
                           onClick={e => openDropdown(e.currentTarget, row.id, 'vendor')}
                           onBlur={() => handleNormalizeVendorCell(row.id)}
+                          onKeyDown={e => handleCellFillShortcut(e, rowIndex, 'vendorInputName')}
                           onChange={e => {
                             handleCellChange(row.id, 'vendorInputName', e.target.value);
                             openDropdown(e.currentTarget, row.id, 'vendor');
                           }}
-                          className="flex-1 px-2 py-1 bg-transparent hover:bg-white focus:bg-white border border-transparent focus:border-indigo-500 rounded text-xs font-semibold text-slate-900 outline-none transition-colors"
+                          className="flex-1 min-w-0 px-1.5 py-1 bg-transparent hover:bg-white focus:bg-white border border-transparent focus:border-indigo-500 rounded text-xs font-semibold text-slate-900 outline-none transition-colors"
                         />
+                        {rowIndex < gridRows.length - 1 && row.vendorInputName.trim() && (
+                          <button
+                            type="button"
+                            tabIndex={-1}
+                            onClick={e => {
+                              e.stopPropagation();
+                              handleFillDown(rowIndex, 'vendorInputName', e.shiftKey ? 'BLANKS_BELOW' : 'ALL_BELOW');
+                            }}
+                            className="p-0.5 rounded text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 opacity-50 group-hover:opacity-100 cursor-pointer shrink-0"
+                            title="向下填滿廠商名稱 (Shift+點擊僅填空白列；Ctrl+D 快捷鍵)"
+                          >
+                            <ArrowDown className="w-3 h-3" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           tabIndex={-1}
@@ -1091,15 +1060,17 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
                             if (activeDropdown?.rowId === row.id && activeDropdown?.field === 'vendor') setActiveDropdown(null);
                             else openDropdown(e.currentTarget, row.id, 'vendor');
                           }}
-                          className="p-1 hover:bg-slate-200 rounded text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
+                          className="p-0.5 hover:bg-slate-200 rounded text-slate-400 hover:text-slate-700 transition-colors cursor-pointer shrink-0"
                           title="下拉查看所有合作廠商清單"
                         >
                           <ChevronDown className="w-3.5 h-3.5" />
                         </button>
                         {row.vendorStatus === 'MATCHED' && (
-                          <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold shrink-0 flex items-center gap-0.5">
+                          <span
+                            title="已匹配既有合作廠商"
+                            className="p-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0 flex items-center"
+                          >
                             <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                            <span>既有</span>
                           </span>
                         )}
                         {row.vendorStatus === 'NEW' && row.vendorInputName.trim() && (
@@ -1108,10 +1079,11 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
                             onClick={() =>
                               setQuickCreateRequest({ type: 'VENDOR', rowId: row.id, initialName: row.vendorInputName })
                             }
-                            className="px-1.5 py-0.5 rounded bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 text-[10px] font-bold shrink-0 flex items-center gap-0.5 cursor-pointer"
+                            title="未建檔新廠商，點擊快速建檔"
+                            className="px-1 py-0.5 rounded bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 text-[10px] font-bold shrink-0 flex items-center gap-0.5 cursor-pointer"
                           >
-                            <Sparkles className="w-3 h-3 text-purple-600" />
-                            <span>新廠商</span>
+                            <Sparkles className="w-2.5 h-2.5 text-purple-600" />
+                            <span>新</span>
                           </button>
                         )}
                       </div>
@@ -1119,21 +1091,37 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
 
                     {/* 案場 */}
                     <td className="p-1 relative" data-dropdown-trigger>
-                      <div className="flex items-center gap-1">
-                        <div className="flex-1 flex items-center">
+                      <div className="flex items-center gap-0.5 min-w-0">
+                        <div className="flex-1 flex items-center min-w-0">
                           <input
                             type="text"
-                            placeholder="輸入案場 (如 3310) 或 廠內貨車/自用"
+                            placeholder="輸入案場或廠內自用"
+                            title={row.siteInputName}
                             value={row.siteInputName}
                             onFocus={e => openDropdown(e.currentTarget, row.id, 'site')}
                             onClick={e => openDropdown(e.currentTarget, row.id, 'site')}
                             onBlur={() => handleNormalizeSiteCell(row.id)}
+                            onKeyDown={e => handleCellFillShortcut(e, rowIndex, 'siteInputName')}
                             onChange={e => {
                               handleCellChange(row.id, 'siteInputName', e.target.value);
                               openDropdown(e.currentTarget, row.id, 'site');
                             }}
-                            className="w-full px-2 py-1 bg-transparent hover:bg-white focus:bg-white border border-transparent focus:border-indigo-500 rounded text-xs font-semibold text-slate-900 outline-none transition-colors"
+                            className="w-full min-w-0 px-1.5 py-1 bg-transparent hover:bg-white focus:bg-white border border-transparent focus:border-indigo-500 rounded text-xs font-semibold text-slate-900 outline-none transition-colors"
                           />
+                          {rowIndex < gridRows.length - 1 && row.siteInputName.trim() && (
+                            <button
+                              type="button"
+                              tabIndex={-1}
+                              onClick={e => {
+                                e.stopPropagation();
+                                handleFillDown(rowIndex, 'siteInputName', e.shiftKey ? 'BLANKS_BELOW' : 'ALL_BELOW');
+                              }}
+                              className="p-0.5 rounded text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 opacity-50 group-hover:opacity-100 cursor-pointer shrink-0"
+                              title="向下填滿案場 (Shift+點擊僅填空白列；Ctrl+D 快捷鍵)"
+                            >
+                              <ArrowDown className="w-3 h-3" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             tabIndex={-1}
@@ -1142,7 +1130,7 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
                               if (activeDropdown?.rowId === row.id && activeDropdown?.field === 'site') setActiveDropdown(null);
                               else openDropdown(e.currentTarget, row.id, 'site');
                             }}
-                            className="p-1 hover:bg-slate-200 rounded text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
+                            className="p-0.5 hover:bg-slate-200 rounded text-slate-400 hover:text-slate-700 transition-colors cursor-pointer shrink-0"
                             title="下拉查看工程案場或廠內車輛維運標籤"
                           >
                             <ChevronDown className="w-3.5 h-3.5" />
@@ -1150,15 +1138,21 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
                         </div>
 
                         {row.projectStatus === 'MATCHED' && (
-                          <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold shrink-0 flex items-center gap-0.5">
+                          <span
+                            title="已鎖定工程案場"
+                            className="px-1 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold shrink-0 flex items-center gap-0.5"
+                          >
                             <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                            <span>已鎖定</span>
+                            <span>案場</span>
                           </span>
                         )}
                         {row.projectStatus === 'INTERNAL_ASSET' && (
-                          <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold shrink-0 flex items-center gap-0.5">
+                          <span
+                            title="廠內自用 / 車輛維護"
+                            className="px-1 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold shrink-0 flex items-center gap-0.5"
+                          >
                             <Building2 className="w-3 h-3 text-blue-600" />
-                            <span>廠內自用</span>
+                            <span>自用</span>
                           </span>
                         )}
                         {row.projectStatus === 'NEW' && row.siteInputName.trim() && (
@@ -1167,32 +1161,34 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
                             onClick={() =>
                               setQuickCreateRequest({ type: 'PROJECT', rowId: row.id, initialName: row.siteInputName })
                             }
-                            className="px-1.5 py-0.5 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold shrink-0 flex items-center gap-0.5 cursor-pointer"
+                            title="未匹配案場，點擊快速建檔"
+                            className="px-1 py-0.5 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold shrink-0 flex items-center gap-0.5 cursor-pointer"
                           >
-                            <Sparkles className="w-3 h-3 text-amber-600" />
+                            <Sparkles className="w-2.5 h-2.5 text-amber-600" />
                             <span>新案場</span>
                           </button>
                         )}
                       </div>
                       {row.projectCodeSnapshot && (
                         <div
-                          className={`text-[10px] font-mono font-bold px-2 mt-0.5 ${
+                          className={`text-[10px] font-mono font-bold px-1.5 mt-0.5 truncate ${
                             row.projectStatus === 'INTERNAL_ASSET' ? 'text-blue-600' : 'text-indigo-600'
                           }`}
                         >
                           {row.projectStatus === 'INTERNAL_ASSET'
                             ? '類別: 廠內自用 (免建案場)'
-                            : `專案代碼: ${row.projectCodeSnapshot}`}
+                            : `代碼: ${row.projectCodeSnapshot}`}
                         </div>
                       )}
                     </td>
 
                     {/* 品名 */}
                     <td className="p-1 relative" data-dropdown-trigger>
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-0.5 min-w-0">
                         <input
                           type="text"
-                          placeholder="例如 竹節鋼筋 / 預拌混凝土"
+                          placeholder="品名/料件"
+                          title={row.itemName}
                           value={row.itemName}
                           onFocus={e => openDropdown(e.currentTarget, row.id, 'item')}
                           onClick={e => openDropdown(e.currentTarget, row.id, 'item')}
@@ -1200,7 +1196,7 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
                             handleCellChange(row.id, 'itemName', e.target.value);
                             openDropdown(e.currentTarget, row.id, 'item');
                           }}
-                          className="flex-1 px-2 py-1 bg-transparent hover:bg-white focus:bg-white border border-transparent focus:border-indigo-500 rounded text-xs font-bold text-slate-800 outline-none transition-colors"
+                          className="flex-1 min-w-0 px-1.5 py-1 bg-transparent hover:bg-white focus:bg-white border border-transparent focus:border-indigo-500 rounded text-xs font-bold text-slate-800 outline-none transition-colors"
                         />
                         {cellDetectedSpec && (
                           <button
@@ -1210,11 +1206,11 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
                               e.stopPropagation();
                               handleApplySpecDetachment(row.id, cellDetectedSpec.cleanedItemName, cellDetectedSpec.extractedSpec);
                             }}
-                            className="px-1.5 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-[10px] font-bold shrink-0 flex items-center gap-0.5 cursor-pointer shadow-xs animate-pulse"
+                            className="px-1 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-[10px] font-bold shrink-0 flex items-center gap-0.5 cursor-pointer shadow-xs animate-pulse"
                             title={`偵測到規格！點擊一鍵拆分為：品名【${cellDetectedSpec.cleanedItemName}】+ 規格【${cellDetectedSpec.extractedSpec}】`}
                           >
-                            <Sparkles className="w-3 h-3 text-amber-700" />
-                            <span>拆分規格</span>
+                            <Sparkles className="w-2.5 h-2.5 text-amber-700" />
+                            <span>拆規格</span>
                           </button>
                         )}
                         <button
@@ -1225,7 +1221,7 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
                             if (activeDropdown?.rowId === row.id && activeDropdown?.field === 'item') setActiveDropdown(null);
                             else openDropdown(e.currentTarget, row.id, 'item');
                           }}
-                          className="p-1 hover:bg-slate-200 rounded text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
+                          className="p-0.5 hover:bg-slate-200 rounded text-slate-400 hover:text-slate-700 transition-colors cursor-pointer shrink-0"
                           title="下拉查看標準物料清單"
                         >
                           <ChevronDown className="w-3.5 h-3.5" />
@@ -1242,10 +1238,10 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
                                 initialPrice: row.unitPrice
                               })
                             }
-                            className="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-indigo-600 rounded hover:bg-indigo-50 cursor-pointer transition-opacity"
+                            className="opacity-0 group-hover:opacity-100 p-0.5 text-slate-400 hover:text-indigo-600 rounded hover:bg-indigo-50 cursor-pointer transition-opacity shrink-0"
                             title="將此用料登記至物料庫主檔"
                           >
-                            <Package className="w-3.5 h-3.5" />
+                            <Package className="w-3 h-3" />
                           </button>
                         )}
                       </div>
@@ -1253,10 +1249,11 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
 
                     {/* 規格 */}
                     <td className="p-1 relative" data-dropdown-trigger>
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-0.5 min-w-0">
                         <input
                           type="text"
-                          placeholder="如 #4, 3000psi"
+                          placeholder="規格"
+                          title={row.spec}
                           value={row.spec}
                           onFocus={e => openDropdown(e.currentTarget, row.id, 'spec')}
                           onClick={e => openDropdown(e.currentTarget, row.id, 'spec')}
@@ -1264,7 +1261,7 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
                             handleCellChange(row.id, 'spec', e.target.value);
                             openDropdown(e.currentTarget, row.id, 'spec');
                           }}
-                          className="flex-1 px-2 py-1 bg-transparent hover:bg-white focus:bg-white border border-transparent focus:border-indigo-500 rounded text-xs outline-none transition-colors font-medium text-slate-800"
+                          className="flex-1 min-w-0 px-1.5 py-1 bg-transparent hover:bg-white focus:bg-white border border-transparent focus:border-indigo-500 rounded text-xs outline-none transition-colors font-medium text-slate-800"
                         />
                         <button
                           type="button"
@@ -1274,7 +1271,7 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
                             if (activeDropdown?.rowId === row.id && activeDropdown?.field === 'spec') setActiveDropdown(null);
                             else openDropdown(e.currentTarget, row.id, 'spec');
                           }}
-                          className="p-1 hover:bg-slate-200 rounded text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
+                          className="p-0.5 hover:bg-slate-200 rounded text-slate-400 hover:text-slate-700 transition-colors cursor-pointer shrink-0"
                           title="下拉查看該品名之常用規格與歷史進貨規格"
                         >
                           <ChevronDown className="w-3.5 h-3.5" />
@@ -1287,7 +1284,7 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
                         type="text"
                         value={row.unit}
                         onChange={e => handleCellChange(row.id, 'unit', e.target.value)}
-                        className="w-full px-1.5 py-1 text-center bg-transparent hover:bg-white focus:bg-white border border-transparent focus:border-indigo-500 rounded text-xs font-medium outline-none transition-colors"
+                        className="w-full min-w-0 px-1 py-1 text-center bg-transparent hover:bg-white focus:bg-white border border-transparent focus:border-indigo-500 rounded text-xs font-medium outline-none transition-colors"
                       />
                     </td>
                     <td className="p-1">
@@ -1297,7 +1294,7 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
                         step="any"
                         value={row.quantity}
                         onChange={e => handleCellChange(row.id, 'quantity', parseFloat(e.target.value) || 0)}
-                        className="w-full px-2 py-1 text-right bg-transparent hover:bg-white focus:bg-white border border-transparent focus:border-indigo-500 rounded font-mono text-xs font-bold text-slate-800 outline-none transition-colors"
+                        className="w-full min-w-0 px-2 py-1 text-right bg-transparent hover:bg-white focus:bg-white border border-transparent focus:border-indigo-500 rounded font-mono tabular-nums text-xs font-bold text-slate-800 outline-none transition-colors [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                       />
                     </td>
                     <td className="p-1">
@@ -1307,44 +1304,55 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
                         step="any"
                         value={row.unitPrice}
                         onChange={e => handleCellChange(row.id, 'unitPrice', parseFloat(e.target.value) || 0)}
-                        className="w-full px-2 py-1 text-right bg-transparent hover:bg-white focus:bg-white border border-transparent focus:border-indigo-500 rounded font-mono text-xs text-slate-800 outline-none transition-colors"
+                        className="w-full min-w-0 px-2 py-1 text-right bg-transparent hover:bg-white focus:bg-white border border-transparent focus:border-indigo-500 rounded font-mono tabular-nums text-xs font-semibold text-slate-800 outline-none transition-colors [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                       />
                     </td>
-                    <td className="p-1 text-right font-mono font-bold text-xs text-emerald-700 bg-emerald-50/50 px-2">
+                    <td className={`py-1 px-3 text-right font-mono tabular-nums font-bold text-xs ${
+                      isPartnerDirect ? 'text-amber-700 bg-amber-50/70 line-through decoration-amber-400/70' : 'text-emerald-700 bg-emerald-50/50'
+                    }`}>
                       ${lineTotal.toLocaleString()}
                     </td>
                     <td className="p-1">
-                      <input
-                        type="text"
-                        placeholder="如 DN-3690"
-                        value={row.deliveryNoteNumber}
-                        onChange={e => handleCellChange(row.id, 'deliveryNoteNumber', e.target.value)}
-                        className="w-full px-2 py-1 bg-transparent hover:bg-white focus:bg-white border border-transparent focus:border-indigo-500 rounded font-mono text-xs text-slate-700 outline-none transition-colors"
-                      />
+                      <div className="flex items-center gap-0.5 min-w-0">
+                        <input
+                          type="text"
+                          placeholder="留空自編"
+                          title={row.deliveryNoteNumber || '留空正式簽收將自動編列 SYS-AUTO'}
+                          value={row.deliveryNoteNumber}
+                          onKeyDown={e => handleCellFillShortcut(e, rowIndex, 'deliveryNoteNumber')}
+                          onChange={e => handleCellChange(row.id, 'deliveryNoteNumber', e.target.value)}
+                          className="flex-1 min-w-0 px-1.5 py-1 bg-transparent hover:bg-white focus:bg-white border border-transparent focus:border-indigo-500 rounded font-mono text-xs text-slate-700 outline-none transition-colors"
+                        />
+                        {rowIndex < gridRows.length - 1 && row.deliveryNoteNumber.trim() && (
+                          <button
+                            type="button"
+                            tabIndex={-1}
+                            onClick={e => {
+                              e.stopPropagation();
+                              handleFillDown(rowIndex, 'deliveryNoteNumber', e.shiftKey ? 'BLANKS_BELOW' : 'ALL_BELOW');
+                            }}
+                            className="p-0.5 rounded text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 opacity-50 group-hover:opacity-100 cursor-pointer shrink-0"
+                            title="將送貨單號向下填滿各列 (Shift+點擊僅填空白列；Ctrl+D 快捷鍵)"
+                          >
+                            <ArrowDown className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                      {isAutoDn && (
+                        <div className="inline-flex items-center gap-0.5 px-1.5 py-0.2 mt-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
+                          <Bot className="w-2.5 h-2.5" />
+                          <span>系統自編</span>
+                        </div>
+                      )}
                     </td>
                     <td className="p-1">
-                      <select
-                        value={row.splitGroupTag || ''}
-                        onChange={e => handleCellChange(row.id, 'splitGroupTag', e.target.value)}
-                        className={`w-full px-1.5 py-1 rounded text-xs font-semibold outline-none border ${
-                          row.splitGroupTag
-                            ? 'bg-amber-50 text-amber-800 border-amber-300'
-                            : 'bg-transparent text-slate-600 border-transparent hover:bg-white'
-                        }`}
-                      >
-                        <option value="">標準併單</option>
-                        <option value="現金免票拆單">現金免票拆單</option>
-                        <option value="甲公司帳">甲公司帳</option>
-                        <option value="乙公司帳">乙公司帳</option>
-                      </select>
-                    </td>
-                    <td className="p-1">
                       <input
                         type="text"
-                        placeholder="選填備註說明"
+                        placeholder="備註"
+                        title={row.notes}
                         value={row.notes}
                         onChange={e => handleCellChange(row.id, 'notes', e.target.value)}
-                        className="w-full px-2 py-1 bg-transparent hover:bg-white focus:bg-white border border-transparent focus:border-indigo-500 rounded text-xs text-slate-600 outline-none transition-colors"
+                        className="w-full min-w-0 px-1.5 py-1 bg-transparent hover:bg-white focus:bg-white border border-transparent focus:border-indigo-500 rounded text-xs text-slate-600 outline-none transition-colors"
                       />
                     </td>
                     <td className="py-1 px-1.5 text-center">
@@ -1384,9 +1392,15 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
             <span className="text-slate-400">（總共 {summaryStats.totalRows} 列）</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="font-semibold text-slate-500">未稅總計:</span>
+            <span className="font-semibold text-slate-500">進貨未稅合計:</span>
             <span className="font-mono font-bold text-emerald-600 text-base">${summaryStats.subtotal.toLocaleString()}</span>
           </div>
+          {summaryStats.partnerDirectSubtotal > 0 && (
+            <div className="flex items-center gap-1.5 text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 font-mono">
+              <span className="font-sans font-semibold">含歷史協力直付備查:</span>
+              <span className="font-bold">${summaryStats.partnerDirectSubtotal.toLocaleString()}</span>
+            </div>
+          )}
           <div className="flex items-center gap-1.5 text-slate-500 font-mono">
             <span>預估稅金 5%:</span>
             <span className="font-bold text-amber-700">${Math.round(summaryStats.subtotal * 0.05).toLocaleString()}</span>
@@ -1470,25 +1484,46 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
         onProjectCreated={(rowId, createdPrj) => {
           reloadMasterData();
           if (rowId) {
-            setGridRows(prev =>
-              prev.map(r =>
-                r.id === rowId
-                  ? { ...r, siteInputName: createdPrj.name, matchedProjectId: createdPrj.id, projectCodeSnapshot: createdPrj.projectCode, projectStatus: 'MATCHED' }
+            setGridRows(prev => {
+              const sourceRow = prev.find(r => r.id === rowId);
+              const sourceNameLower = (sourceRow?.siteInputName || '').trim().toLowerCase();
+              return prev.map(r =>
+                r.id === rowId ||
+                (sourceNameLower &&
+                  r.projectStatus === 'NEW' &&
+                  r.siteInputName.trim().toLowerCase() === sourceNameLower)
+                  ? {
+                      ...r,
+                      siteInputName: createdPrj.name,
+                      matchedProjectId: createdPrj.id,
+                      projectCodeSnapshot: createdPrj.projectCode,
+                      projectStatus: 'MATCHED'
+                    }
                   : r
-              )
-            );
+              );
+            });
           }
         }}
         onVendorCreated={(rowId, createdVen) => {
           reloadMasterData();
           if (rowId) {
-            setGridRows(prev =>
-              prev.map(r =>
-                r.id === rowId
-                  ? { ...r, vendorInputName: createdVen.name, matchedVendorId: createdVen.id, vendorStatus: 'MATCHED' }
+            setGridRows(prev => {
+              const sourceRow = prev.find(r => r.id === rowId);
+              const sourceNameLower = (sourceRow?.vendorInputName || '').trim().toLowerCase();
+              return prev.map(r =>
+                r.id === rowId ||
+                (sourceNameLower &&
+                  r.vendorStatus === 'NEW' &&
+                  r.vendorInputName.trim().toLowerCase() === sourceNameLower)
+                  ? {
+                      ...r,
+                      vendorInputName: createdVen.name,
+                      matchedVendorId: createdVen.id,
+                      vendorStatus: 'MATCHED'
+                    }
                   : r
-              )
-            );
+              );
+            });
           }
         }}
         onItemCreated={(rowId, createdItm) => {
@@ -1501,6 +1536,90 @@ export const ExcelInboundGridModal: React.FC<ExcelInboundGridModalProps> = ({
                   : r
               )
             );
+          }
+        }}
+      />
+
+      {/* 過帳前防呆確認對話框 */}
+      <ConfirmDialogModal
+        isOpen={Boolean(commitValidationDialog)}
+        variant={commitValidationDialog?.mode === 'BLOCKING_MASTER_DATA' ? 'danger' : 'warning'}
+        title={
+          commitValidationDialog?.mode === 'BLOCKING_MASTER_DATA'
+            ? '⛔ 尚有未匹配廠商或空白案場，無法直接過帳'
+            : '⚠️ 發現尚未對應正式專案的案場名稱'
+        }
+        message={
+          commitValidationDialog?.mode === 'BLOCKING_MASTER_DATA' ? (
+            <div className="space-y-1.5">
+              {commitValidationDialog.validation.missingVendorRows.length > 0 && (
+                <div>
+                  • <strong>未建檔／空白廠商</strong>（{commitValidationDialog.validation.missingVendorRows.length} 列）：
+                  {commitValidationDialog.validation.missingVendorRows
+                    .slice(0, 4)
+                    .map(v => `第${v.seq}列「${v.vendorInputName}」`)
+                    .join('、')}
+                  {commitValidationDialog.validation.missingVendorRows.length > 4 ? '…' : ''}
+                </div>
+              )}
+              {commitValidationDialog.validation.missingSiteRows.length > 0 && (
+                <div>
+                  • <strong>案場欄位空白</strong>（{commitValidationDialog.validation.missingSiteRows.length} 列）：第{' '}
+                  {commitValidationDialog.validation.missingSiteRows
+                    .slice(0, 6)
+                    .map(s => s.seq)
+                    .join('、')}
+                  {commitValidationDialog.validation.missingSiteRows.length > 6 ? '…' : ''} 列
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <div>以下輸入／匯入的案場名稱尚未對齊任何正式工程案場或廠內資產：</div>
+              <ul className="list-disc pl-4 space-y-0.5 text-slate-700 font-medium">
+                {commitValidationDialog?.validation.unmatchedSiteGroups.map(g => (
+                  <li key={g.siteName}>
+                    【{g.siteName}】共 {g.count} 筆（第 {g.seqs.slice(0, 5).join('、')}
+                    {g.seqs.length > 5 ? '…' : ''} 列）
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )
+        }
+        extraNotice={
+          commitValidationDialog?.mode === 'BLOCKING_MASTER_DATA'
+            ? '為防止進貨帳務錯歸既有廠商或誤入廠內自用，請先點右側「✨新」快速建檔或改選既有廠商／案場；若資料尚未齊備，亦可先存為草稿。'
+            : '若直接強制過帳，上述未配對項目將暫時歸入「廠內自用 (PRJ-INTERNAL)」，不會計入個別工程案場成本。建議先回畫面透過上方黃色校正條指定案場或建為新案場。'
+        }
+        cancelText={commitValidationDialog?.mode === 'BLOCKING_MASTER_DATA' ? '返回補齊資料' : '返回指定案場'}
+        confirmText={
+          commitValidationDialog?.mode === 'BLOCKING_MASTER_DATA'
+            ? '先存為草稿'
+            : '確定暫列「廠內自用」並過帳'
+        }
+        secondaryAction={
+          commitValidationDialog?.mode === 'CONFIRM_UNMAPPED_SITES'
+            ? {
+                text: '先存為草稿',
+                variant: 'amber',
+                onClick: () => {
+                  setCommitValidationDialog(null);
+                  handleSaveAsDraft({ clearAfter: false });
+                },
+              }
+            : undefined
+        }
+        onCancel={() => setCommitValidationDialog(null)}
+        onConfirm={() => {
+          if (!commitValidationDialog) return;
+          if (commitValidationDialog.mode === 'BLOCKING_MASTER_DATA') {
+            setCommitValidationDialog(null);
+            handleSaveAsDraft({ clearAfter: false });
+          } else {
+            const rows = commitValidationDialog.validRows;
+            setCommitValidationDialog(null);
+            executeCommitFormalReceipts(rows);
           }
         }}
       />

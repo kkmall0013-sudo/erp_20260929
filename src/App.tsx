@@ -15,7 +15,8 @@ import {
   getAllProjects,
   getAllAuditLogs,
   importSql,
-  resetToSeedData
+  resetToSeedData,
+  resetToCleanFactoryState
 } from './db/sqlite';
 import {
   downloadSqlDumpFile,
@@ -34,7 +35,7 @@ export const App: React.FC = () => {
   // 當前選取之左側導航功能 (預設為全帳號通用之個人工作儀表板 DASHBOARD)
   const [activeNavId, setActiveNavId] = useState<LeftNavId>('DASHBOARD');
   const [isLeftNavOpen, setIsLeftNavOpen] = useState(true);
-  const [selectedCompanyId, setSelectedCompanyId] = useState<string>('COMP-01');
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string>('');
 
   // 選取的當前案場 ID (供專案主檔切換測試)
   const [selectedProjectId, setSelectedProjectId] = useState<string>('');
@@ -64,10 +65,18 @@ export const App: React.FC = () => {
     setProjects(projs);
     setAuditLogs(audits);
 
-    if (projs.length > 0 && !selectedProjectId) {
-      setSelectedProjectId(projs[0].id);
-    }
-  }, [selectedProjectId]);
+    setSelectedCompanyId(prev => {
+      if (comps.length === 0) return '';
+      if (prev && comps.some(c => c.id === prev)) return prev;
+      return comps.find(c => c.entityType === 'CORPORATION')?.id || comps[0].id;
+    });
+
+    setSelectedProjectId(prev => {
+      if (projs.length === 0) return '';
+      if (prev && projs.some(p => p.id === prev)) return prev;
+      return projs[0].id;
+    });
+  }, []);
 
   // 初始化 SQLite 資料庫
   useEffect(() => {
@@ -130,10 +139,22 @@ export const App: React.FC = () => {
     try {
       resetToSeedData();
       reloadData();
-      showToast('🔄 資料庫已成功重設為系統初始種子狀態');
+      showToast('🔄 資料庫已成功重設為系統初始範例種子狀態');
     } catch (err) {
       console.error(err);
       showToast('❌ 重設失敗: ' + (err as Error).message);
+    }
+  };
+
+  // 保留程式設計師系統設定，清空全部使用者與測試資料庫資料並進入乾淨原廠模式
+  const handleCleanFactoryReset = (operatorName?: string) => {
+    try {
+      resetToCleanFactoryState(operatorName);
+      reloadData();
+      showToast('🧹 已清空全部使用者資料庫資料並恢復乾淨原廠狀態，程式設計師系統設定已完整保留！');
+    } catch (err) {
+      console.error(err);
+      showToast('❌ 恢復乾淨原廠設定失敗: ' + (err as Error).message);
     }
   };
 
@@ -165,6 +186,7 @@ export const App: React.FC = () => {
           onQuickBackupSqlite={handleQuickBackupSqlite}
           onImportSql={handleImportSql}
           onResetDatabase={handleResetDatabase}
+          onCleanFactoryReset={handleCleanFactoryReset}
           onOpenDatabaseCenter={() => setIsDbCenterOpen(true)}
         />
 
@@ -189,6 +211,7 @@ export const App: React.FC = () => {
             onSelectCompany={setSelectedCompanyId}
             onReloadData={reloadData}
             onOpenDatabaseCenter={() => setIsDbCenterOpen(true)}
+            onCleanFactoryReset={handleCleanFactoryReset}
           />
         </div>
 

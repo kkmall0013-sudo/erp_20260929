@@ -215,7 +215,7 @@ export function createPaymentRecord(
           }
           if (item.splitId) {
             const spCheck = dbInstance.exec(
-              `SELECT seqIndex, status FROM ap_reconciliation_splits WHERE id = ? AND reconciliationId = ?;`,
+              `SELECT seqIndex, status, COALESCE(splitMode, 'INVOICE') FROM ap_reconciliation_splits WHERE id = ? AND reconciliationId = ?;`,
               [item.splitId, item.sourceId]
             );
             if (!spCheck.length || !spCheck[0].values.length) {
@@ -223,6 +223,10 @@ export function createPaymentRecord(
             }
             const seqIdx = Number(spCheck[0].values[0][0] || 1);
             const spStatus = String(spCheck[0].values[0][1] || '');
+            const spMode = String(spCheck[0].values[0][2] || 'INVOICE');
+            if (spMode === 'PARTNER_DIRECT') {
+              throw new Error(`對帳單【${apNo}】第 ${seqIdx} 筆為「協力廠商直付轉出」，不經由我方出納付款！`);
+            }
             if (spStatus === 'PAID') {
               throw new Error(`對帳單【${apNo}】第 ${seqIdx} 筆拆帳憑證已完成出金，禁止重複放款！`);
             }
@@ -310,13 +314,13 @@ export function createPaymentRecord(
           dbInstance.run(
             `UPDATE ap_reconciliation_splits
              SET status = 'PAID', paymentId = ?, disbursedAt = ?, updatedAt = ?
-             WHERE reconciliationId = ? AND status != 'VOIDED';`,
+             WHERE reconciliationId = ? AND status != 'VOIDED' AND COALESCE(splitMode, 'INVOICE') != 'PARTNER_DIRECT';`,
             [id, data.postingDate, now, item.sourceId]
           );
         }
 
         const spStateRes = dbInstance.exec(
-          `SELECT status, totalAmount FROM ap_reconciliation_splits WHERE reconciliationId = ? AND status != 'VOIDED';`,
+          `SELECT status, totalAmount FROM ap_reconciliation_splits WHERE reconciliationId = ? AND status != 'VOIDED' AND COALESCE(splitMode, 'INVOICE') != 'PARTNER_DIRECT';`,
           [item.sourceId]
         );
         const activeSplits = spStateRes.length && spStateRes[0].values.length ? spStateRes[0].values : [];
@@ -643,14 +647,14 @@ export function updateBankCheckStatus(
             dbInstance.run(
               `UPDATE ap_reconciliation_splits
                SET status = 'APPROVED', paymentId = NULL, disbursedAt = NULL, updatedAt = ?
-               WHERE reconciliationId = ? AND (paymentId = ? OR status = 'PAID');`,
+               WHERE reconciliationId = ? AND (paymentId = ? OR status = 'PAID') AND COALESCE(splitMode, 'INVOICE') != 'PARTNER_DIRECT';`,
               [now, apId, paymentId]
             );
           } catch (_) {}
         }
 
         const spStateRes = dbInstance.exec(
-          `SELECT status, totalAmount FROM ap_reconciliation_splits WHERE reconciliationId = ? AND status != 'VOIDED';`,
+          `SELECT status, totalAmount FROM ap_reconciliation_splits WHERE reconciliationId = ? AND status != 'VOIDED' AND COALESCE(splitMode, 'INVOICE') != 'PARTNER_DIRECT';`,
           [apId]
         );
         const activeSplits = spStateRes.length && spStateRes[0].values.length ? spStateRes[0].values : [];

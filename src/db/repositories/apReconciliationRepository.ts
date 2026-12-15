@@ -10,6 +10,7 @@ import {
 } from '../core/dbContext';
 import { ensureDatabaseIntegrity } from '../core/dbIntegrity';
 import { recordAuditLog } from './auditRepository';
+import { summarizeApSplitTotals, syncApPartnerDirectProjectCosts } from './apPartnerDirectCostHelper';
 import {
   clearApInvoiceMappings,
   getRecSplits,
@@ -74,7 +75,7 @@ export function getAllApReconciliations(): AccountsPayableReconciliation[] {
         disbursedAt, notes, receiptIds, isDeleted, version, createdAt, updatedAt,
         designatedPaymentMethod, designatedBankAccountId, designatedBankAccountName, paymentTermNotes,
         isBossAdvance, bouncedCheckNumber, bouncedReason, bouncedAt, designatedCheckNumber,
-        returnedReason, returnedBy, returnedAt
+        returnedReason, returnedBy, returnedAt, partnerDirectCostAdjustmentsJson
       FROM ap_reconciliations 
       WHERE isDeleted = 0 
       ORDER BY paymentDueDate ASC, reconciliationNumber DESC;
@@ -121,6 +122,7 @@ export function getAllApReconciliations(): AccountsPayableReconciliation[] {
         returnedReason: v[33] ? String(v[33]) : undefined,
         returnedBy: v[34] ? String(v[34]) : undefined,
         returnedAt: v[35] ? String(v[35]) : undefined,
+        partnerDirectCostAdjustmentsJson: v[36] ? String(v[36]) : undefined,
       };
     });
   } catch (e) {
@@ -234,28 +236,38 @@ export function createApReconciliation(
 
   const normalizedSplits = normalizeRecSplits(id, data, now);
   replaceSplitsForReconciliation(dbInstance, id, normalizedSplits, now);
+  const splitTotals = summarizeApSplitTotals(normalizedSplits);
+  const allDirectOnly = data.status === 'APPROVED' && splitTotals.partnerDirectCount > 0 && splitTotals.selfSplitCount === 0;
+  const effectiveRecStatus = allDirectOnly ? 'PAID' : data.status;
+  if (allDirectOnly) {
+    dbInstance.run(`UPDATE ap_reconciliations SET status = 'PAID', disbursedAt = ?, updatedAt = ? WHERE id = ?;`, [now.slice(0, 10), now, id]);
+  }
+
+  const adjJson = syncApPartnerDirectProjectCosts(dbInstance, id, effectiveRecStatus, uniqueReceiptIds, normalizedSplits, now);
 
   if (data.status === 'APPROVED') {
     const invoiceSummary = normalizedSplits
-      .filter(s => s.hasInvoice && s.invoiceNumber?.trim())
+      .filter(s => s.splitMode !== 'PARTNER_DIRECT' && s.hasInvoice && s.invoiceNumber?.trim())
       .map(s => s.invoiceNumber!.trim())
       .join(', ') || data.invoiceNumber || null;
 
-    try {
-      dbInstance.run(`
-        INSERT OR REPLACE INTO accounts_payable (
-          id, apNumber, sourceTable, sourceId, companyId, vendorId, vendorName,
-          originalAmount, appliedAmount, remainingAmount, dueDate, invoiceNumber,
-          taxReportingCompanyId, status, createdAt
-        ) VALUES (
-          'AP-${id}', '${data.reconciliationNumber}', 'INBOUND_RECONCILIATION', '${id}',
-          '${data.companyId}', '${data.vendorId}', '${(data.vendorName || '').replace(/'/g, "''")}',
-          ${data.netPayableAmount}, 0, ${data.netPayableAmount}, '${data.paymentDueDate}',
-          ${invoiceSummary ? `'${invoiceSummary.replace(/'/g, "''")}'` : 'NULL'},
-          '${data.companyId}', 'OPEN', '${now}'
-        );
-      `);
-    } catch (_) {}
+    if (!allDirectOnly && data.netPayableAmount > 0) {
+      try {
+        dbInstance.run(`
+          INSERT OR REPLACE INTO accounts_payable (
+            id, apNumber, sourceTable, sourceId, companyId, vendorId, vendorName,
+            originalAmount, appliedAmount, remainingAmount, dueDate, invoiceNumber,
+            taxReportingCompanyId, status, createdAt
+          ) VALUES (
+            'AP-${id}', '${data.reconciliationNumber}', 'INBOUND_RECONCILIATION', '${id}',
+            '${data.companyId}', '${data.vendorId}', '${(data.vendorName || '').replace(/'/g, "''")}',
+            ${data.netPayableAmount}, 0, ${data.netPayableAmount}, '${data.paymentDueDate}',
+            ${invoiceSummary ? `'${invoiceSummary.replace(/'/g, "''")}'` : 'NULL'},
+            '${data.companyId}', 'OPEN', '${now}'
+          );
+        `);
+      } catch (_) {}
+    }
 
     syncSplitsInvoices(dbInstance, id, {
       vendorId: data.vendorId,
@@ -264,6 +276,24 @@ export function createApReconciliation(
       splits: normalizedSplits,
       now,
     });
+
+    const distinctBuyerIds = Array.from(
+      new Set(
+        normalizedSplits
+          .filter(s => s.status !== 'VOIDED' && s.splitMode !== 'PARTNER_DIRECT' && s.buyerCompanyId && s.buyerCompanyId !== 'UNASSIGNED')
+          .map(s => s.buyerCompanyId)
+      )
+    );
+    if (distinctBuyerIds.length === 1 && uniqueReceiptIds.length > 0) {
+      const inList = uniqueReceiptIds.map((rid: string) => `'${rid}'`).join(',');
+      dbInstance.run(`
+        UPDATE inbound_receipts
+        SET companyId = '${distinctBuyerIds[0].replace(/'/g, "''")}',
+            updatedAt = '${now}'
+        WHERE id IN (${inList})
+          AND (companyId IS NULL OR companyId = '' OR companyId = 'UNASSIGNED');
+      `);
+    }
   }
 
   recordAuditLog(
@@ -292,6 +322,8 @@ export function createApReconciliation(
 
   return {
     ...data,
+    status: effectiveRecStatus,
+    partnerDirectCostAdjustmentsJson: adjJson,
     receiptIds: uniqueReceiptIds,
     invoiceSplits: normalizedSplits,
     id,
@@ -332,6 +364,7 @@ export function voidApReconciliation(
   try {
     dbInstance.run(`UPDATE ap_reconciliation_splits SET status = 'VOIDED', updatedAt = ? WHERE reconciliationId = ?;`, [now, id]);
   } catch (_) {}
+  syncApPartnerDirectProjectCosts(dbInstance, id, 'VOIDED', receiptIds, existingSplits, now);
   clearApInvoiceMappings(dbInstance, id, now);
 
   dbInstance.run(`
@@ -443,6 +476,7 @@ export function returnApReconciliationToAccounting(
       [now, id]
     );
   } catch (_) {}
+  syncApPartnerDirectProjectCosts(dbInstance, id, 'RETURNED', [], existingSplits, now);
   clearApInvoiceMappings(dbInstance, id, now);
 
   try {
@@ -585,28 +619,40 @@ export function updateApReconciliation(
     now
   );
   replaceSplitsForReconciliation(dbInstance, id, normalizedSplits, now);
+  const splitTotals = summarizeApSplitTotals(normalizedSplits);
+  const allDirectOnly = nextStatus === 'APPROVED' && splitTotals.partnerDirectCount > 0 && splitTotals.selfSplitCount === 0;
+  const effectiveNextStatus = allDirectOnly ? 'PAID' : nextStatus;
+  if (allDirectOnly) {
+    dbInstance.run(`UPDATE ap_reconciliations SET status = 'PAID', disbursedAt = ?, updatedAt = ? WHERE id = ?;`, [now.slice(0, 10), now, id]);
+  }
+
+  syncApPartnerDirectProjectCosts(dbInstance, id, effectiveNextStatus, nextReceiptIds, normalizedSplits, now);
 
   if (nextStatus === 'APPROVED') {
     const invoiceSummary = normalizedSplits
-      .filter(s => s.hasInvoice && s.invoiceNumber?.trim())
+      .filter(s => s.splitMode !== 'PARTNER_DIRECT' && s.hasInvoice && s.invoiceNumber?.trim())
       .map(s => s.invoiceNumber!.trim())
       .join(', ') || data.invoiceNumber || null;
 
-    try {
-      dbInstance.run(`
-        INSERT OR REPLACE INTO accounts_payable (
-          id, apNumber, sourceTable, sourceId, companyId, vendorId, vendorName,
-          originalAmount, appliedAmount, remainingAmount, dueDate, invoiceNumber,
-          taxReportingCompanyId, status, createdAt
-        ) VALUES (
-          'AP-${id}', '${recNumber}', 'INBOUND_RECONCILIATION', '${id}',
-          '${nextCompanyId}', '${vendorId}', '${vendorName.replace(/'/g, "''")}',
-          ${netPayable}, 0, ${netPayable}, '${paymentDueDate}',
-          ${invoiceSummary ? `'${invoiceSummary.replace(/'/g, "''")}'` : 'NULL'},
-          '${nextCompanyId}', 'OPEN', '${now}'
-        );
-      `);
-    } catch (_) {}
+    if (!allDirectOnly && netPayable > 0) {
+      try {
+        dbInstance.run(`
+          INSERT OR REPLACE INTO accounts_payable (
+            id, apNumber, sourceTable, sourceId, companyId, vendorId, vendorName,
+            originalAmount, appliedAmount, remainingAmount, dueDate, invoiceNumber,
+            taxReportingCompanyId, status, createdAt
+          ) VALUES (
+            'AP-${id}', '${recNumber}', 'INBOUND_RECONCILIATION', '${id}',
+            '${nextCompanyId}', '${vendorId}', '${vendorName.replace(/'/g, "''")}',
+            ${netPayable}, 0, ${netPayable}, '${paymentDueDate}',
+            ${invoiceSummary ? `'${invoiceSummary.replace(/'/g, "''")}'` : 'NULL'},
+            '${nextCompanyId}', 'OPEN', '${now}'
+          );
+        `);
+      } catch (_) {}
+    } else {
+      try { dbInstance.run(`DELETE FROM accounts_payable WHERE sourceId = ?;`, [id]); } catch (_) {}
+    }
 
     syncSplitsInvoices(dbInstance, id, {
       vendorId,
@@ -615,6 +661,24 @@ export function updateApReconciliation(
       splits: normalizedSplits,
       now,
     });
+
+    const distinctBuyerIds = Array.from(
+      new Set(
+        normalizedSplits
+          .filter(s => s.status !== 'VOIDED' && s.splitMode !== 'PARTNER_DIRECT' && s.buyerCompanyId && s.buyerCompanyId !== 'UNASSIGNED')
+          .map(s => s.buyerCompanyId)
+      )
+    );
+    if (distinctBuyerIds.length === 1 && nextReceiptIds.length > 0) {
+      const inList = nextReceiptIds.map((rid: string) => `'${rid}'`).join(',');
+      dbInstance.run(`
+        UPDATE inbound_receipts
+        SET companyId = '${distinctBuyerIds[0].replace(/'/g, "''")}',
+            updatedAt = '${now}'
+        WHERE id IN (${inList})
+          AND (companyId IS NULL OR companyId = '' OR companyId = 'UNASSIGNED');
+      `);
+    }
   } else {
     clearApInvoiceMappings(dbInstance, id, now);
     try {

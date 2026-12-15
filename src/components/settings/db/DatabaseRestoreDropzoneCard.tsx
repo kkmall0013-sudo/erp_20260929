@@ -5,9 +5,10 @@ import {
   HardDrive,
   FileCode,
   AlertTriangle,
-  Download
+  Download,
+  Trash2
 } from 'lucide-react';
-import { resetToSeedData } from '../../../db/sqlite';
+import { resetToSeedData, resetToCleanFactoryState } from '../../../db/sqlite';
 import {
   BackupFilePreview,
   buildBackupFilePreview,
@@ -23,6 +24,7 @@ export interface DatabaseRestoreDropzoneCardProps {
   onReloadLocal?: () => void;
   showToast: (msg: string) => void;
   onResetSeedOverride?: () => void;
+  onCleanFactoryOverride?: () => void;
   onDownloadBackupOverride?: () => void;
   allowManualSql?: boolean;
   onImportManualSql?: (sql: string) => { success: boolean; message: string };
@@ -35,6 +37,7 @@ export const DatabaseRestoreDropzoneCard: React.FC<DatabaseRestoreDropzoneCardPr
   onReloadLocal,
   showToast,
   onResetSeedOverride,
+  onCleanFactoryOverride,
   onDownloadBackupOverride,
   allowManualSql = false,
   onImportManualSql
@@ -49,6 +52,7 @@ export const DatabaseRestoreDropzoneCard: React.FC<DatabaseRestoreDropzoneCardPr
 
   const [confirmRestoreOpen, setConfirmRestoreOpen] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [confirmCleanFactoryOpen, setConfirmCleanFactoryOpen] = useState(false);
 
   const handleSelectFile = (file: File) => {
     setRestoreFile(file);
@@ -98,6 +102,14 @@ export const DatabaseRestoreDropzoneCard: React.FC<DatabaseRestoreDropzoneCardPr
     onDataChanged();
   };
 
+  const handleConfirmCleanFactory = () => {
+    setConfirmCleanFactoryOpen(false);
+    resetToCleanFactoryState(operatorName);
+    showToast('🧹 已清空全部使用者資料庫資料並恢復乾淨原廠狀態，程式設計師系統設定已完整保留！');
+    onReloadLocal?.();
+    onDataChanged();
+  };
+
   const handleRunManualSql = () => {
     if (!onImportManualSql) return;
     if (!manualSqlText.trim()) {
@@ -131,20 +143,36 @@ export const DatabaseRestoreDropzoneCard: React.FC<DatabaseRestoreDropzoneCardPr
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            if (onResetSeedOverride) {
-              onResetSeedOverride();
-            } else {
-              setConfirmResetOpen(true);
-            }
-          }}
-          className="text-xs text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-3 py-1.5 rounded-md font-medium transition-colors flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          <span>一鍵重設測試種子庫</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => {
+              if (onCleanFactoryOverride) {
+                onCleanFactoryOverride();
+              } else {
+                setConfirmCleanFactoryOpen(true);
+              }
+            }}
+            className="text-xs text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-3 py-1.5 rounded-md font-bold transition-colors flex items-center gap-1.5 cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>清空業務資料 (恢復乾淨原廠)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (onResetSeedOverride) {
+                onResetSeedOverride();
+              } else {
+                setConfirmResetOpen(true);
+              }
+            }}
+            className="text-xs text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-3 py-1.5 rounded-md font-medium transition-colors flex items-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>一鍵重設測試種子庫</span>
+          </button>
+        </div>
       </div>
 
       {/* 拖曳或點選上傳區 */}
@@ -316,10 +344,25 @@ export const DatabaseRestoreDropzoneCard: React.FC<DatabaseRestoreDropzoneCardPr
       />
 
       <ConfirmDialogModal
+        isOpen={confirmCleanFactoryOpen}
+        title="清空全部業務資料 · 恢復乾淨原廠確認"
+        variant="danger"
+        message={
+          <>
+            將永久清除所有<strong>使用者與測試業務資料</strong>（公司法人、銀行專戶、工程案場、商業夥伴、報價、進貨、廠內資產、估驗請款、收支傳票發票、非核心測試帳號與暫存草稿），並進入乾淨原廠模式防止範例種子自動注入。
+          </>
+        }
+        extraNotice="✅ 完整保留系統中樞內程式設計師設定：軟體程式設定 (app_configs)、系統法規參數架構 (system_configs)、Superadmin 最高架構師帳密、標準群組權限範本、單據編碼規則及郵遞區號標準庫。"
+        confirmText="確認清空並恢復原廠"
+        onConfirm={handleConfirmCleanFactory}
+        onCancel={() => setConfirmCleanFactoryOpen(false)}
+      />
+
+      <ConfirmDialogModal
         isOpen={confirmResetOpen}
         title="重置測試種子資料庫確認"
-        variant="danger"
-        message="確定要將資料庫重置為標準營造工程初始種子狀態嗎？目前未備份之測試與異動資料將會被完整覆蓋！"
+        variant="warning"
+        message="確定要將資料庫重置為標準營造工程初始範例種子狀態嗎？目前未備份之測試與異動資料將會被完整覆蓋！"
         confirmText="確認重置為種子庫"
         onConfirm={handleConfirmResetSeed}
         onCancel={() => setConfirmResetOpen(false)}

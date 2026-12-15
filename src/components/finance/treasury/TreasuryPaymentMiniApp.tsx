@@ -63,21 +63,22 @@ export const TreasuryPaymentMiniApp: React.FC<TreasuryPaymentMiniAppProps> = ({
   }> = [];
 
   for (const rec of approvedAps) {
-    const activeSplits = (rec.invoiceSplits || []).filter(s => s.status !== 'VOIDED');
-    if (activeSplits.length > 0) {
-      const hasPaidSplit = activeSplits.some(s => s.status === 'PAID');
-      for (const sp of activeSplits) {
+    const allActiveSplits = (rec.invoiceSplits || []).filter(s => s.status !== 'VOIDED');
+    const payableSplits = allActiveSplits.filter(s => s.splitMode !== 'PARTNER_DIRECT');
+    if (allActiveSplits.length > 0) {
+      const hasPaidSplit = payableSplits.some(s => s.status === 'PAID');
+      for (const sp of payableSplits) {
         if (sp.status === 'APPROVED' && matchesCompanyScope(sp.buyerCompanyId)) {
           playableApCards.push({
             key: `${rec.id}-${sp.id}`,
             rec,
             split: sp,
-            activeSplitCount: activeSplits.length,
+            activeSplitCount: payableSplits.length,
             hasPaidSplit,
           });
         }
       }
-    } else if (matchesCompanyScope(rec.companyId)) {
+    } else if (matchesCompanyScope(rec.companyId) && Number(rec.netPayableAmount || 0) > 0) {
       playableApCards.push({
         key: rec.id,
         rec,

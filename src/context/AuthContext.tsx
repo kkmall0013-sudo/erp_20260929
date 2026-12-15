@@ -35,7 +35,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeCompanyId
   children,
   activeCompanyId: propActiveCompanyId
 }) => {
-  const [internalActiveCompanyId, setInternalActiveCompanyId] = useState<string>(propActiveCompanyId || 'COMP-01');
+  const [internalActiveCompanyId, setInternalActiveCompanyId] = useState<string>(propActiveCompanyId ?? '');
   const [allUsersState, setAllUsersState] = useState<User[]>([]);
   const [allGroups, setAllGroups] = useState<UserGroup[]>([]);
   const [allPermissions, setAllPermissions] = useState<GroupModulePermission[]>([]);
@@ -44,12 +44,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeCompanyId
   });
 
   useEffect(() => {
-    if (propActiveCompanyId && propActiveCompanyId !== internalActiveCompanyId) {
+    if (propActiveCompanyId !== undefined && propActiveCompanyId !== internalActiveCompanyId) {
       setInternalActiveCompanyId(propActiveCompanyId);
     }
   }, [propActiveCompanyId, internalActiveCompanyId]);
 
-  const activeCompanyId = propActiveCompanyId || internalActiveCompanyId;
+  const activeCompanyId = propActiveCompanyId !== undefined ? propActiveCompanyId : internalActiveCompanyId;
   const setActiveCompanyId = setInternalActiveCompanyId;
 
   const reloadAuth = useCallback(() => {

@@ -24,6 +24,7 @@ import {
   TopDbRestoreConfirmModal,
   TopDevAuthModal
 } from './shell/TopBarModals';
+import { ConfirmDialogModal } from './widgets/ConfirmDialogModal';
 
 interface TopSubWindowProps {
   companies: Company[];
@@ -34,6 +35,7 @@ interface TopSubWindowProps {
   onQuickBackupSqlite: () => void;
   onImportSql: (sqlText: string) => void;
   onResetDatabase: () => void;
+  onCleanFactoryReset?: (operatorName?: string) => void;
   onOpenDatabaseCenter?: () => void;
 }
 
@@ -46,6 +48,7 @@ export const TopSubWindow: React.FC<TopSubWindowProps> = ({
   onQuickBackupSqlite,
   onImportSql: _onImportSql,
   onResetDatabase,
+  onCleanFactoryReset,
   onOpenDatabaseCenter
 }) => {
   const { currentUser, allUsers, isSuperadmin, isAdmin, isBoss, switchUser } = useAuth();
@@ -54,6 +57,7 @@ export const TopSubWindow: React.FC<TopSubWindowProps> = ({
   const [isRecoveryCenterOpen, setIsRecoveryCenterOpen] = useState(false);
   const [isDevAuthModalOpen, setIsDevAuthModalOpen] = useState(false);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
+  const [pendingResetAction, setPendingResetAction] = useState<'CLEAN_FACTORY' | 'RESET_SEED' | null>(null);
 
   const [appConfigMap, setAppConfigMap] = useState<Record<string, string>>({});
 
@@ -78,13 +82,19 @@ export const TopSubWindow: React.FC<TopSubWindowProps> = ({
     const allowed =
       currentUser.allowedCompanies && currentUser.allowedCompanies.length > 0
         ? currentUser.allowedCompanies
-        : ['COMP-01'];
+        : [];
     return companies.filter(c => allowed.includes(c.id));
   }, [companies, currentUser, isSuperadmin, isBoss]);
 
   React.useEffect(() => {
     if (!currentUser) return;
-    if (authorizedCompanies.length > 0 && !authorizedCompanies.some(c => c.id === selectedCompanyId)) {
+    if (authorizedCompanies.length === 0) {
+      if (selectedCompanyId) {
+        onSelectCompany('');
+      }
+      return;
+    }
+    if (!authorizedCompanies.some(c => c.id === selectedCompanyId)) {
       const fallback = authorizedCompanies.find(c => c.id === currentUser.defaultCompanyId) || authorizedCompanies[0];
       if (fallback) {
         onSelectCompany(fallback.id);
@@ -268,7 +278,10 @@ export const TopSubWindow: React.FC<TopSubWindowProps> = ({
             onQuickBackupSqlite={onQuickBackupSqlite}
             onQuickBackupSql={onQuickBackupSql}
             onOpenDatabaseCenter={onOpenDatabaseCenter}
-            onResetDatabase={onResetDatabase}
+            onResetDatabase={() => setPendingResetAction('RESET_SEED')}
+            onCleanFactoryReset={
+              onCleanFactoryReset ? () => setPendingResetAction('CLEAN_FACTORY') : undefined
+            }
           />
         )}
 
@@ -395,6 +408,37 @@ export const TopSubWindow: React.FC<TopSubWindowProps> = ({
           onClose={() => setIsRecoveryCenterOpen(false)}
         />
       )}
+
+      <ConfirmDialogModal
+        isOpen={pendingResetAction === 'CLEAN_FACTORY'}
+        title="清空全部業務資料 · 恢復乾淨原廠確認"
+        variant="danger"
+        message={
+          <>
+            將永久清除所有<strong>使用者與測試業務資料</strong>（含公司法人、銀行專戶、工程案場、商業夥伴、報價、進貨、廠內資產、估驗請款、收支傳票發票、非核心測試帳號與暫存草稿），並寫入乾淨原廠旗標防止範例種子再次自動注入。
+          </>
+        }
+        extraNotice="✅ 完整保留系統中樞內程式設計師設定：軟體程式設定 (app_configs)、法規系統參數架構 (system_configs)、Superadmin 最高架構師帳密、標準群組權限範本、單據編碼規則及臺灣郵遞區號標準庫。"
+        confirmText="確認清空並恢復原廠"
+        onConfirm={() => {
+          setPendingResetAction(null);
+          onCleanFactoryReset?.(currentUser?.fullName || '最高架構師');
+        }}
+        onCancel={() => setPendingResetAction(null)}
+      />
+
+      <ConfirmDialogModal
+        isOpen={pendingResetAction === 'RESET_SEED'}
+        title="重設出廠預設範例種子確認"
+        variant="warning"
+        message="確定要將資料庫重設為系統內建的營造範例測試種子資料嗎？目前庫內資料將會被測試範例覆蓋。"
+        confirmText="確認重設範例種子"
+        onConfirm={() => {
+          setPendingResetAction(null);
+          onResetDatabase();
+        }}
+        onCancel={() => setPendingResetAction(null)}
+      />
     </header>
   );
 };

@@ -2,18 +2,40 @@ import type { Database } from 'sql.js';
 import { getDbInstance, notifyListeners, saveDatabaseSnapshot } from './dbContext';
 import { seedUserPermissionData } from './dbConstants';
 import { ensurePostalCatalogSeeded } from '../repositories/postalCatalogRepository';
+import { clearAllInternalAssets, resetInternalAssetsToDefault } from '../../utils/internalAssetStore';
+import { clearAllSpeedDrafts } from '../../components/inbound/excelInboundEngine';
+import { TIANTAO_ENTITIES_APPLIED_KEY } from './tiantaoEntitiesPreset';
+
+// 所有業務單據、組織、夥伴、財務與歷程資料表（乾淨原廠還原時將徹底清空）
+const BUSINESS_AND_USER_DATA_TABLES = [
+  'companies', 'company_bank_accounts',
+  'projects', 'project_sites', 'project_wbs', 'project_budget_partners',
+  'business_partners', 'bp_bank_accounts', 'partner_addresses', 'partner_contacts',
+  'partner_business_cards', 'partner_cheque_records', 'items',
+  'quotations', 'quotation_revisions', 'quotation_items', 'quotation_billing_milestones',
+  'purchase_orders', 'purchase_order_items',
+  'inbound_receipts', 'inbound_receipt_items',
+  'subcontracts', 'subcontract_change_orders', 'valuations', 'valuation_items',
+  'ap_reconciliations', 'ap_reconciliation_splits',
+  'accounts_payable', 'fin_payment_records', 'fin_payment_line_items',
+  'accounts_receivable', 'fin_ar_collections', 'fin_project_advances',
+  'fin_invoices', 'fin_billing_invoice_mappings', 'fin_planned_invoices',
+  'fin_company_tax_settings', 'fin_suspense_receipts', 'fin_overpayment_pools',
+  'bank_checks',
+  'system_files', 'external_folder_links', 'file_links',
+  'annual_archive_snapshots', 'regulatory_schedules', 'document_sequences', 'audit_logs'
+];
 
 // 建立營造工程真實範例資料
 export function seedInitialData(db: Database): void {
-  const tables = [
+  const allResetTables = [
+    ...BUSINESS_AND_USER_DATA_TABLES,
     'users', 'user_groups', 'group_module_permissions',
-    'app_configs', 'companies', 'system_configs', 'taiwan_postal_cities', 'taiwan_postal_codes', 'regulatory_schedules', 'audit_logs', 'system_files', 'external_folder_links', 'file_links', 'projects', 'project_sites',
-    'project_wbs', 'business_partners', 'bp_bank_accounts', 'partner_addresses', 'partner_contacts', 'partner_cheque_records', 'items', 'quotations', 'quotation_revisions',
-    'quotation_items', 'quotation_billing_milestones', 'purchase_orders',
-    'purchase_order_items', 'inbound_receipts', 'inbound_receipt_items', 'subcontracts', 'valuations', 'valuation_items',
-    'accounts_payable', 'accounts_receivable', 'bank_checks'
+    'app_configs', 'system_configs', 'taiwan_postal_cities', 'taiwan_postal_codes'
   ];
-  tables.forEach(t => db.run(`DELETE FROM ${t};`));
+  allResetTables.forEach(t => {
+    try { db.run(`DELETE FROM ${t};`); } catch (_) {}
+  });
 
   seedUserPermissionData(db);
   ensurePostalCatalogSeeded(db);
@@ -40,7 +62,9 @@ export function seedInitialData(db: Database): void {
       ('APP-CFG-16', 'APP_SYSTEM_NAME', '田頭營造工程雲端 ERP 整合系統', '軟體系統完整中文全稱 (全域自訂品牌)', 'STRING', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01'),
       ('APP-CFG-17', 'APP_CUSTOMER_BILLING_MODE', 'FINANCE_ONLY', '對外客戶請款／對帳明細表權限流程模式 (FINANCE_ONLY 會計統一 / PROJECT_AND_FINANCE 雙軌授權 / PROJECT_FIRST_HANDOFF 工務送交會計)', 'STRING', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01'),
       ('APP-CFG-18', 'APP_TEST_SANDBOX_PUBLIC', 'false', '對全體帳號開放左側「測試區」開關（僅 Superadmin 可切換；關閉時僅 Superadmin 可見）', 'BOOLEAN', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01'),
-      ('APP-CFG-19', 'APP_ENG_VIEW_INBOUND_AMOUNT', 'false', '工務人員於聯絡明細檢視廠商進料單價／金額開關（預設 false 隱藏金額；僅 BOSS / Superadmin 可調整）', 'BOOLEAN', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01');
+      ('APP-CFG-19', 'APP_ENG_VIEW_INBOUND_AMOUNT', 'false', '工務人員於聯絡明細檢視廠商進料單價／金額開關（預設 false 隱藏金額；僅 BOSS / Superadmin 可調整）', 'BOOLEAN', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01'),
+      ('APP-CFG-CLEAN-MODE', 'APP_FACTORY_CLEAN_MODE', 'false', '乾淨原廠模式旗標（true 時不自動補植任何測試範例資料）', 'BOOLEAN', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01'),
+      ('APP-CFG-TT-1112', '${TIANTAO_ENTITIES_APPLIED_KEY}', 'SKIPPED', '是否已套用測試用公司 11-12 月營運法人初始化資料', 'STRING', 0, 1, 'SUPERADMIN', '2026-01-01', '2026-01-01');
   `);
 
   // 1. 公司法人、集團與個人實體
@@ -265,11 +289,124 @@ export function seedInitialData(db: Database): void {
   `);
 }
 
-// 重設資料庫為初始預設種子狀態
+// 重設資料庫為初始預設種子狀態（含範例測試資料）
 export function resetToSeedData(): void {
   const dbInstance = getDbInstance();
   if (!dbInstance) return;
   seedInitialData(dbInstance);
+  resetInternalAssetsToDefault();
+  clearAllSpeedDrafts();
+  saveDatabaseSnapshot();
+  notifyListeners();
+}
+
+// 🧹 恢復乾淨原廠設定（保留系統中樞程式設計師設定、權限群組範本、郵遞區號與單據編碼規則，清空全數業務／使用者測試資料）
+export function resetToCleanFactoryState(operatorName: string = '系統架構師'): void {
+  const dbInstance = getDbInstance();
+  if (!dbInstance) return;
+
+  const nowDate = new Date().toISOString().slice(0, 10);
+  const nowTimestamp = new Date().toISOString().replace('T', ' ').slice(0, 19);
+
+  dbInstance.run('PRAGMA foreign_keys = OFF;');
+  dbInstance.run('BEGIN TRANSACTION;');
+
+  try {
+    // 1. 清空全部業務單據、公司主檔、商業夥伴、專案、財務收支、附件金庫與流水號計數器
+    for (const table of BUSINESS_AND_USER_DATA_TABLES) {
+      try {
+        dbInstance.run(`DELETE FROM ${table};`);
+      } catch (_) {}
+    }
+
+    // 2. 僅保留系統架構師 (USR-001) 與最高統裁預設登入錨點 (USR-BOSS)，移除其餘所有使用者與測試帳號
+    dbInstance.run(`DELETE FROM users WHERE id NOT IN ('USR-001', 'USR-BOSS');`);
+    dbInstance.run(`
+      UPDATE users
+      SET allowedCompanies = '[]',
+          defaultCompanyId = '',
+          lastLoginAt = NULL,
+          deleteStage = 'ACTIVE',
+          stageDeletedAt = NULL,
+          purgeDueAt = NULL,
+          deletedBy = NULL,
+          stageNotes = NULL
+      WHERE id IN ('USR-001', 'USR-BOSS');
+    `);
+
+    const superCheck = dbInstance.exec(`SELECT count(*) FROM users WHERE id = 'USR-001';`);
+    if (!superCheck.length || Number(superCheck[0].values[0][0]) === 0) {
+      dbInstance.run(`
+        INSERT INTO users (id, username, fullName, email, role, canManageUsers, canManageSystemConfigs, canManageAdmins, canManageAllCompanies, groupId, groupIds, companyGroupAssignments, status, title, allowedCompanies, defaultCompanyId, passwordHash, isPasswordReset, createdAt, updatedAt)
+        VALUES ('USR-001', 'superadmin', '黃副總經理', 'huang.gm@mega-build.com.tw', 'SUPERADMIN', 1, 1, 1, 1, NULL, '[]', '[]', 'ACTIVE', '系統架構師兼營運長 (SUPERADMIN)', '[]', '', 'admin888', 0, '${nowDate}', '${nowDate}');
+      `);
+    }
+
+    const bossCheck = dbInstance.exec(`SELECT count(*) FROM users WHERE id = 'USR-BOSS';`);
+    if (!bossCheck.length || Number(bossCheck[0].values[0][0]) === 0) {
+      dbInstance.run(`
+        INSERT INTO users (id, username, fullName, email, role, canManageUsers, canManageSystemConfigs, canManageAdmins, canManageAllCompanies, groupId, groupIds, companyGroupAssignments, status, title, allowedCompanies, defaultCompanyId, passwordHash, isPasswordReset, createdAt, updatedAt)
+        VALUES ('USR-BOSS', 'boss', '最高負責人', '', 'BOSS', 1, 1, 1, 1, NULL, '[]', '[]', 'ACTIVE', '企業最高負責人 (BOSS)', '[]', '', '888888', 0, '${nowDate}', '${nowDate}');
+      `);
+    }
+
+    // 3. 完整保留程式設計師在 app_configs 的所有自訂設定，並寫入乾淨原廠模式旗標防止範例資料重生
+    dbInstance.run(`
+      INSERT INTO app_configs (id, configKey, configValue, description, valueType, isDeleted, version, updatedBy, createdAt, updatedAt)
+      VALUES ('APP-CFG-CLEAN-MODE', 'APP_FACTORY_CLEAN_MODE', 'true', '乾淨原廠模式旗標（true 時不自動補植任何測試範例資料）', 'BOOLEAN', 0, 1, 'SUPERADMIN', '${nowDate}', '${nowDate}')
+      ON CONFLICT(configKey) DO UPDATE SET
+        configValue = 'true',
+        isDeleted = 0,
+        updatedBy = 'SUPERADMIN',
+        updatedAt = '${nowDate}';
+    `);
+    dbInstance.run(`
+      INSERT INTO app_configs (id, configKey, configValue, description, valueType, isDeleted, version, updatedBy, createdAt, updatedAt)
+      VALUES ('APP-CFG-TT-1112', '${TIANTAO_ENTITIES_APPLIED_KEY}', 'SKIPPED', '是否已套用測試用公司 11-12 月營運法人初始化資料', 'STRING', 0, 1, 'SUPERADMIN', '${nowDate}', '${nowDate}')
+      ON CONFLICT(configKey) DO UPDATE SET
+        configValue = 'SKIPPED',
+        isDeleted = 0,
+        updatedBy = 'SUPERADMIN',
+        updatedAt = '${nowDate}';
+    `);
+
+    // 4. 寫入唯一一筆潔淨系統重置稽核紀錄
+    const safeOp = operatorName.replace(/'/g, "''");
+    dbInstance.run(`
+      INSERT INTO audit_logs (id, userId, userName, action, targetTable, targetId, beforeJson, afterJson, ipAddress, createdAt)
+      VALUES (
+        'LOG-FACTORY-${Date.now()}',
+        '系統架構師',
+        '${safeOp}',
+        '系統初始化',
+        '全系統資料庫',
+        'CLEAN_FACTORY_RESET',
+        NULL,
+        '{"執行動作":"清空全部業務資料庫並恢復乾淨原廠狀態","程式設計師設定":"已完整保留","範例種子自動補植":"已關閉"}',
+        '系統中樞',
+        '${nowTimestamp}'
+      );
+    `);
+
+    dbInstance.run('COMMIT;');
+  } catch (err) {
+    try { dbInstance.run('ROLLBACK;'); } catch (_) {}
+    dbInstance.run('PRAGMA foreign_keys = ON;');
+    throw err;
+  }
+
+  dbInstance.run('PRAGMA foreign_keys = ON;');
+
+  // 5. 清除瀏覽器殘留草稿與廠內範例資產快取，並重設目前登入帳號指標（若原為已刪除之測試帳號）
+  clearAllSpeedDrafts();
+  clearAllInternalAssets();
+  if (typeof localStorage !== 'undefined') {
+    const activeUid = localStorage.getItem('engineering_erp_active_user_id');
+    if (activeUid !== 'USR-001') {
+      localStorage.setItem('engineering_erp_active_user_id', 'USR-BOSS');
+    }
+  }
+
   saveDatabaseSnapshot();
   notifyListeners();
 }

@@ -25,7 +25,8 @@ import {
   getRegulatorySchedules,
   getDatabaseModuleStats,
   getAnnualArchiveSnapshots,
-  getAllCompanyBankAccounts
+  getAllCompanyBankAccounts,
+  subscribeToDatabase
 } from '../db/sqlite';
 import { useAuth } from '../context/AuthContext';
 import { CompanySettingsWorkspace } from './CompanySettingsWorkspace';
@@ -50,6 +51,7 @@ interface BasicSettingsHubWorkspaceProps {
   onQuickBackupSql?: () => void;
   onQuickBackupSqlite?: () => void;
   onResetDatabase?: () => void;
+  onCleanFactoryReset?: (operatorName?: string) => void;
 }
 
 export const BasicSettingsHubWorkspace: React.FC<BasicSettingsHubWorkspaceProps> = ({
@@ -61,7 +63,8 @@ export const BasicSettingsHubWorkspace: React.FC<BasicSettingsHubWorkspaceProps>
   onOpenDatabaseCenter,
   onQuickBackupSql,
   onQuickBackupSqlite,
-  onResetDatabase
+  onResetDatabase,
+  onCleanFactoryReset
 }) => {
   const { currentUser, isSuperadmin, isBoss, can } = useAuth();
   const canWriteModule =
@@ -118,6 +121,12 @@ export const BasicSettingsHubWorkspace: React.FC<BasicSettingsHubWorkspaceProps>
 
   useEffect(() => {
     loadData();
+    setInternalAssets(loadStoredInternalAssets());
+    const unsub = subscribeToDatabase(() => {
+      loadData();
+      setInternalAssets(loadStoredInternalAssets());
+    });
+    return () => unsub();
   }, []);
 
   const operatorName = currentUser?.fullName || '系統管理員';
@@ -368,6 +377,7 @@ export const BasicSettingsHubWorkspace: React.FC<BasicSettingsHubWorkspaceProps>
             onQuickBackupSql={onQuickBackupSql}
             onQuickBackupSqlite={onQuickBackupSqlite}
             onResetDatabase={onResetDatabase}
+            onCleanFactoryReset={onCleanFactoryReset}
           />
         )}
 

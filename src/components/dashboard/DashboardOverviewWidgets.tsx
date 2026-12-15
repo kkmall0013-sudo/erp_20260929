@@ -1,142 +1,261 @@
-import React from 'react';
-import { Calendar, Receipt, Search, TrendingUp, Users } from 'lucide-react';
-import { LeftNavId } from '../LeftSubWindow';
-import { BusinessLifecycleMapCard } from './BusinessLifecycleMapCard';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  Clock,
+  FolderGit2,
+  HardHat,
+  Landmark,
+  LineChart,
+  Truck,
+} from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
+import {
+  getAllBankChecks,
+  getAllBusinessPartners,
+  getAllInboundReceipts,
+  getAllQuotations,
+  getAllValuations,
+  getDashboardSummaryStats,
+  subscribeToDatabase,
+} from '../../db/sqlite';
+import type { DashboardSummaryStats } from '../../types/erp';
+import type { LeftNavId } from '../LeftSubWindow';
+import { BusinessLifecycleMapCard, type LifecycleMetricCounts } from './BusinessLifecycleMapCard';
 
 interface DashboardOverviewWidgetsProps {
   projectsCount: number;
   onNavigateNav: (id: LeftNavId) => void;
 }
 
+const fmtNtd = (val: number) => `$ ${Math.round(val).toLocaleString()}`;
+
+const AUDIT_ACTION_LABELS: Record<string, string> = {
+  CREATE: '新增',
+  UPDATE: '修改',
+  DELETE: '刪除',
+  POST: '過帳',
+  VOID: '作廢',
+  APPROVE: '核准',
+  REJECT: '駁回',
+  LOGIN: '登入',
+  SWITCH_USER: '切換身分',
+};
+
 export const DashboardOverviewWidgets: React.FC<DashboardOverviewWidgetsProps> = ({
   projectsCount,
-  onNavigateNav
+  onNavigateNav,
 }) => {
+  const { activeCompanyId, isBoss, isSuperadmin } = useAuth();
+  const canViewBossPrivate = isBoss || isSuperadmin;
+  const [dbTick, setDbTick] = useState(0);
+
+  useEffect(() => {
+    const sync = () => setDbTick(t => t + 1);
+    const unsub = subscribeToDatabase(sync);
+    return () => unsub();
+  }, []);
+
+  const { stats, liveCounts } = useMemo(() => {
+    void dbTick;
+    const summary: DashboardSummaryStats = getDashboardSummaryStats({
+      companyScope: activeCompanyId || 'ALL',
+      includeBossPrivate: canViewBossPrivate,
+    });
+
+    const partners = getAllBusinessPartners().filter(p => !p.isDeleted);
+    const quotations = getAllQuotations().filter(q => !q.isDeleted);
+    const inbounds = getAllInboundReceipts().filter(r => !r.isDeleted && r.status !== 'VOIDED');
+    const valuations = getAllValuations().filter(v => v.status !== 'VOIDED');
+    const checks = getAllBankChecks();
+
+    const counts: LifecycleMetricCounts = {
+      partnersCount: partners.length,
+      quotationsCount: quotations.length,
+      inboundCount: inbounds.length,
+      valuationsCount: valuations.length,
+      checksCount: checks.length,
+      bankLiquidityWan: summary.realBankBalance + (canViewBossPrivate ? summary.bossPrivateBalance : 0),
+    };
+
+    return { stats: summary, liveCounts: counts };
+  }, [activeCompanyId, canViewBossPrivate, dbTick]);
+
+  const totalBankVisible = stats.realBankBalance + (canViewBossPrivate ? stats.bossPrivateBalance : 0);
+
   return (
     <div className="space-y-5">
-      {/* 營造業務生命週期地圖 (雙保險之一：儀表板直接整合穿透) */}
+      {/* 1. 營造業務生命週期地圖 (即時單據數穿透) */}
       <BusinessLifecycleMapCard
         onNavigateNav={onNavigateNav}
         projectsCount={projectsCount}
+        liveCounts={liveCounts}
       />
 
+      {/* 2. 四張即時營運核心 KPI 卡 (100% SQLite 實時集計) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-md shadow-xs border border-slate-200 overflow-hidden flex h-24">
-          <div className="w-24 bg-[#E05252] text-white flex flex-col items-center justify-center p-2 shrink-0">
-            <Calendar className="w-7 h-7 mb-1" />
-            <span className="text-xs font-bold">行程</span>
+        <button
+          onClick={() => onNavigateNav('PROJECTS')}
+          className="bg-white hover:border-indigo-300 rounded-xl shadow-2xs border border-slate-200 p-4 text-left transition-all cursor-pointer group"
+        >
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-xs font-semibold text-slate-500">在建案場 & 合約規模</span>
+            <FolderGit2 className="w-4 h-4 text-indigo-600" />
           </div>
-          <div className="flex-1 p-3 flex flex-col justify-center text-xs space-y-1.5 bg-white">
-            <div className="flex justify-between items-center text-slate-600">
-              <span>今日</span>
-              <span className="font-mono font-bold text-slate-800 text-sm">0</span>
-            </div>
-            <div className="flex justify-between items-center text-slate-600">
-              <span>本週</span>
-              <span className="font-mono font-bold text-slate-800 text-sm">0</span>
-            </div>
+          <div className="text-xl font-bold font-mono tabular-nums text-slate-900 group-hover:text-indigo-700">
+            {fmtNtd(stats.totalContractAmount)}
           </div>
-        </div>
+          <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 font-mono tabular-nums">
+            <span>進行中 {stats.activeProjectsCount} / 共 {stats.totalProjectsCount} 案</span>
+            <span className="text-slate-700 font-semibold">實績 {fmtNtd(stats.totalActualCost)}</span>
+          </div>
+        </button>
 
-        <div className="bg-white rounded-md shadow-xs border border-slate-200 overflow-hidden flex h-24">
-          <div className="w-24 bg-[#00A896] text-white flex flex-col items-center justify-center p-2 shrink-0">
-            <Users className="w-7 h-7 mb-1" />
-            <span className="text-xs font-bold">新客</span>
+        <button
+          onClick={() => onNavigateNav('INBOUND')}
+          className="bg-white hover:border-amber-300 rounded-xl shadow-2xs border border-slate-200 p-4 text-left transition-all cursor-pointer group"
+        >
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-xs font-semibold text-slate-500">GR/IR 進貨暫估待對帳</span>
+            <Truck className="w-4 h-4 text-amber-600" />
           </div>
-          <div className="flex-1 p-3 flex flex-col justify-center text-xs space-y-1.5 bg-white">
-            <div className="flex justify-between items-center text-slate-600">
-              <span>本月</span>
-              <span className="font-mono font-bold text-slate-800 text-sm">4</span>
-            </div>
-            <div className="flex justify-between items-center text-slate-600">
-              <span>上月</span>
-              <span className="font-mono font-bold text-slate-800 text-sm">5</span>
-            </div>
+          <div className="text-xl font-bold font-mono tabular-nums text-amber-700">
+            {fmtNtd(stats.pendingInboundAmount)}
           </div>
-        </div>
+          <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 font-mono tabular-nums">
+            <span>待請款驗收單</span>
+            <span className="font-bold text-slate-800">{stats.pendingInboundCount} 張</span>
+          </div>
+        </button>
 
-        <div className="bg-white rounded-md shadow-xs border border-slate-200 overflow-hidden flex h-24">
-          <div className="w-24 bg-[#F5A623] text-white flex flex-col items-center justify-center p-2 shrink-0">
-            <TrendingUp className="w-7 h-7 mb-1" />
-            <span className="text-xs font-bold">商機</span>
+        <button
+          onClick={() => onNavigateNav('VALUATIONS')}
+          className="bg-white hover:border-purple-300 rounded-xl shadow-2xs border border-slate-200 p-4 text-left transition-all cursor-pointer group"
+        >
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-xs font-semibold text-slate-500">待審／待拋轉估驗請款</span>
+            <HardHat className="w-4 h-4 text-purple-600" />
           </div>
-          <div className="flex-1 p-3 flex flex-col justify-center text-xs space-y-1 bg-white">
-            <div className="flex justify-between items-center text-slate-600">
-              <span>新增</span>
-              <span className="font-mono font-bold text-slate-800 text-xs">1</span>
-            </div>
-            <div className="flex justify-between items-center text-slate-600">
-              <span>成交</span>
-              <span className="font-mono font-bold text-slate-800 text-xs">0</span>
-            </div>
-            <div className="flex justify-between items-center text-slate-600">
-              <span>停滯</span>
-              <span className="font-mono font-bold text-slate-800 text-xs">23</span>
-            </div>
+          <div className="text-xl font-bold font-mono tabular-nums text-slate-900 group-hover:text-purple-700">
+            {fmtNtd(stats.pendingValuationsAmount)}
           </div>
-        </div>
+          <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 font-mono tabular-nums">
+            <span>待處理 {stats.pendingValuationsCount} 期</span>
+            <span className="text-slate-700 font-semibold">生效分包 {stats.activeSubcontractsCount} 份</span>
+          </div>
+        </button>
 
-        <div className="bg-white rounded-md shadow-xs border border-slate-200 overflow-hidden flex h-24">
-          <div className="w-24 bg-[#607D8B] text-white flex flex-col items-center justify-center p-2 shrink-0">
-            <Receipt className="w-7 h-7 mb-1" />
-            <span className="text-xs font-bold">油資</span>
+        <button
+          onClick={() => onNavigateNav('FINANCE')}
+          className="bg-white hover:border-emerald-300 rounded-xl shadow-2xs border border-slate-200 p-4 text-left transition-all cursor-pointer group"
+        >
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-xs font-semibold text-slate-500">銀行資金水位 & 應收付</span>
+            <Landmark className="w-4 h-4 text-emerald-600" />
           </div>
-          <div className="flex-1 p-3 flex flex-col justify-center text-xs space-y-1 bg-white">
-            <div className="flex justify-between items-center text-slate-600">
-              <span>未結算</span>
-              <span className="font-mono font-bold text-slate-800 text-xs">1</span>
-            </div>
-            <div className="flex justify-between items-center text-slate-600">
-              <span>未報銷</span>
-              <span className="font-mono font-bold text-slate-800 text-xs">0</span>
-            </div>
-            <div className="flex justify-between items-center text-slate-600">
-              <span>退件</span>
-              <span className="font-mono font-bold text-slate-800 text-xs">0</span>
-            </div>
+          <div className="text-xl font-bold font-mono tabular-nums text-emerald-700">
+            {fmtNtd(totalBankVisible)}
           </div>
-        </div>
+          <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 font-mono tabular-nums">
+            <span>應收 {fmtNtd(stats.openArAmount)}</span>
+            <span className="text-rose-700 font-semibold">待付 {fmtNtd(stats.pendingApAmount)}</span>
+          </div>
+        </button>
       </div>
 
+      {/* 3. 下半部：案場預算執行進度 vs 近期系統稽核動態 */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div className="bg-white rounded-md shadow-xs border border-slate-200 overflow-hidden">
-          <div className="bg-[#607D8B] text-white px-4 py-2.5 text-xs font-bold tracking-wide">
-            銷售達成率
+        <div className="bg-white rounded-xl shadow-2xs border border-slate-200 overflow-hidden flex flex-col">
+          <div className="px-5 py-3 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <LineChart className="w-4 h-4 text-indigo-600" />
+              <span className="text-xs font-bold text-slate-800">案場預算執行與實績成本追蹤 (含 GR/IR)</span>
+            </div>
+            <button
+              onClick={() => onNavigateNav('COMMAND_CENTER')}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 hover:text-indigo-900 whitespace-nowrap cursor-pointer"
+            >
+              <span>開啟戰情指揮分析</span>
+              <ArrowRight className="w-3 h-3" />
+            </button>
           </div>
-          <div className="p-8 flex flex-col sm:flex-row items-center justify-around gap-6 min-h-[260px]">
-            <div className="relative w-40 h-40 rounded-full border-12 border-slate-100 flex items-center justify-center">
-              <span className="text-2xl font-bold text-slate-700 font-mono">0%</span>
-            </div>
 
-            <div className="space-y-3 text-xs text-slate-600 font-mono">
-              <div className="flex items-center gap-6">
-                <span className="text-slate-400">目標值</span>
-                <span className="font-bold text-slate-800 text-sm">65,000</span>
+          <div className="p-4 space-y-3.5 flex-1">
+            {stats.projectProgressBars.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">
+                尚無進行中工程案場資料
               </div>
-              <div className="flex items-center gap-6">
-                <span className="text-slate-400">實際值</span>
-                <span className="font-bold text-slate-800 text-sm">0</span>
-              </div>
-            </div>
+            ) : (
+              stats.projectProgressBars.map(p => {
+                const isOver = p.budgetAmount > 0 && p.actualCost > p.budgetAmount;
+                return (
+                  <div key={p.id} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs gap-2">
+                      <div className="truncate font-semibold text-slate-800">
+                        <span className="font-mono text-[11px] text-slate-400 mr-1.5">{p.projectCode}</span>
+                        {p.name}
+                      </div>
+                      <div className="font-mono tabular-nums text-[11px] shrink-0">
+                        <span className={isOver ? 'text-rose-700 font-bold' : 'text-slate-700 font-semibold'}>
+                          {fmtNtd(p.actualCost)}
+                        </span>
+                        <span className="text-slate-400"> / {fmtNtd(p.budgetAmount)}</span>
+                        <span className={`ml-2 font-bold ${isOver ? 'text-rose-700' : 'text-indigo-700'}`}>
+                          ({p.executionPct.toFixed(1)}%)
+                        </span>
+                      </div>
+                    </div>
+                    <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${
+                          isOver ? 'bg-rose-600' : p.executionPct >= 85 ? 'bg-amber-500' : 'bg-indigo-600'
+                        }`}
+                        style={{ width: `${Math.min(100, Math.max(0, p.executionPct))}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })
+            )}
           </div>
         </div>
 
-        <div className="bg-white rounded-md shadow-xs border border-slate-200 overflow-hidden">
-          <div className="bg-[#607D8B] text-white px-4 py-2.5 text-xs font-bold tracking-wide">
-            商機漏斗
-          </div>
-          <div className="p-8 flex flex-col items-center justify-center min-h-[260px] text-slate-400 space-y-2">
-            <div className="w-16 h-20 border-2 border-slate-300 rounded bg-slate-50 flex items-center justify-center relative shadow-2xs">
-              <div className="space-y-1.5 w-10">
-                <div className="h-1 bg-slate-200 rounded" />
-                <div className="h-1 bg-slate-200 rounded" />
-                <div className="h-1 bg-slate-200 rounded" />
-              </div>
-              <Search className="w-8 h-8 text-slate-400 absolute -bottom-2 -right-2 bg-white rounded-full p-1 border border-slate-300 shadow-xs" />
+        <div className="bg-white rounded-xl shadow-2xs border border-slate-200 overflow-hidden flex flex-col">
+          <div className="px-5 py-3 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Clock className="w-4 h-4 text-slate-600" />
+              <span className="text-xs font-bold text-slate-800">近期單據異動與稽核軌跡</span>
             </div>
-            <span className="text-xs text-slate-400 font-normal pt-2">
-              查無符合資料
+            <span className="text-[11px] font-mono tabular-nums text-slate-400">
+              未兌付支票 {fmtNtd(stats.unclearedChecksAmount)}
             </span>
+          </div>
+
+          <div className="divide-y divide-slate-100 flex-1">
+            {stats.recentAuditItems.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">
+                尚無近期系統稽核紀錄
+              </div>
+            ) : (
+              stats.recentAuditItems.map(item => (
+                <div key={item.id} className="px-4 py-3 flex items-center justify-between gap-3 text-xs hover:bg-slate-50/70">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-bold whitespace-nowrap">
+                        {AUDIT_ACTION_LABELS[item.action] || item.action}
+                      </span>
+                      <span className="font-semibold text-slate-800 truncate">{item.targetTable}</span>
+                      <span className="text-slate-500 truncate">{item.targetId}</span>
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                      操作者：{item.userName}
+                    </div>
+                  </div>
+                  <div className="font-mono tabular-nums text-[11px] text-slate-400 shrink-0 whitespace-nowrap">
+                    {item.createdAt.slice(0, 16).replace('T', ' ')}
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </div>
       </div>

@@ -12,12 +12,14 @@ import {
 } from '../../utils/taiwanPostalCodes';
 import {
   getDbInstance,
+  isFactoryCleanMode,
   notifyListeners,
   parseJsonArraySafe,
   saveDatabaseSnapshot
 } from '../core/dbContext';
 import { ensureDatabaseIntegrity } from '../core/dbIntegrity';
 import { logAudit } from './auditRepository';
+import { getInboundItemEffectiveProjectId } from './inboundCostAndAutoHelper';
 import { getAllInboundReceipts } from './inboundRepository';
 import { getNextDocumentNumber } from './sequenceRepository';
 
@@ -27,35 +29,40 @@ export function getAllProjects(companyId?: string): Project[] {
   if (!dbInstance) return [];
   ensureDatabaseIntegrity(dbInstance);
 
-  try {
-    const check3310 = dbInstance.exec(`SELECT count(*) FROM projects WHERE name LIKE '%3310%' OR projectCode = 'PRJ-2026-004';`);
-    if (check3310.length && Number(check3310[0].values[0][0]) === 0) {
-      dbInstance.run(`
-        INSERT INTO projects (id, projectCode, name, ownerName, ownerTaxId, buildingType, workScope, contractAmount, budgetAmount, committedCost, actualCost, startDate, endDate, status, isLocked, companyId, isDeleted, version, createdAt, updatedAt)
-        VALUES ('PRJ-04', 'PRJ-2026-004', '3310新建工程', '大城建設開發股份有限公司', '88991234', '集合住宅大樓', '建築結構主體工程', 35000000, 30000000, 18000000, 6500000, '2026-03-01', '2027-05-31', 'ACTIVE', 0, 'COMP-01', 0, 1, '2026-03-01', '2026-03-01');
-      `);
-      dbInstance.run(`
-        INSERT INTO project_sites (id, projectId, siteName, address, contactPerson, contactPhone, permitNumber)
-        VALUES ('SITE-04', 'PRJ-04', '3310新建工程工區', '彰化縣大城鄉大城段3310號工地', '蕭主任', '0912-331-000', '115建字第3310號');
-      `);
-      saveDatabaseSnapshot();
-    }
+  if (!isFactoryCleanMode(dbInstance)) {
+    try {
+      const hasDemoComp = dbInstance.exec(`SELECT count(*) FROM companies WHERE id = 'COMP-01' AND isDeleted = 0;`);
+      if (hasDemoComp.length && Number(hasDemoComp[0].values[0][0]) > 0) {
+        const check3310 = dbInstance.exec(`SELECT count(*) FROM projects WHERE name LIKE '%3310%' OR projectCode = 'PRJ-2026-004';`);
+        if (check3310.length && Number(check3310[0].values[0][0]) === 0) {
+          dbInstance.run(`
+            INSERT INTO projects (id, projectCode, name, ownerName, ownerTaxId, buildingType, workScope, contractAmount, budgetAmount, committedCost, actualCost, startDate, endDate, status, isLocked, companyId, isDeleted, version, createdAt, updatedAt)
+            VALUES ('PRJ-04', 'PRJ-2026-004', '3310新建工程', '大城建設開發股份有限公司', '88991234', '集合住宅大樓', '建築結構主體工程', 35000000, 30000000, 18000000, 6500000, '2026-03-01', '2027-05-31', 'ACTIVE', 0, 'COMP-01', 0, 1, '2026-03-01', '2026-03-01');
+          `);
+          dbInstance.run(`
+            INSERT INTO project_sites (id, projectId, siteName, address, contactPerson, contactPhone, permitNumber)
+            VALUES ('SITE-04', 'PRJ-04', '3310新建工程工區', '彰化縣大城鄉大城段3310號工地', '蕭主任', '0912-331-000', '115建字第3310號');
+          `);
+          saveDatabaseSnapshot();
+        }
 
-    const checkInternal = dbInstance.exec(`SELECT count(*) FROM projects WHERE id = 'PRJ-INTERNAL';`);
-    if (checkInternal.length && Number(checkInternal[0].values[0][0]) === 0) {
-      dbInstance.run(`
-        INSERT INTO projects (id, projectCode, name, ownerName, ownerTaxId, buildingType, workScope, contractAmount, budgetAmount, committedCost, actualCost, startDate, endDate, status, isLocked, companyId, isDeleted, version, createdAt, updatedAt)
-        VALUES ('PRJ-INTERNAL', 'PRJ-INTERNAL', '廠內自用 (廠務/公共備料/機具車輛)', '內部廠區', '00000000', '廠務資產', '廠內車輛機具維護與廠務備料', 0, 0, 0, 0, '2026-01-01', '2030-12-31', 'ACTIVE', 0, 'COMP-01', 0, 1, '2026-01-01', '2026-01-01');
-      `);
-      saveDatabaseSnapshot();
-    }
+        const checkInternal = dbInstance.exec(`SELECT count(*) FROM projects WHERE id = 'PRJ-INTERNAL';`);
+        if (checkInternal.length && Number(checkInternal[0].values[0][0]) === 0) {
+          dbInstance.run(`
+            INSERT INTO projects (id, projectCode, name, ownerName, ownerTaxId, buildingType, workScope, contractAmount, budgetAmount, committedCost, actualCost, startDate, endDate, status, isLocked, companyId, isDeleted, version, createdAt, updatedAt)
+            VALUES ('PRJ-INTERNAL', 'PRJ-INTERNAL', '廠內自用 (廠務/公共備料/機具車輛)', '內部廠區', '00000000', '廠務資產', '廠內車輛機具維護與廠務備料', 0, 0, 0, 0, '2026-01-01', '2030-12-31', 'ACTIVE', 0, 'COMP-01', 0, 1, '2026-01-01', '2026-01-01');
+          `);
+          saveDatabaseSnapshot();
+        }
+      }
 
-    dbInstance.run(`
-      DELETE FROM projects 
-      WHERE name = '358' OR projectCode = '358' OR name LIKE '廠內貨車%' OR name LIKE 'PC-200%' OR name LIKE '總廠廠務%' OR name LIKE '廠內堆高機%' OR name LIKE '廠內公務%';
-    `);
-  } catch (err) {
-    // ignore
+      dbInstance.run(`
+        DELETE FROM projects 
+        WHERE name = '358' OR projectCode = '358' OR name LIKE '廠內貨車%' OR name LIKE 'PC-200%' OR name LIKE '總廠廠務%' OR name LIKE '廠內堆高機%' OR name LIKE '廠內公務%';
+      `);
+    } catch (err) {
+      // ignore
+    }
   }
 
   const sql = companyId
@@ -412,13 +419,44 @@ export function getProjectPartnerBillingSummary(
   let billedInboundAmount = 0;
   let pendingBillingAmount = 0;
   let pendingReceiptCount = 0;
+  let paidInboundAmount = 0;
+
+  // 查詢已結清之 AP 對帳單（避免多案場單據遺漏已付款統計）
+  const paidRecIdSet = new Set<string>();
+  try {
+    const recRes = dbInstance.exec(
+      `SELECT id FROM ap_reconciliations WHERE vendorId = ? AND status = 'PAID' AND isDeleted = 0;`,
+      [partnerId]
+    );
+    if (recRes.length && recRes[0].values.length) {
+      for (const row of recRes[0].values) {
+        paidRecIdSet.add(String(row[0]));
+      }
+    }
+  } catch (_) {}
 
   for (const r of validReceipts) {
-    totalInboundAmount += r.totalAmount;
+    const items = r.items || [];
+    let projectSelfAmt = 0;
+    if (items.length > 0) {
+      for (const it of items) {
+        if (it.billingOwnership === 'PARTNER_DIRECT') continue;
+        if (getInboundItemEffectiveProjectId(it, r.projectId) === projectId) {
+          projectSelfAmt += Number(it.lineTotal || 0);
+        }
+      }
+    } else if (r.projectId === projectId) {
+      projectSelfAmt = Number(r.totalAmount || 0);
+    }
+
+    totalInboundAmount += projectSelfAmt;
     if (r.billingStatus === 'BILLED') {
-      billedInboundAmount += r.totalAmount;
-    } else {
-      pendingBillingAmount += r.totalAmount;
+      billedInboundAmount += projectSelfAmt;
+      if (r.reconciliationId && paidRecIdSet.has(r.reconciliationId)) {
+        paidInboundAmount += projectSelfAmt;
+      }
+    } else if (projectSelfAmt > 0) {
+      pendingBillingAmount += projectSelfAmt;
       pendingReceiptCount++;
     }
   }
@@ -460,7 +498,7 @@ export function getProjectPartnerBillingSummary(
   } catch (_) {}
 
   const effectiveBilled = Math.max(billedInboundAmount, totalValuationAmount);
-  const effectivePaid = Math.max(paidValuationAmount, apPaidAmount);
+  const effectivePaid = Math.max(paidValuationAmount, apPaidAmount, paidInboundAmount);
   const unpaidBalance = Math.max(0, effectiveBilled - effectivePaid);
 
   let statusLabel: ProjectPartnerBillingSummary['statusLabel'] = 'NOT_DELIVERED';

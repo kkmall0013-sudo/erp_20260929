@@ -4,6 +4,7 @@
 import { InboundReceipt, Project, BusinessPartner } from '../../types/erp';
 import { InternalAsset } from '../../utils/internalAssetStore';
 import { exportCsvFile } from '../../utils/csvExport';
+import { computeReceiptBillingAmounts, getInboundItemEffectiveProjectId } from '../../db/sqlite';
 
 export type DateFilterMode = 'ALL' | 'THIS_MONTH' | 'LAST_MONTH' | 'LAST_30_DAYS' | 'CUSTOM';
 
@@ -18,6 +19,9 @@ export interface ReceiptProjectInfo {
   name: string;
   code: string;
   isInternalAsset: boolean;
+  isMultiProject?: boolean;
+  allProjectIds?: string[];
+  allProjectNames?: string[];
 }
 
 export interface VendorFilterOption {
@@ -39,6 +43,7 @@ export interface VendorHierarchyGroup {
   vendorTaxId: string;
   receipts: InboundReceipt[];
   subtotal: number;
+  partnerDirectTotal: number;
   tax: number;
   grandTotal: number;
   itemsCount: number;
@@ -50,6 +55,7 @@ export interface InboundStats {
   draftCount: number;
   postedCount: number;
   subtotal: number;
+  partnerDirectTotal: number;
   estimatedTax: number;
   grandTotal: number;
 }
@@ -94,29 +100,29 @@ export function computeInboundDateRange(
   return { start: '', end: '', label: '全部歷史進貨日' };
 }
 
-export function resolveReceiptProjectInfo(
-  r: InboundReceipt,
+export function resolveSingleProjectInfo(
+  projectId: string | undefined,
+  projectNameSnapshot: string | undefined,
+  snapCode: string | undefined,
   projects: Project[],
   internalAssets: InternalAsset[]
 ): ReceiptProjectInfo {
-  const snapCode = (r as any).projectCodeSnapshot;
-
-  if (r.projectId) {
-    const prj = projects.find(p => p.id === r.projectId || p.projectCode === r.projectId);
+  if (projectId) {
+    const prj = projects.find(p => p.id === projectId || p.projectCode === projectId);
     if (prj) {
       return { id: prj.id, name: prj.name, code: prj.projectCode, isInternalAsset: false };
     }
     const asset = internalAssets.find(
-      a => a.id === r.projectId || a.code === r.projectId || (a.aliases && a.aliases.includes(r.projectId))
+      a => a.id === projectId || a.code === projectId || (a.aliases && a.aliases.includes(projectId))
     );
     if (asset) {
       return { id: asset.id, name: asset.name, code: asset.code, isInternalAsset: true };
     }
   }
 
-  if (r.projectNameSnapshot || snapCode) {
+  if (projectNameSnapshot || snapCode) {
     const prjBySnap = projects.find(
-      p => p.name === r.projectNameSnapshot || (p.projectCode && p.projectCode === snapCode)
+      p => p.name === projectNameSnapshot || (p.projectCode && p.projectCode === snapCode)
     );
     if (prjBySnap) {
       return { id: prjBySnap.id, name: prjBySnap.name, code: prjBySnap.projectCode, isInternalAsset: false };
@@ -125,12 +131,12 @@ export function resolveReceiptProjectInfo(
 
   const assetByAlias = internalAssets.find(
     a =>
-      a.id === r.projectId ||
+      a.id === projectId ||
       a.code === snapCode ||
-      a.name === r.projectNameSnapshot ||
+      a.name === projectNameSnapshot ||
       (a.aliases &&
-        (a.aliases.includes(r.projectId || '') ||
-          a.aliases.includes(r.projectNameSnapshot || '') ||
+        (a.aliases.includes(projectId || '') ||
+          a.aliases.includes(projectNameSnapshot || '') ||
           a.aliases.includes(snapCode || '')))
   );
   if (assetByAlias) {
@@ -138,23 +144,82 @@ export function resolveReceiptProjectInfo(
   }
 
   if (
-    r.projectId === 'PRJ-INTERNAL' ||
-    (r.projectNameSnapshot || '').includes('廠內') ||
-    (r.projectNameSnapshot || '').includes('車輛')
+    projectId === 'PRJ-INTERNAL' ||
+    (projectNameSnapshot || '').includes('廠內') ||
+    (projectNameSnapshot || '').includes('車輛')
   ) {
     return {
-      id: r.projectId || 'PRJ-INTERNAL',
-      name: r.projectNameSnapshot || '廠內自用 / 廠務支出',
+      id: projectId || 'PRJ-INTERNAL',
+      name: projectNameSnapshot || '廠內自用 / 廠務支出',
       code: snapCode || 'INTERNAL',
       isInternalAsset: true,
     };
   }
 
   return {
-    id: r.projectId || 'UNKNOWN',
-    name: r.projectNameSnapshot || '未指定案場',
+    id: projectId || 'UNKNOWN',
+    name: projectNameSnapshot || '未指定案場',
     code: snapCode || '',
     isInternalAsset: false,
+  };
+}
+
+export function resolveReceiptAllProjectInfos(
+  r: InboundReceipt,
+  projects: Project[],
+  internalAssets: InternalAsset[]
+): ReceiptProjectInfo[] {
+  const items = r.items || [];
+  if (items.length === 0) {
+    return [
+      resolveSingleProjectInfo(r.projectId, r.projectNameSnapshot, r.projectCodeSnapshot, projects, internalAssets),
+    ];
+  }
+
+  const byId = new Map<string, ReceiptProjectInfo>();
+  for (const it of items) {
+    const effPid = getInboundItemEffectiveProjectId(it, r.projectId);
+    const effName = it.projectNameSnapshot || (effPid === r.projectId ? r.projectNameSnapshot : undefined);
+    const effCode = it.projectCodeSnapshot || (effPid === r.projectId ? r.projectCodeSnapshot : undefined);
+    const info = resolveSingleProjectInfo(effPid, effName, effCode, projects, internalAssets);
+    if (!byId.has(info.id)) {
+      byId.set(info.id, info);
+    }
+  }
+
+  if (byId.size === 0) {
+    return [
+      resolveSingleProjectInfo(r.projectId, r.projectNameSnapshot, r.projectCodeSnapshot, projects, internalAssets),
+    ];
+  }
+  return Array.from(byId.values());
+}
+
+export function resolveReceiptProjectInfo(
+  r: InboundReceipt,
+  projects: Project[],
+  internalAssets: InternalAsset[]
+): ReceiptProjectInfo {
+  const allInfos = resolveReceiptAllProjectInfos(r, projects, internalAssets);
+  if (allInfos.length === 1) {
+    const only = allInfos[0];
+    return {
+      ...only,
+      isMultiProject: false,
+      allProjectIds: [only.id],
+      allProjectNames: [only.name],
+    };
+  }
+
+  const primary = allInfos.find(p => !p.isInternalAsset && p.id !== 'PRJ-INTERNAL') || allInfos[0];
+  return {
+    id: primary.id,
+    name: `${primary.name} 等${allInfos.length}案場`,
+    code: primary.code,
+    isInternalAsset: primary.isInternalAsset,
+    isMultiProject: true,
+    allProjectIds: allInfos.map(p => p.id),
+    allProjectNames: allInfos.map(p => p.name),
   };
 }
 
@@ -189,7 +254,8 @@ export function computeActiveVendorsInRange(
 export function computeActiveProjectsInRange(
   receipts: InboundReceipt[],
   dateRange: DateRangeResult,
-  getProjectInfo: (r: InboundReceipt) => ReceiptProjectInfo
+  getProjectInfo: (r: InboundReceipt) => ReceiptProjectInfo,
+  getAllProjectInfos?: (r: InboundReceipt) => ReceiptProjectInfo[]
 ): ProjectFilterOption[] {
   const { start, end } = dateRange;
   const rangeReceipts = receipts.filter(r => {
@@ -201,17 +267,22 @@ export function computeActiveProjectsInRange(
 
   const projectMap = new Map<string, ProjectFilterOption>();
   rangeReceipts.forEach(r => {
-    const prjInfo = getProjectInfo(r);
-    const existing = projectMap.get(prjInfo.id);
-    if (existing) {
-      existing.count += 1;
-    } else {
-      projectMap.set(prjInfo.id, {
-        id: prjInfo.id,
-        name: prjInfo.name,
-        code: prjInfo.code,
-        count: 1,
-      });
+    const infos = getAllProjectInfos ? getAllProjectInfos(r) : [getProjectInfo(r)];
+    const seenIds = new Set<string>();
+    for (const prjInfo of infos) {
+      if (seenIds.has(prjInfo.id)) continue;
+      seenIds.add(prjInfo.id);
+      const existing = projectMap.get(prjInfo.id);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        projectMap.set(prjInfo.id, {
+          id: prjInfo.id,
+          name: prjInfo.name,
+          code: prjInfo.code,
+          count: 1,
+        });
+      }
     }
   });
 
@@ -238,7 +309,10 @@ export function filterInboundReceipts(params: {
 
     if (selectedProjectId !== 'ALL') {
       const prjInfo = getProjectInfo(r);
-      if (r.projectId !== selectedProjectId && prjInfo.id !== selectedProjectId) return false;
+      const matchesHeader = r.projectId === selectedProjectId || prjInfo.id === selectedProjectId;
+      const matchesAllList = Boolean(prjInfo.allProjectIds?.includes(selectedProjectId));
+      const matchesItem = (r.items || []).some(it => getInboundItemEffectiveProjectId(it, r.projectId) === selectedProjectId);
+      if (!matchesHeader && !matchesAllList && !matchesItem) return false;
     }
 
     if (selectedVendorId !== 'ALL' && r.vendorId !== selectedVendorId) return false;
@@ -254,12 +328,16 @@ export function filterInboundReceipts(params: {
       const matchProject =
         (r.projectNameSnapshot || '').toLowerCase().includes(kw) ||
         prjInfo.name.toLowerCase().includes(kw) ||
-        prjInfo.code.toLowerCase().includes(kw);
+        prjInfo.code.toLowerCase().includes(kw) ||
+        (prjInfo.allProjectNames || []).some(n => n.toLowerCase().includes(kw));
       const matchItem = (r.items || []).some(
         it =>
           (it.itemName || '').toLowerCase().includes(kw) ||
           (it.spec || '').toLowerCase().includes(kw) ||
-          (it.notes || '').toLowerCase().includes(kw)
+          (it.notes || '').toLowerCase().includes(kw) ||
+          (it.projectNameSnapshot || '').toLowerCase().includes(kw) ||
+          (it.projectCodeSnapshot || '').toLowerCase().includes(kw) ||
+          (it.directPayPartnerNameSnapshot || '').toLowerCase().includes(kw)
       );
       return matchNo || matchDn || matchOrder || matchVendor || matchProject || matchItem;
     }
@@ -281,16 +359,17 @@ export function groupReceiptsByVendor(
 
     const existing = groupMap.get(vId);
     const itemsInReceipt = (r.items || []).length;
-    const receiptTotal = Number(r.totalAmount) || 0;
+    const { selfPayableAmount, partnerDirectAmount } = computeReceiptBillingAmounts(r);
 
     if (existing) {
       existing.receipts.push(r);
-      existing.subtotal += receiptTotal;
+      existing.subtotal += selfPayableAmount;
+      existing.partnerDirectTotal += partnerDirectAmount;
       existing.tax = Math.round(existing.subtotal * 0.05);
       existing.grandTotal = existing.subtotal + existing.tax;
       existing.itemsCount += itemsInReceipt;
     } else {
-      const subtotal = receiptTotal;
+      const subtotal = selfPayableAmount;
       const tax = Math.round(subtotal * 0.05);
       groupMap.set(vId, {
         vendorId: vId,
@@ -298,6 +377,7 @@ export function groupReceiptsByVendor(
         vendorTaxId: vTax,
         receipts: [r],
         subtotal,
+        partnerDirectTotal: partnerDirectAmount,
         tax,
         grandTotal: subtotal + tax,
         itemsCount: itemsInReceipt,
@@ -314,7 +394,15 @@ export function computeInboundStats(filteredReceipts: InboundReceipt[]): Inbound
   const todayCount = filteredReceipts.filter(r => r.receivedDate === todayStr).length;
   const draftCount = filteredReceipts.filter(r => r.status === 'DRAFT').length;
   const postedCount = filteredReceipts.filter(r => r.status === 'POSTED').length;
-  const subtotal = filteredReceipts.reduce((acc, r) => acc + (Number(r.totalAmount) || 0), 0);
+
+  let subtotal = 0;
+  let partnerDirectTotal = 0;
+  for (const r of filteredReceipts) {
+    const billing = computeReceiptBillingAmounts(r);
+    subtotal += billing.selfPayableAmount;
+    partnerDirectTotal += billing.partnerDirectAmount;
+  }
+
   const estimatedTax = Math.round(subtotal * 0.05);
   const grandTotal = subtotal + estimatedTax;
 
@@ -324,6 +412,7 @@ export function computeInboundStats(filteredReceipts: InboundReceipt[]): Inbound
     draftCount,
     postedCount,
     subtotal,
+    partnerDirectTotal,
     estimatedTax,
     grandTotal,
   };
@@ -346,6 +435,8 @@ export function exportInboundReceiptsCsv(
     '數量',
     '單價',
     '金額',
+    '款項歸屬',
+    '直付協力廠商',
     '送貨單號',
     '備註',
   ];
@@ -354,8 +445,6 @@ export function exportInboundReceiptsCsv(
   const rows: (string | number)[][] = [];
 
   filteredReceipts.forEach(r => {
-    const prj = projects.find(p => p.id === r.projectId);
-    const code = prj?.projectCode || '';
     const receiptItems =
       r.items && r.items.length > 0
         ? r.items
@@ -374,14 +463,20 @@ export function exportInboundReceiptsCsv(
           ];
 
     receiptItems.forEach(it => {
+      const effPid = getInboundItemEffectiveProjectId(it, r.projectId);
+      const prj = projects.find(p => p.id === effPid);
+      const siteName = it.projectNameSnapshot || prj?.name || r.projectNameSnapshot || '';
+      const code = it.projectCodeSnapshot || prj?.projectCode || r.projectCodeSnapshot || '';
       const qty = Number(it.quantity) || 0;
       const price = Number(it.unitPrice) || 0;
       const total = Number(it.lineTotal) || qty * price;
+      const isDirect = it.billingOwnership === 'PARTNER_DIRECT';
+
       rows.push([
         seq++,
         r.receivedDate,
         r.vendorNameSnapshot || '',
-        r.projectNameSnapshot || '',
+        siteName,
         code,
         it.itemName || '',
         it.spec || '',
@@ -389,6 +484,8 @@ export function exportInboundReceiptsCsv(
         qty,
         price,
         total,
+        isDirect ? '協力直付' : '我方應付',
+        isDirect ? (it.directPayPartnerNameSnapshot || '') : '',
         r.deliveryNoteNumber || '',
         it.notes || r.notes || '',
       ]);

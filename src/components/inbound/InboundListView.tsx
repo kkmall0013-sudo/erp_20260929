@@ -15,11 +15,14 @@ import {
   FileSpreadsheet,
   Scissors,
 } from 'lucide-react';
-import { InboundReceipt } from '../../types/erp';
+import { Company, InboundReceipt } from '../../types/erp';
 import { ReceiptProjectInfo } from './inboundWorkspaceUtils';
+import { DeliveryNoteBadge } from './DeliveryNoteBadge';
+import { computeReceiptBillingAmounts } from '../../db/sqlite';
 
 export interface InboundListViewProps {
   filteredReceipts: InboundReceipt[];
+  companies?: Company[];
   expandedRowIds: Set<string>;
   canWrite: boolean;
   canApprove: boolean;
@@ -37,6 +40,7 @@ export interface InboundListViewProps {
 
 export const InboundListView: React.FC<InboundListViewProps> = ({
   filteredReceipts,
+  companies = [],
   expandedRowIds,
   canWrite,
   canApprove,
@@ -138,17 +142,30 @@ export const InboundListView: React.FC<InboundListViewProps> = ({
                               拆自 {r.parentReceiptNumber}
                             </span>
                           )}
-                          {r.splitGroupTag && (
-                            <span className="px-1 py-0.2 rounded text-[10px] bg-purple-50 text-purple-700 border border-purple-200 font-sans font-semibold">
-                              {r.splitGroupTag}
-                            </span>
-                          )}
+                          {(() => {
+                            const rComp = r.companyId && r.companyId !== 'UNASSIGNED'
+                              ? companies.find(c => c.id === r.companyId)
+                              : undefined;
+                            if (rComp) {
+                              return (
+                                <span className="px-1.5 py-0.2 rounded text-[10px] bg-indigo-50 text-indigo-700 border border-indigo-200 font-sans font-semibold">
+                                  {rComp.shortName || rComp.name}
+                                </span>
+                              );
+                            }
+                            if (!r.companyId || r.companyId === 'UNASSIGNED') {
+                              return (
+                                <span className="px-1.5 py-0.2 rounded text-[10px] bg-amber-50 text-amber-700 border border-amber-200 font-sans font-medium">
+                                  待定開票公司
+                                </span>
+                              );
+                            }
+                            return null;
+                          })()}
                         </div>
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
-                        <span className="font-mono bg-slate-100 text-slate-800 px-1.5 py-0.5 rounded border border-slate-200">
-                          {r.deliveryNoteNumber}
-                        </span>
+                        <DeliveryNoteBadge deliveryNoteNumber={r.deliveryNoteNumber} compact />
                       </td>
                       <td className="py-3 px-3 font-mono text-slate-600 whitespace-nowrap">
                         {r.receivedDate}
@@ -163,12 +180,22 @@ export const InboundListView: React.FC<InboundListViewProps> = ({
                         {(() => {
                           const prjInfo = getReceiptProjectInfo(r);
                           return (
-                            <span
-                              className="text-indigo-700 font-semibold truncate max-w-[140px] inline-block"
-                              title={prjInfo.name}
-                            >
-                              {prjInfo.name}
-                            </span>
+                            <div className="flex items-center gap-1">
+                              <span
+                                className="text-indigo-700 font-semibold truncate max-w-[140px] inline-block"
+                                title={prjInfo.allProjectNames ? prjInfo.allProjectNames.join('、') : prjInfo.name}
+                              >
+                                {prjInfo.name}
+                              </span>
+                              {prjInfo.isMultiProject && (
+                                <span
+                                  className="px-1 py-0.2 rounded text-[10px] bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold"
+                                  title={prjInfo.allProjectNames?.join(' / ')}
+                                >
+                                  跨案場
+                                </span>
+                              )}
+                            </div>
                           );
                         })()}
                       </td>
@@ -203,7 +230,20 @@ export const InboundListView: React.FC<InboundListViewProps> = ({
                       </td>
                       {/* 未稅金額 */}
                       <td className="py-3 px-3 text-right font-mono font-bold text-indigo-700 tabular-nums whitespace-nowrap">
-                        ${r.totalAmount.toLocaleString()}
+                        {(() => {
+                          const billing = computeReceiptBillingAmounts(r);
+                          if (billing.partnerDirectAmount > 0) {
+                            return (
+                              <div>
+                                <div>${billing.selfPayableAmount.toLocaleString()}</div>
+                                <div className="text-[10px] font-sans font-semibold text-amber-700">
+                                  含直付備查 ${billing.partnerDirectAmount.toLocaleString()}
+                                </div>
+                              </div>
+                            );
+                          }
+                          return <span>${r.totalAmount.toLocaleString()}</span>;
+                        })()}
                       </td>
                       {/* 現場點收狀態 */}
                       <td className="py-3 px-3 text-center whitespace-nowrap">
@@ -331,27 +371,40 @@ export const InboundListView: React.FC<InboundListViewProps> = ({
                               全部物料清單 ({itemsCount} 項)：
                             </div>
                             <div className="divide-y divide-slate-100 text-xs">
-                              {(r.items || []).map((it, idx) => (
-                                <div
-                                  key={it.id || idx}
-                                  className="py-1.5 flex items-center justify-between text-slate-700"
-                                >
-                                  <div className="flex items-center gap-3">
-                                    <span className="font-mono text-slate-400">#{idx + 1}</span>
-                                    <span className="font-bold text-slate-900">{it.itemName}</span>
-                                    <span className="text-slate-500 font-mono">{it.spec || '—'}</span>
+                              {(r.items || []).map((it, idx) => {
+                                const isDirect = it.billingOwnership === 'PARTNER_DIRECT';
+                                return (
+                                  <div
+                                    key={it.id || idx}
+                                    className="py-1.5 flex items-center justify-between text-slate-700 gap-3"
+                                  >
+                                    <div className="flex items-center gap-2.5 flex-wrap">
+                                      <span className="font-mono text-slate-400">#{idx + 1}</span>
+                                      {it.projectNameSnapshot && (
+                                        <span className="px-1.5 py-0.2 rounded text-[10px] bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold">
+                                          {it.projectNameSnapshot}
+                                        </span>
+                                      )}
+                                      <span className="font-bold text-slate-900">{it.itemName}</span>
+                                      <span className="text-slate-500 font-mono">{it.spec || '—'}</span>
+                                      {isDirect && (
+                                        <span className="px-1.5 py-0.2 rounded text-[10px] bg-amber-100 text-amber-900 border border-amber-300 font-bold">
+                                          🤝 協力直付{it.directPayPartnerNameSnapshot ? `：${it.directPayPartnerNameSnapshot}` : ' (不入我帳)'}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center gap-4 font-mono shrink-0">
+                                      <span>
+                                        {Number(it.quantity)} {it.unit}
+                                      </span>
+                                      <span className="text-slate-500">@ ${Number(it.unitPrice).toLocaleString()}</span>
+                                      <span className={`font-bold ${isDirect ? 'text-amber-700 line-through' : 'text-indigo-700'}`}>
+                                        ${Number(it.lineTotal).toLocaleString()}
+                                      </span>
+                                    </div>
                                   </div>
-                                  <div className="flex items-center gap-4 font-mono">
-                                    <span>
-                                      {Number(it.quantity)} {it.unit}
-                                    </span>
-                                    <span className="text-slate-500">@ ${Number(it.unitPrice).toLocaleString()}</span>
-                                    <span className="font-bold text-indigo-700">
-                                      ${Number(it.lineTotal).toLocaleString()}
-                                    </span>
-                                  </div>
-                                </div>
-                              ))}
+                                );
+                              })}
                             </div>
                           </div>
                         </td>

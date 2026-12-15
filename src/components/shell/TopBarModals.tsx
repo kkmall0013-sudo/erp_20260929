@@ -13,6 +13,7 @@ import {
   KeyRound,
   RotateCcw,
   ShieldCheck,
+  Trash2,
   Upload,
   X
 } from 'lucide-react';
@@ -29,6 +30,7 @@ interface TopDbQuickMenuProps {
   onQuickBackupSql: () => void;
   onOpenDatabaseCenter?: () => void;
   onResetDatabase: () => void;
+  onCleanFactoryReset?: () => void;
 }
 
 export const TopDbQuickMenu: React.FC<TopDbQuickMenuProps> = ({
@@ -39,7 +41,8 @@ export const TopDbQuickMenu: React.FC<TopDbQuickMenuProps> = ({
   onQuickBackupSqlite,
   onQuickBackupSql,
   onOpenDatabaseCenter,
-  onResetDatabase
+  onResetDatabase,
+  onCleanFactoryReset
 }) => {
   return (
     <div className="relative">
@@ -136,17 +139,37 @@ export const TopDbQuickMenu: React.FC<TopDbQuickMenuProps> = ({
             </button>
           )}
 
+          {onCleanFactoryReset && (
+            <button
+              onClick={() => {
+                onCleanFactoryReset();
+                onClose();
+              }}
+              className="w-full px-2.5 py-1.5 rounded-lg hover:bg-rose-950/60 text-left text-rose-200 flex items-start gap-2.5 transition-colors cursor-pointer border-t border-slate-800/80 pt-1.5"
+            >
+              <Trash2 className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-semibold text-rose-100">清空業務資料 · 恢復乾淨原廠</div>
+                <div className="text-[10px] text-rose-300/80">
+                  刪除全部使用者/測試資料，保留程式設計師設定
+                </div>
+              </div>
+            </button>
+          )}
+
           <button
             onClick={() => {
               onResetDatabase();
               onClose();
             }}
-            className="w-full px-2.5 py-1.5 rounded-lg hover:bg-rose-950/40 text-left text-rose-300 flex items-start gap-2.5 transition-colors cursor-pointer border-t border-slate-800/80 pt-1.5"
+            className={`w-full px-2.5 py-1.5 rounded-lg hover:bg-amber-950/40 text-left text-amber-200 flex items-start gap-2.5 transition-colors cursor-pointer ${
+              onCleanFactoryReset ? '' : 'border-t border-slate-800/80 pt-1.5'
+            }`}
           >
-            <RotateCcw className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            <RotateCcw className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
             <div>
-              <div className="font-semibold text-rose-200">重設出廠預設種子</div>
-              <div className="text-[10px] text-rose-300/70">重灌初始業務範例種子</div>
+              <div className="font-semibold text-amber-100">重設出廠預設種子</div>
+              <div className="text-[10px] text-amber-300/70">重灌初始業務範例種子 (測試用)</div>
             </div>
           </button>
         </div>

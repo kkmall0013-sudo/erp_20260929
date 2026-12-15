@@ -254,3 +254,121 @@ export interface RegulatorySchedule {
   appliedAt?: string;
   notes?: string;
 }
+
+// Phase 10 營運戰情指揮中心 & 即時營運儀表板資料型別
+export interface CashRadarBucket {
+  key: '0_15' | '16_30' | '31_60' | '61_90' | 'OVERDUE';
+  label: string;
+  arInflow: number;
+  apOutflow: number;
+  checkOutflow: number;
+  netDelta: number;
+  projectedEndBalance: number;
+}
+
+export interface ProjectProfitHealthRow {
+  projectId: string;
+  projectCode: string;
+  projectName: string;
+  companyId: string;
+  status: string;
+  contractAmount: number;
+  budgetAmount: number;
+  committedCost: number;
+  actualCost: number;
+  grIrUnbilledCost: number;
+  subcontractCommitted: number;
+  subcontractValuated: number;
+  subcontractRetentionHeld: number;
+  arBilledTotal: number;
+  arCollectedTotal: number;
+  pendingCoAmount: number;
+  estimatedMarginPct: number | null; // null when contractAmount <= 0 (顯示 0.00% 防除零)
+  costExecutionPct: number;
+  isOverBudget: boolean;
+}
+
+export interface AgingBucketSummary {
+  bucketKey: 'CURRENT' | 'D1_30' | 'D31_60' | 'D61_90' | 'D90_PLUS';
+  label: string;
+  arAmount: number;
+  arCount: number;
+  apAmount: number;
+  apCount: number;
+}
+
+export interface BottleneckAlertItem {
+  id: string;
+  severity: 'HIGH' | 'MEDIUM' | 'INFO';
+  category: string;
+  title: string;
+  detail: string;
+  amount: number;
+  stalledDays?: number;
+  targetNav: 'VALUATIONS' | 'FINANCE' | 'INBOUND' | 'PROJECTS' | 'PARTNERS';
+  companyId?: string;
+}
+
+export interface CommandCenterSnapshot {
+  generatedAt: string;
+  companyScope: string;
+  viewMode: 'MANAGEMENT' | 'TAX';
+  includesBossPrivate: boolean;
+  bankLiquidityTotal: number;
+  bossPrivateTotal: number;
+  softIsolatedAdvancesTotal: number;
+  netUsableLiquidity: number;
+  suspensePoolTotal: number;
+  arOpenTotal: number;
+  apOpenTotal: number;
+  unclearedPayableChecks: number;
+  unclearedReceivableChecks: number;
+  grIrUnbilledTotal: number;
+  pendingCoTotal: number;
+  retentionHeldTotal: number;
+  projectedNetCash90d: number;
+  totalContractAmount: number;
+  totalBudgetAmount: number;
+  totalRecognizedCost: number;
+  weightedMarginPct: number;
+  radarBuckets: CashRadarBucket[];
+  projectHealthRows: ProjectProfitHealthRow[];
+  agingBuckets: AgingBucketSummary[];
+  bottlenecks: BottleneckAlertItem[];
+}
+
+export interface DashboardSummaryStats {
+  activeProjectsCount: number;
+  totalProjectsCount: number;
+  totalContractAmount: number;
+  totalBudgetAmount: number;
+  totalActualCost: number;
+  pendingInboundCount: number;
+  pendingInboundAmount: number;
+  pendingValuationsCount: number;
+  pendingValuationsAmount: number;
+  pendingApCount: number;
+  pendingApAmount: number;
+  openArCount: number;
+  openArAmount: number;
+  realBankBalance: number;
+  bossPrivateBalance: number;
+  unclearedChecksAmount: number;
+  activeSubcontractsCount: number;
+  projectProgressBars: {
+    id: string;
+    projectCode: string;
+    name: string;
+    budgetAmount: number;
+    actualCost: number;
+    executionPct: number;
+  }[];
+  recentAuditItems: {
+    id: string;
+    userName: string;
+    action: string;
+    targetTable: string;
+    targetId: string;
+    createdAt: string;
+  }[];
+}

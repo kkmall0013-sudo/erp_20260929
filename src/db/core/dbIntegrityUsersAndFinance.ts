@@ -1,10 +1,12 @@
 import type { Database } from 'sql.js';
 import type { ModuleKey } from '../../types/erp';
+import { isFactoryCleanMode } from './dbContext';
 import { SYSTEM_MODULES, seedUserPermissionData } from './dbConstants';
 import { ensureArTablesAndColumns } from './schemaOperations';
 
 // 資料庫完整性修復器 (Part 2: 使用者群組權限、財務會計核心表與預設測試帳號)
 export function ensureUsersAndFinanceIntegrity(db: Database): void {
+  const cleanMode = isFactoryCleanMode(db);
   // 自動為既有帳號將 groupId 移轉填補至 groupIds 陣列
   try {
     const uRes = db.exec(`SELECT id, groupId, groupIds FROM users;`);
@@ -38,9 +40,11 @@ export function ensureUsersAndFinanceIntegrity(db: Database): void {
     const superCheck = db.exec(`SELECT count(*) FROM users WHERE role = 'SUPERADMIN';`);
     const superCount = Number(superCheck[0]?.values[0]?.[0] || 0);
     if (superCount === 0) {
+      const defAllowed = cleanMode ? '[]' : '["COMP-01","COMP-02"]';
+      const defComp = cleanMode ? '' : 'COMP-01';
       db.run(`
         INSERT OR REPLACE INTO users (id, username, fullName, email, role, canManageUsers, canManageSystemConfigs, canManageAdmins, canManageAllCompanies, groupId, groupIds, status, title, allowedCompanies, defaultCompanyId, passwordHash, isPasswordReset, createdAt, updatedAt)
-        VALUES ('USR-001', 'superadmin', '黃副總經理', 'huang.gm@mega-build.com.tw', 'SUPERADMIN', 1, 1, 1, 1, NULL, '[]', 'ACTIVE', '系統架構師兼營運長 (SUPERADMIN)', '["COMP-01","COMP-02"]', 'COMP-01', 'admin888', 0, '2026-01-01', '2026-01-01');
+        VALUES ('USR-001', 'superadmin', '黃副總經理', 'huang.gm@mega-build.com.tw', 'SUPERADMIN', 1, 1, 1, 1, NULL, '[]', 'ACTIVE', '系統架構師兼營運長 (SUPERADMIN)', '${defAllowed}', '${defComp}', 'admin888', 0, '2026-01-01', '2026-01-01');
       `);
     }
   } catch (e) {
@@ -52,9 +56,11 @@ export function ensureUsersAndFinanceIntegrity(db: Database): void {
     const bossCheck = db.exec(`SELECT count(*) FROM users WHERE role = 'BOSS' OR id = 'USR-BOSS';`);
     const bossCount = Number(bossCheck[0]?.values[0]?.[0] || 0);
     if (bossCount === 0) {
+      const defAllowed = cleanMode ? '[]' : '["COMP-01","COMP-02"]';
+      const defComp = cleanMode ? '' : 'COMP-01';
       db.run(`
         INSERT OR REPLACE INTO users (id, username, fullName, email, role, canManageUsers, canManageSystemConfigs, canManageAdmins, canManageAllCompanies, groupId, groupIds, companyGroupAssignments, status, title, allowedCompanies, defaultCompanyId, passwordHash, isPasswordReset, createdAt, updatedAt)
-        VALUES ('USR-BOSS', 'boss', '林大巨 董事長', 'lin.boss@mega-build.com.tw', 'BOSS', 1, 1, 1, 1, NULL, '[]', '[]', 'ACTIVE', '集團創辦人暨董事長 (企業最高統裁)', '["COMP-01","COMP-02"]', 'COMP-01', '888888', 0, '2026-01-01', '2026-01-01');
+        VALUES ('USR-BOSS', 'boss', '林大巨 董事長', 'lin.boss@mega-build.com.tw', 'BOSS', 1, 1, 1, 1, NULL, '[]', '[]', 'ACTIVE', '集團創辦人暨董事長 (企業最高統裁)', '${defAllowed}', '${defComp}', '888888', 0, '2026-01-01', '2026-01-01');
       `);
     } else {
       db.run(`UPDATE users SET canManageUsers = 1, canManageSystemConfigs = 1, canManageAdmins = 1, canManageAllCompanies = 1 WHERE role = 'BOSS';`);
@@ -74,7 +80,7 @@ export function ensureUsersAndFinanceIntegrity(db: Database): void {
       for (const targetUid of ['USR-001', 'USR-BOSS', 'USR-002']) {
         const uRes = db.exec(`SELECT allowedCompanies FROM users WHERE id = '${targetUid}';`);
         if (uRes.length && uRes[0].values.length) {
-          const comps: string[] = uRes[0].values[0][0] ? JSON.parse(String(uRes[0].values[0][0])) : ['COMP-01'];
+          const comps: string[] = uRes[0].values[0][0] ? JSON.parse(String(uRes[0].values[0][0])) : [];
           let changed = false;
           for (const cId of activeCompIds) {
             if (!comps.includes(cId)) {
@@ -87,44 +93,56 @@ export function ensureUsersAndFinanceIntegrity(db: Database): void {
           }
         }
       }
+      const preferredDefault =
+        activeCompIds.find(id => id.startsWith('COMP-')) || activeCompIds[0] || '';
+      if (preferredDefault) {
+        db.run(`
+          UPDATE users
+          SET defaultCompanyId = '${preferredDefault}'
+          WHERE id IN ('USR-001', 'USR-BOSS', 'USR-002')
+            AND (defaultCompanyId IS NULL OR defaultCompanyId = '');
+        `);
+      }
     }
   } catch (e) {
     console.error('Integrity sync for admin company access failed', e);
   }
 
-  // 升級檢測：確保跨法人業務授權示範專員 USR-007 (趙專員 - 大巨財務 / 宏達採購) 存在
-  try {
-    const zhaoCheck = db.exec(`SELECT count(*) FROM users WHERE id = 'USR-007';`);
-    if (!zhaoCheck.length || Number(zhaoCheck[0].values[0][0]) === 0) {
-      db.run(`
-        INSERT INTO users (id, username, fullName, email, role, canManageUsers, canManageSystemConfigs, canManageAdmins, groupId, groupIds, companyGroupAssignments, status, title, allowedCompanies, defaultCompanyId, passwordHash, isPasswordReset, createdAt, updatedAt)
-        VALUES ('USR-007', 'matrix_zhao', '趙專員', 'zhao.matrix@mega-build.com.tw', 'USER', 0, 0, 0, 'GRP-ACC', '["GRP-ACC","GRP-PROC"]', '[{"companyId":"COMP-01","groupIds":["GRP-ACC"]},{"companyId":"COMP-02","groupIds":["GRP-PROC"]}]', 'ACTIVE', '跨法人調度專員 (大巨財務 / 宏達採購)', '["COMP-01","COMP-02"]', 'COMP-01', '888888', 0, '2026-01-01', '2026-01-01');
-      `);
+  if (!cleanMode) {
+    // 升級檢測：確保跨法人業務授權示範專員 USR-007 (趙專員 - 大巨財務 / 宏達採購) 存在
+    try {
+      const zhaoCheck = db.exec(`SELECT count(*) FROM users WHERE id = 'USR-007';`);
+      if (!zhaoCheck.length || Number(zhaoCheck[0].values[0][0]) === 0) {
+        db.run(`
+          INSERT INTO users (id, username, fullName, email, role, canManageUsers, canManageSystemConfigs, canManageAdmins, groupId, groupIds, companyGroupAssignments, status, title, allowedCompanies, defaultCompanyId, passwordHash, isPasswordReset, createdAt, updatedAt)
+          VALUES ('USR-007', 'matrix_zhao', '趙專員', 'zhao.matrix@mega-build.com.tw', 'USER', 0, 0, 0, 'GRP-ACC', '["GRP-ACC","GRP-PROC"]', '[{"companyId":"COMP-01","groupIds":["GRP-ACC"]},{"companyId":"COMP-02","groupIds":["GRP-PROC"]}]', 'ACTIVE', '跨法人調度專員 (大巨財務 / 宏達採購)', '["COMP-01","COMP-02"]', 'COMP-01', '888888', 0, '2026-01-01', '2026-01-01');
+        `);
+      }
+    } catch (e) {
+      console.error('USR-007 integrity check failed', e);
     }
-  } catch (e) {
-    console.error('USR-007 integrity check failed', e);
-  }
 
-  // 自動清理舊版含英文代號之日誌，並將既有種子審計日誌升級為高可讀性純中文差異格式
-  try {
-    db.run(`
-      DELETE FROM audit_logs 
-      WHERE action IN ('LOGIN','CREATE','UPDATE','DELETE','POST','VOID','PASSWORD_RESET','SELF_PASSWORD_CHANGE','STAGE_PENDING_DELETE','STAGE_ARCHIVE','RESTORE_USER','SUPERADMIN_RESTORE','PERMANENT_PURGE','AUTO_ARCHIVE','TRANSFER_SUPERADMIN')
-         OR targetTable IN ('users','companies','user_groups','purchase_orders','valuations');
-    `);
-    db.run(`
-      INSERT OR REPLACE INTO audit_logs (id, userId, userName, action, targetTable, targetId, beforeJson, afterJson, ipAddress, createdAt)
-      VALUES
-        ('LOG-01', '最高管理者', '黃副總經理', '登入系統', '同仁帳號', '黃副總經理', NULL, '{"權限身分":"最高管理者","登入設備":"工務處電腦"}', '公司內網', '2026-03-31 08:30:15'),
-        ('LOG-02', '系統管理員', '陳資訊主任', '登入系統', '同仁帳號', '陳資訊主任', NULL, '{"權限身分":"系統管理員","登入設備":"資訊處電腦"}', '公司內網', '2026-03-31 09:05:22'),
-        ('LOG-03', '系統管理員', '陳資訊主任', '新增資料', '同仁帳號', '王採購專員', NULL, '{"同仁姓名":"王採購專員","權限角色":"一般同仁","所屬業務群組":"採購發包組"}', '公司內網', '2026-03-31 09:30:00'),
-        ('LOG-04', '一般同仁', '林工務主任', '登入系統', '同仁帳號', '林工務主任', NULL, '{"權限身分":"一般同仁","登入設備":"南港工地現場平板"}', '工地內網', '2026-03-31 10:12:00'),
-        ('LOG-05', '最高管理者', '黃副總經理', '單據過帳', '採購單', '南港案預拌混凝土採購單', '{"單據狀態":"已核准"}', '{"單據狀態":"已過帳"}', '公司內網', '2026-03-31 10:15:00'),
-        ('LOG-06', '一般同仁', '張會計長', '登入系統', '同仁帳號', '張會計長', NULL, '{"權限身分":"一般同仁","登入設備":"財務室電腦"}', '公司內網', '2026-03-31 11:20:00'),
-        ('LOG-07', '一般同仁', '張會計長', '單據過帳', '估驗計價單', '連續壁工程第一期估驗單', '{"單據狀態":"已送審"}', '{"單據狀態":"已過帳"}', '公司內網', '2026-03-31 14:40:00'),
-        ('LOG-08', '最高管理者', '黃副總經理', '修改資料', '同仁帳號', '陳資訊主任', '{"帳號管理專人特許":"關閉"}', '{"帳號管理專人特許":"開啟"}', '公司內網', '2026-03-31 15:10:00');
-    `);
-  } catch (e) {}
+    // 自動清理舊版含英文代號之日誌，並將既有種子審計日誌升級為高可讀性純中文差異格式
+    try {
+      db.run(`
+        DELETE FROM audit_logs 
+        WHERE action IN ('LOGIN','CREATE','UPDATE','DELETE','POST','VOID','PASSWORD_RESET','SELF_PASSWORD_CHANGE','STAGE_PENDING_DELETE','STAGE_ARCHIVE','RESTORE_USER','SUPERADMIN_RESTORE','PERMANENT_PURGE','AUTO_ARCHIVE','TRANSFER_SUPERADMIN')
+           OR targetTable IN ('users','companies','user_groups','purchase_orders','valuations');
+      `);
+      db.run(`
+        INSERT OR REPLACE INTO audit_logs (id, userId, userName, action, targetTable, targetId, beforeJson, afterJson, ipAddress, createdAt)
+        VALUES
+          ('LOG-01', '最高管理者', '黃副總經理', '登入系統', '同仁帳號', '黃副總經理', NULL, '{"權限身分":"最高管理者","登入設備":"工務處電腦"}', '公司內網', '2026-03-31 08:30:15'),
+          ('LOG-02', '系統管理員', '陳資訊主任', '登入系統', '同仁帳號', '陳資訊主任', NULL, '{"權限身分":"系統管理員","登入設備":"資訊處電腦"}', '公司內網', '2026-03-31 09:05:22'),
+          ('LOG-03', '系統管理員', '陳資訊主任', '新增資料', '同仁帳號', '王採購專員', NULL, '{"同仁姓名":"王採購專員","權限角色":"一般同仁","所屬業務群組":"採購發包組"}', '公司內網', '2026-03-31 09:30:00'),
+          ('LOG-04', '一般同仁', '林工務主任', '登入系統', '同仁帳號', '林工務主任', NULL, '{"權限身分":"一般同仁","登入設備":"南港工地現場平板"}', '工地內網', '2026-03-31 10:12:00'),
+          ('LOG-05', '最高管理者', '黃副總經理', '單據過帳', '採購單', '南港案預拌混凝土採購單', '{"單據狀態":"已核准"}', '{"單據狀態":"已過帳"}', '公司內網', '2026-03-31 10:15:00'),
+          ('LOG-06', '一般同仁', '張會計長', '登入系統', '同仁帳號', '張會計長', NULL, '{"權限身分":"一般同仁","登入設備":"財務室電腦"}', '公司內網', '2026-03-31 11:20:00'),
+          ('LOG-07', '一般同仁', '張會計長', '單據過帳', '估驗計價單', '連續壁工程第一期估驗單', '{"單據狀態":"已送審"}', '{"單據狀態":"已過帳"}', '公司內網', '2026-03-31 14:40:00'),
+          ('LOG-08', '最高管理者', '黃副總經理', '修改資料', '同仁帳號', '陳資訊主任', '{"帳號管理專人特許":"關閉"}', '{"帳號管理專人特許":"開啟"}', '公司內網', '2026-03-31 15:10:00');
+      `);
+    } catch (e) {}
+  }
 
   // 🏛️ 確保財務會計與收納核心資料表存在
   try {
@@ -153,13 +171,15 @@ export function ensureUsersAndFinanceIntegrity(db: Database): void {
         isDeleted INTEGER DEFAULT 0,
         version INTEGER DEFAULT 1,
         createdAt TEXT,
-        updatedAt TEXT
+        updatedAt TEXT,
+        partnerDirectCostAdjustmentsJson TEXT
       );
 
       CREATE TABLE IF NOT EXISTS ap_reconciliation_splits (
         id TEXT PRIMARY KEY,
         reconciliationId TEXT NOT NULL,
         seqIndex INTEGER NOT NULL DEFAULT 1,
+        splitMode TEXT DEFAULT 'INVOICE',
         buyerCompanyId TEXT NOT NULL,
         hasInvoice INTEGER DEFAULT 1,
         invoiceNumber TEXT,
@@ -169,6 +189,8 @@ export function ensureUsersAndFinanceIntegrity(db: Database): void {
         taxAmount REAL DEFAULT 0,
         totalAmount REAL DEFAULT 0,
         isBossAdvance INTEGER DEFAULT 0,
+        directPayPartnerId TEXT,
+        directPayPartnerName TEXT,
         status TEXT DEFAULT 'APPROVED',
         paymentId TEXT,
         disbursedAt TEXT,
@@ -315,49 +337,55 @@ export function ensureUsersAndFinanceIntegrity(db: Database): void {
   try { db.run(`ALTER TABLE ap_reconciliations ADD COLUMN returnedReason TEXT;`); } catch (e) {}
   try { db.run(`ALTER TABLE ap_reconciliations ADD COLUMN returnedBy TEXT;`); } catch (e) {}
   try { db.run(`ALTER TABLE ap_reconciliations ADD COLUMN returnedAt TEXT;`); } catch (e) {}
+  try { db.run(`ALTER TABLE ap_reconciliations ADD COLUMN partnerDirectCostAdjustmentsJson TEXT;`); } catch (e) {}
+  try { db.run(`ALTER TABLE ap_reconciliation_splits ADD COLUMN splitMode TEXT DEFAULT 'INVOICE';`); } catch (e) {}
+  try { db.run(`ALTER TABLE ap_reconciliation_splits ADD COLUMN directPayPartnerId TEXT;`); } catch (e) {}
+  try { db.run(`ALTER TABLE ap_reconciliation_splits ADD COLUMN directPayPartnerName TEXT;`); } catch (e) {}
   try { db.run(`ALTER TABLE fin_payment_records ADD COLUMN isBossAdvance INTEGER DEFAULT 0;`); } catch (e) {}
   try { db.run(`ALTER TABLE fin_payment_line_items ADD COLUMN splitId TEXT;`); } catch (e) {}
   ensureArTablesAndColumns(db);
 
-  // 補齊 company_bank_accounts 種子資料
-  try {
-    const bCount = db.exec(`SELECT count(*) FROM company_bank_accounts;`);
-    if (!bCount.length || Number(bCount[0].values[0][0]) === 0) {
-      db.run(`
-        INSERT INTO company_bank_accounts (id, companyId, bankCode, bankName, branchName, accountNumber, accountName, isVirtualAccount, initialBalance, currentBalance, currency, status)
-        VALUES
-          ('BANK-01', 'COMP-01', '822', '中國信託商業銀行', '松高分行 (營運主要出納戶)', '123456789012', '台灣大巨營造工程股份有限公司', 0, 38500000, 38500000, 'TWD', 'ACTIVE'),
-          ('BANK-02', 'COMP-01', '004', '台灣銀行', '群賢分行 (公共工程押標專戶)', '004987654321', '台灣大巨營造工程股份有限公司', 0, 22000000, 22000000, 'TWD', 'ACTIVE'),
-          ('BANK-03', 'COMP-02', '808', '玉山商業銀行', '復興分行 (宏達機電甲存專戶)', '808003445566', '宏達機電工程股份有限公司', 0, 8500000, 8500000, 'TWD', 'ACTIVE'),
-          ('BANK-BOSS', 'BOSS-01', '999', '林董私人代墊專戶', '虛擬帳戶 (老闆口袋)', 'BOSS-POCKET-01', '林大巨 創辦人', 1, 500000, 500000, 'TWD', 'ACTIVE');
-      `);
-    }
-  } catch (e) {}
+  if (!cleanMode) {
+    // 補齊 company_bank_accounts 種子資料
+    try {
+      const bCount = db.exec(`SELECT count(*) FROM company_bank_accounts;`);
+      if (!bCount.length || Number(bCount[0].values[0][0]) === 0) {
+        db.run(`
+          INSERT INTO company_bank_accounts (id, companyId, bankCode, bankName, branchName, accountNumber, accountName, isVirtualAccount, initialBalance, currentBalance, currency, status)
+          VALUES
+            ('BANK-01', 'COMP-01', '822', '中國信託商業銀行', '松高分行 (營運主要出納戶)', '123456789012', '台灣大巨營造工程股份有限公司', 0, 38500000, 38500000, 'TWD', 'ACTIVE'),
+            ('BANK-02', 'COMP-01', '004', '台灣銀行', '群賢分行 (公共工程押標專戶)', '004987654321', '台灣大巨營造工程股份有限公司', 0, 22000000, 22000000, 'TWD', 'ACTIVE'),
+            ('BANK-03', 'COMP-02', '808', '玉山商業銀行', '復興分行 (宏達機電甲存專戶)', '808003445566', '宏達機電工程股份有限公司', 0, 8500000, 8500000, 'TWD', 'ACTIVE'),
+            ('BANK-BOSS', 'BOSS-01', '999', '林董私人代墊專戶', '虛擬帳戶 (老闆口袋)', 'BOSS-POCKET-01', '林大巨 創辦人', 1, 500000, 500000, 'TWD', 'ACTIVE');
+        `);
+      }
+    } catch (e) {}
 
-  // 補齊 fin_invoices 種子發票
-  try {
-    const invCount = db.exec(`SELECT count(*) FROM fin_invoices;`);
-    if (!invCount.length || Number(invCount[0].values[0][0]) === 0) {
-      db.run(`
-        INSERT INTO fin_invoices (id, invoiceType, invoiceNumber, invoiceDate, taxReportingCompanyId, issuerTaxId, issuerName, buyerTaxId, buyerName, netAmount, taxAmount, totalAmount, status, createdAt, updatedAt)
-        VALUES
-          ('INV-01', 'INPUT', 'TC-88992211', '2026-03-12', 'COMP-01', '03754904', '台灣水泥股份有限公司', '88991234', '台灣大巨營造工程股份有限公司', 288000, 14400, 302400, 'VALID', '2026-03-12', '2026-03-12'),
-          ('INV-02', 'INPUT', 'CSC-86512390', '2026-03-22', 'COMP-01', '86512390', '中鋼結構工程股份有限公司', '88991234', '台灣大巨營造工程股份有限公司', 1200000, 60000, 1260000, 'VALID', '2026-03-22', '2026-03-22');
-      `);
-    }
-  } catch (e) {}
+    // 補齊 fin_invoices 種子發票
+    try {
+      const invCount = db.exec(`SELECT count(*) FROM fin_invoices;`);
+      if (!invCount.length || Number(invCount[0].values[0][0]) === 0) {
+        db.run(`
+          INSERT INTO fin_invoices (id, invoiceType, invoiceNumber, invoiceDate, taxReportingCompanyId, issuerTaxId, issuerName, buyerTaxId, buyerName, netAmount, taxAmount, totalAmount, status, createdAt, updatedAt)
+          VALUES
+            ('INV-01', 'INPUT', 'TC-88992211', '2026-03-12', 'COMP-01', '03754904', '台灣水泥股份有限公司', '88991234', '台灣大巨營造工程股份有限公司', 288000, 14400, 302400, 'VALID', '2026-03-12', '2026-03-12'),
+            ('INV-02', 'INPUT', 'CSC-86512390', '2026-03-22', 'COMP-01', '86512390', '中鋼結構工程股份有限公司', '88991234', '台灣大巨營造工程股份有限公司', 1200000, 60000, 1260000, 'VALID', '2026-03-22', '2026-03-22');
+        `);
+      }
+    } catch (e) {}
 
-  // 補齊 fin_suspense_receipts 種子未明暫收款
-  try {
-    const suspCount = db.exec(`SELECT count(*) FROM fin_suspense_receipts;`);
-    if (!suspCount.length || Number(suspCount[0].values[0][0]) === 0) {
-      db.run(`
-        INSERT INTO fin_suspense_receipts (id, companyId, bankAccountId, bankAccountName, amount, receivedDate, payerInfo, isAllocated, notes, createdAt)
-        VALUES
-          ('SUSP-01', 'COMP-01', 'BANK-01', '中國信託松高分行', 350000, '2026-04-15', '國泰世華銀行 轉入 附言: 台北工程款 (未明業主)', 0, '待工務主任確認歸屬案場後認領轉拋 AR', '2026-04-15');
-      `);
-    }
-  } catch (e) {}
+    // 補齊 fin_suspense_receipts 種子未明暫收款
+    try {
+      const suspCount = db.exec(`SELECT count(*) FROM fin_suspense_receipts;`);
+      if (!suspCount.length || Number(suspCount[0].values[0][0]) === 0) {
+        db.run(`
+          INSERT INTO fin_suspense_receipts (id, companyId, bankAccountId, bankAccountName, amount, receivedDate, payerInfo, isAllocated, notes, createdAt)
+          VALUES
+            ('SUSP-01', 'COMP-01', 'BANK-01', '中國信託松高分行', 350000, '2026-04-15', '國泰世華銀行 轉入 附言: 台北工程款 (未明業主)', 0, '待工務主任確認歸屬案場後認領轉拋 AR', '2026-04-15');
+        `);
+      }
+    } catch (e) {}
+  }
 
   // 補齊「專職會計組」與「專職出納組」預設權限範本
   try {
@@ -455,68 +483,70 @@ export function ensureUsersAndFinanceIntegrity(db: Database): void {
   }
 
   // 補齊財務與查帳測試帳號：A會計、B出納、C會計出納、王廠長（唯讀查帳）
-  try {
-    const compRows = db.exec(`SELECT id FROM companies WHERE isDeleted = 0;`);
-    const activeCompIds = compRows.length && compRows[0].values.length
-      ? compRows[0].values.map(v => String(v[0]))
-      : ['COMP-01', 'COMP-02'];
-    const allowedCompsJson = JSON.stringify(activeCompIds);
-    const defaultCompId = activeCompIds[0] || 'COMP-01';
+  if (!cleanMode) {
+    try {
+      const compRows = db.exec(`SELECT id FROM companies WHERE isDeleted = 0;`);
+      const activeCompIds = compRows.length && compRows[0].values.length
+        ? compRows[0].values.map(v => String(v[0]))
+        : ['COMP-01', 'COMP-02'];
+      const allowedCompsJson = JSON.stringify(activeCompIds);
+      const defaultCompId = activeCompIds[0] || 'COMP-01';
 
-    const testFinanceUsers = [
-      {
-        id: 'USR-ACC-A',
-        username: 'acc_a',
-        fullName: 'A會計',
-        email: 'acc.a@mega-build.com.tw',
-        groupId: 'GRP-PURE-ACC',
-        groupIds: '["GRP-PURE-ACC"]',
-        title: '專職會計（僅管帳：對帳／發票／退回重算）',
-      },
-      {
-        id: 'USR-CASHIER-B',
-        username: 'cashier_b',
-        fullName: 'B出納',
-        email: 'cashier.b@mega-build.com.tw',
-        groupId: 'GRP-CASHIER',
-        groupIds: '["GRP-CASHIER"]',
-        title: '專職出納（僅管錢：放款／支票／退回重算）',
-      },
-      {
-        id: 'USR-FIN-C',
-        username: 'fin_c',
-        fullName: 'C會計出納',
-        email: 'fin.c@mega-build.com.tw',
-        groupId: 'GRP-ACC',
-        groupIds: '["GRP-ACC"]',
-        title: '會計兼出納（一人兼任全流程：對帳＋立即放款）',
-      },
-      {
-        id: 'USR-PLANT-MGR',
-        username: 'plant_mgr',
-        fullName: '王廠長（查帳唯讀）',
-        email: 'plant.mgr@mega-build.com.tw',
-        groupId: 'GRP-AUDIT-READ',
-        groupIds: '["GRP-AUDIT-READ"]',
-        title: '廠長／管理查帳人員（僅唯讀查閱資金往來，無財務異動權限）',
-      },
-    ];
+      const testFinanceUsers = [
+        {
+          id: 'USR-ACC-A',
+          username: 'acc_a',
+          fullName: 'A會計',
+          email: 'acc.a@mega-build.com.tw',
+          groupId: 'GRP-PURE-ACC',
+          groupIds: '["GRP-PURE-ACC"]',
+          title: '專職會計（僅管帳：對帳／發票／退回重算）',
+        },
+        {
+          id: 'USR-CASHIER-B',
+          username: 'cashier_b',
+          fullName: 'B出納',
+          email: 'cashier.b@mega-build.com.tw',
+          groupId: 'GRP-CASHIER',
+          groupIds: '["GRP-CASHIER"]',
+          title: '專職出納（僅管錢：放款／支票／退回重算）',
+        },
+        {
+          id: 'USR-FIN-C',
+          username: 'fin_c',
+          fullName: 'C會計出納',
+          email: 'fin.c@mega-build.com.tw',
+          groupId: 'GRP-ACC',
+          groupIds: '["GRP-ACC"]',
+          title: '會計兼出納（一人兼任全流程：對帳＋立即放款）',
+        },
+        {
+          id: 'USR-PLANT-MGR',
+          username: 'plant_mgr',
+          fullName: '王廠長（查帳唯讀）',
+          email: 'plant.mgr@mega-build.com.tw',
+          groupId: 'GRP-AUDIT-READ',
+          groupIds: '["GRP-AUDIT-READ"]',
+          title: '廠長／管理查帳人員（僅唯讀查閱資金往來，無財務異動權限）',
+        },
+      ];
 
-    for (const u of testFinanceUsers) {
-      const exists = db.exec(`SELECT id FROM users WHERE id = '${u.id}' OR username = '${u.username}';`);
-      if (!exists.length || !exists[0].values.length) {
-        db.run(`
-          INSERT INTO users (
-            id, username, fullName, email, role, canManageUsers, canManageSystemConfigs, canManageAdmins, canManageAllCompanies,
-            groupId, groupIds, companyGroupAssignments, status, title, allowedCompanies, defaultCompanyId, passwordHash, isPasswordReset, createdAt, updatedAt
-          ) VALUES (
-            '${u.id}', '${u.username}', '${u.fullName}', '${u.email}', 'USER', 0, 0, 0, 0,
-            '${u.groupId}', '${u.groupIds}', '[]', 'ACTIVE', '${u.title}', '${allowedCompsJson}', '${defaultCompId}', '888888', 0, '2026-01-01', '2026-01-01'
-          );
-        `);
+      for (const u of testFinanceUsers) {
+        const exists = db.exec(`SELECT id FROM users WHERE id = '${u.id}' OR username = '${u.username}';`);
+        if (!exists.length || !exists[0].values.length) {
+          db.run(`
+            INSERT INTO users (
+              id, username, fullName, email, role, canManageUsers, canManageSystemConfigs, canManageAdmins, canManageAllCompanies,
+              groupId, groupIds, companyGroupAssignments, status, title, allowedCompanies, defaultCompanyId, passwordHash, isPasswordReset, createdAt, updatedAt
+            ) VALUES (
+              '${u.id}', '${u.username}', '${u.fullName}', '${u.email}', 'USER', 0, 0, 0, 0,
+              '${u.groupId}', '${u.groupIds}', '[]', 'ACTIVE', '${u.title}', '${allowedCompsJson}', '${defaultCompId}', '888888', 0, '2026-01-01', '2026-01-01'
+            );
+          `);
+        }
       }
+    } catch (e) {
+      console.error('ensure test finance users error', e);
     }
-  } catch (e) {
-    console.error('ensure test finance users error', e);
   }
 }

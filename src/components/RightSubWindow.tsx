@@ -32,6 +32,12 @@ const InboundWorkspace = lazy(() =>
 const FinanceCashierWorkspace = lazy(() =>
   import('./finance/FinanceCashierWorkspace').then(m => ({ default: m.FinanceCashierWorkspace }))
 );
+const ValuationWorkspace = lazy(() =>
+  import('./valuations/ValuationWorkspace').then(m => ({ default: m.ValuationWorkspace }))
+);
+const CommandCenterWorkspace = lazy(() =>
+  import('./command-center/CommandCenterWorkspace').then(m => ({ default: m.CommandCenterWorkspace }))
+);
 const SystemHubWorkspace = lazy(() =>
   import('./SystemHubWorkspace').then(m => ({ default: m.SystemHubWorkspace }))
 );
@@ -50,6 +56,7 @@ interface RightSubWindowProps {
   onSelectCompany: (companyId: string) => void;
   onReloadData: () => void;
   onOpenDatabaseCenter?: () => void;
+  onCleanFactoryReset?: (operatorName?: string) => void;
 }
 
 const NAV_TO_MODULE_KEY: Record<LeftNavId, ModuleKey> = {
@@ -126,7 +133,8 @@ export const RightSubWindow: React.FC<RightSubWindowProps> = ({
   selectedCompanyId,
   onSelectCompany,
   onReloadData,
-  onOpenDatabaseCenter
+  onOpenDatabaseCenter,
+  onCleanFactoryReset
 }) => {
   const { currentUser, currentGroup, isSuperadmin, isBoss, isAdmin, can } = useAuth();
   const hasUserManagementAccess = isSuperadmin || isBoss || Boolean(currentUser?.canManageUsers);
@@ -175,8 +183,10 @@ export const RightSubWindow: React.FC<RightSubWindowProps> = ({
       ? can('PURCHASE_ORDERS', 'read') || can('SUBCONTRACTS', 'read')
       : activeNavId === 'FINANCE'
       ? can('FINANCE_AP', 'read') || can('FINANCE_AR', 'read') || can('BANK_CHECKS', 'read')
+      : activeNavId === 'VALUATIONS'
+      ? isSuperadmin || isBoss || isAdmin || can('VALUATIONS', 'read') || can('SUBCONTRACTS', 'read')
       : activeNavId === 'COMMAND_CENTER'
-      ? isSuperadmin || isAdmin || (can('FINANCE_AP', 'read') && can('PROJECTS', 'read'))
+      ? isSuperadmin || isBoss || isAdmin || (can('FINANCE_AP', 'read') && can('PROJECTS', 'read'))
       : can(currentModuleKey, 'read');
 
   useEffect(() => {
@@ -222,7 +232,9 @@ export const RightSubWindow: React.FC<RightSubWindowProps> = ({
     'VAULT',
     'QUOTATIONS',
     'INBOUND',
+    'VALUATIONS',
     'FINANCE',
+    'COMMAND_CENTER',
     'TEST_SANDBOX'
   ].includes(activeNavId);
 
@@ -367,6 +379,7 @@ export const RightSubWindow: React.FC<RightSubWindowProps> = ({
               onDataChanged={onReloadData}
               triggerToast={triggerModuleToast}
               onOpenDatabaseCenter={onOpenDatabaseCenter}
+              onCleanFactoryReset={onCleanFactoryReset}
               onSwitchToWorkspaceTest={() => onNavigateNav('PROJECTS')}
             />
           )}
@@ -405,10 +418,22 @@ export const RightSubWindow: React.FC<RightSubWindowProps> = ({
             />
           )}
 
+          {activeNavId === 'VALUATIONS' && (
+            <ValuationWorkspace
+              onNotify={triggerModuleToast}
+            />
+          )}
+
           {activeNavId === 'FINANCE' && (
             <FinanceCashierWorkspace
               onNotify={triggerModuleToast}
               onNavigateToInbound={() => onNavigateNav('INBOUND')}
+            />
+          )}
+
+          {activeNavId === 'COMMAND_CENTER' && (
+            <CommandCenterWorkspace
+              onNavigateNav={onNavigateNav}
             />
           )}
 
