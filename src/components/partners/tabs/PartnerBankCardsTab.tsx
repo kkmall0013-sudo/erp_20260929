@@ -49,40 +49,67 @@ export const PartnerCategoryServiceTab: React.FC<CategoryServiceTabProps> = ({
   categoryTree,
   showToast
 }) => {
-  const defaultMain = categoryTree[0]?.mainCategory || '泥作裝修工程';
-  const currentMain = editingPartner.serviceCategoryMain || defaultMain;
-  const subCategories = categoryTree.find(g => g.mainCategory === currentMain)?.subCategories || [];
+  const defaultMain = categoryTree[0]?.mainCategory || '鋼鐵';
+  const [draftMain, setDraftMain] = useState<string>(
+    editingPartner.serviceCategoryMain || editingPartner.categoryMain || defaultMain
+  );
+  const subCategories = categoryTree.find(g => g.mainCategory === draftMain)?.subCategories || [];
+  const [draftSub, setDraftSub] = useState<string>(
+    editingPartner.serviceCategorySub || editingPartner.categorySub || subCategories[0] || ''
+  );
+
+  const list = editingPartner.serviceCategories || [];
+
+  const syncServiceCategories = (nextList: typeof list) => {
+    const hasPrimary = nextList.some(s => s.isPrimary);
+    const normalized = nextList.map((s, idx) => ({
+      ...s,
+      isPrimary: hasPrimary ? Boolean(s.isPrimary) : idx === 0
+    }));
+    const primaryItem = normalized.find(s => s.isPrimary) || normalized[0];
+    const orderedTags = Array.from(
+      new Set([
+        ...(primaryItem?.main ? [primaryItem.main] : []),
+        ...normalized.map(s => s.main).filter(Boolean)
+      ])
+    );
+
+    setEditingPartner({
+      ...editingPartner,
+      serviceCategories: normalized,
+      categoryTags: orderedTags.length > 0 ? orderedTags : editingPartner.categoryTags,
+      categoryMain: primaryItem?.main || '',
+      categorySub: primaryItem?.sub || '',
+      serviceCategoryMain: primaryItem?.main || '',
+      serviceCategorySub: primaryItem?.sub || ''
+    });
+  };
 
   return (
     <div className="space-y-4">
       <div className="p-4 rounded-xl bg-indigo-50/60 border border-indigo-200 space-y-1 text-xs">
         <h4 className="font-bold text-indigo-900 flex items-center gap-1.5">
           <Layers className="w-4 h-4 text-indigo-600" />
-          <span>多元工項服務專業類別 (支援加入多項多元工種)</span>
+          <span>多元營運項目設定（104 履歷式多類別 · 支援設定「主要營運項目」）</span>
         </h4>
         <p className="text-indigo-700 text-[11px]">
-          廠商工作多元，可從下方選單選取標準工種與細項並加入多元清單中。目前主要分類標籤為：
-          <strong className="ml-1">
-            {editingPartner.categoryTags?.join('、') || editingPartner.categoryMain || '一般工程'}
-          </strong>
+          可替廠商新增複數組「大分類 + 子分類」（例如正偉同時叫 C型鋼 與 浪板），並指定其中一項作為清單預設排序與代表主色顯示。
         </p>
       </div>
 
+      {/* 新增一組 (大分類 + 子分類) */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end p-4 rounded-xl bg-slate-50 border border-slate-200">
         <div className="md:col-span-5">
           <label className="block text-[11px] font-bold text-slate-600 mb-1">
-            第一階：主要專業工項大類
+            第一階：專業大分類
           </label>
           <select
-            value={currentMain}
+            value={draftMain}
             onChange={e => {
               const main = e.target.value;
               const group = categoryTree.find(g => g.mainCategory === main);
-              setEditingPartner({
-                ...editingPartner,
-                serviceCategoryMain: main,
-                serviceCategorySub: group?.subCategories[0] || ''
-              });
+              setDraftMain(main);
+              setDraftSub(group?.subCategories?.[0] || '');
             }}
             className="w-full text-xs font-bold p-2 bg-white border border-slate-300 rounded-lg"
           >
@@ -96,11 +123,11 @@ export const PartnerCategoryServiceTab: React.FC<CategoryServiceTabProps> = ({
 
         <div className="md:col-span-5">
           <label className="block text-[11px] font-bold text-slate-600 mb-1">
-            第二階：細部專門工種
+            第二階：專業子分類
           </label>
           <select
-            value={editingPartner.serviceCategorySub || ''}
-            onChange={e => setEditingPartner({ ...editingPartner, serviceCategorySub: e.target.value })}
+            value={draftSub}
+            onChange={e => setDraftSub(e.target.value)}
             className="w-full text-xs font-bold p-2 bg-white border border-slate-300 rounded-lg"
           >
             <option value="">（不限 / 通用）</option>
@@ -116,65 +143,121 @@ export const PartnerCategoryServiceTab: React.FC<CategoryServiceTabProps> = ({
           <button
             type="button"
             onClick={() => {
-              const main = editingPartner.serviceCategoryMain || defaultMain;
-              const sub = editingPartner.serviceCategorySub || '';
-              const list = editingPartner.serviceCategories ? [...editingPartner.serviceCategories] : [];
+              const main = draftMain || defaultMain;
+              const sub = draftSub || '';
               if (list.some(c => c.main === main && c.sub === sub)) {
-                showToast('⚠️ 該工項已經在清單中');
+                showToast('⚠️ 該大分類／子分類組合已經在清單中');
                 return;
               }
-              list.push({
-                id: `CAT-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
-                main,
-                sub
-              });
-              setEditingPartner({ ...editingPartner, serviceCategories: list });
-              showToast(`✅ 已加入工種：${main}${sub ? ` › ${sub}` : ''}`);
+              const nextList = [
+                ...list,
+                {
+                  id: `CAT-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
+                  main,
+                  sub,
+                  isPrimary: list.length === 0
+                }
+              ];
+              syncServiceCategories(nextList);
+              showToast(`✅ 已加入營運項目：${main}${sub ? ` › ${sub}` : ''}`);
             }}
             className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1 shadow-2xs cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>加入工種</span>
+            <span>加入項目</span>
           </button>
         </div>
       </div>
 
+      {/* 已登錄營運項目清單 */}
       <div className="space-y-2">
-        <span className="text-xs font-bold text-slate-700">已登錄之工種標籤清單：</span>
-        {editingPartner.serviceCategories && editingPartner.serviceCategories.length > 0 ? (
-          <div className="flex flex-wrap gap-2">
-            {editingPartner.serviceCategories.map((c, idx) => (
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-bold text-slate-700">
+            已登錄之營運項目清單（{list.length} 項）：
+          </span>
+          <span className="text-[11px] text-slate-400">
+            星號項目為主要搜尋與分類排序基準
+          </span>
+        </div>
+        {list.length > 0 ? (
+          <div className="space-y-2">
+            {list.map((c, idx) => (
               <div
                 key={c.id || idx}
-                className="bg-indigo-50 border border-indigo-200 text-indigo-900 px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 transition-colors ${
+                  c.isPrimary
+                    ? 'bg-amber-50/80 border-amber-300'
+                    : 'bg-white border-slate-200'
+                }`}
               >
-                <Tag className="w-3 h-3 text-indigo-500" />
-                <span>
-                  {c.main} {c.sub ? `› ${c.sub}` : ''}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const list = editingPartner.serviceCategories!.filter((_, i) => i !== idx);
-                    setEditingPartner({
-                      ...editingPartner,
-                      serviceCategories: list,
-                      serviceCategoryMain: list[0]?.main,
-                      serviceCategorySub: list[0]?.sub
-                    });
-                  }}
-                  className="text-slate-400 hover:text-red-600 ml-1 p-0.5 cursor-pointer"
-                >
-                  <X className="w-3 h-3" />
-                </button>
+                <div className="flex items-center gap-2 min-w-0">
+                  <Tag className={`w-3.5 h-3.5 shrink-0 ${c.isPrimary ? 'text-amber-600' : 'text-indigo-500'}`} />
+                  <span className="font-bold text-slate-800">{c.main}</span>
+                  {c.sub && (
+                    <>
+                      <span className="text-slate-400">›</span>
+                      <span className="font-semibold text-slate-700">{c.sub}</span>
+                    </>
+                  )}
+                  {c.isPrimary && (
+                    <span className="text-[10px] px-2 py-0.5 rounded bg-amber-600 text-white font-bold">
+                      ★ 主要營運項目
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {!c.isPrimary && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const updated = list.map((item, i) => ({ ...item, isPrimary: i === idx }));
+                        syncServiceCategories(updated);
+                        showToast(`★ 已將「${c.main}${c.sub ? ` › ${c.sub}` : ''}」設為主要營運項目`);
+                      }}
+                      className="px-2 py-1 rounded-lg bg-white hover:bg-amber-50 border border-slate-200 hover:border-amber-300 text-[11px] font-bold text-slate-600 hover:text-amber-800 cursor-pointer"
+                    >
+                      設為主要
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (editingPartner.isVendor && list.length <= 1) {
+                        showToast('⚠️ 合作廠商至少須保留一項營運分類');
+                        return;
+                      }
+                      const nextList = list.filter((_, i) => i !== idx);
+                      syncServiceCategories(nextList);
+                    }}
+                    className="text-slate-400 hover:text-red-600 p-1 rounded cursor-pointer"
+                    title="移除此項目"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
         ) : (
           <div className="p-4 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-300">
-            尚未加入任何細部工項分類
+            尚未加入任何細部營運項目分類
           </div>
         )}
+      </div>
+
+      {/* 營業項目 / 供應產品明細 (同步檢視與編修) */}
+      <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+        <label className="block text-xs font-bold text-slate-700">
+          營業項目 / 供應產品明細（獨立文字說明）
+        </label>
+        <textarea
+          rows={2}
+          value={editingPartner.businessItems || ''}
+          onChange={e => setEditingPartner({ ...editingPartner, businessItems: e.target.value })}
+          placeholder="描述具體供料品項、加工服務或點工／工班施作內容..."
+          className="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20"
+        />
       </div>
     </div>
   );

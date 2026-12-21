@@ -8,7 +8,7 @@ import {
 export const PARTNERS_SEARCH_SCHEMA: SearchDatasetSchema<BusinessPartner> = {
   key: 'PARTNERS',
   label: '商業夥伴（業主／廠商／下包）',
-  subtitle: '含多組地址（相容台/臺與舊縣市別名）、多元工種、聯絡人；財務與稅籍欄位依權限隔離',
+  subtitle: '含多組地址（相容台/臺與舊縣市別名）、二階專業分類、營業項目、合作型態、聯絡人；財務與稅籍欄位依權限隔離',
   primaryModule: 'PARTNERS',
   canAccessDataset: ctx =>
     ctx.can('PARTNERS', 'read')
@@ -24,11 +24,17 @@ export const PARTNERS_SEARCH_SCHEMA: SearchDatasetSchema<BusinessPartner> = {
         ? '業主兼廠商'
         : r.isCustomer
         ? '業主客戶'
-        : r.type === 'SUBCONTRACTOR'
-        ? '下包工班'
-        : '材料/合作廠商';
-    const tags = (r.categoryTags || []).slice(0, 3).join('、') || r.categoryMain || r.serviceCategoryMain || '未分類';
-    return `${role} · ${tags} · ${r.taxId || '無統編'}`;
+        : r.vendorKind === 'CREW_TEAM'
+        ? '工班（班頭）'
+        : r.vendorKind === 'INDIVIDUAL_LABOR'
+        ? '協力人員（點工/零工）'
+        : '合作廠商';
+    const primarySc = r.serviceCategories?.find(s => s.isPrimary) || r.serviceCategories?.[0];
+    const primaryMain = primarySc?.main || r.categoryMain || r.serviceCategoryMain || r.categoryTags?.[0] || '未分類';
+    const primarySub = primarySc?.sub || r.categorySub || r.serviceCategorySub || '';
+    const catLabel = primarySub ? `${primaryMain} › ${primarySub}` : primaryMain;
+    const statusNote = r.status === 'SUSPENDED' ? ` · [${r.archiveReason || '已停業封存'}]` : '';
+    return `${role} · ${catLabel} · ${r.taxId || '無統編'}${statusNote}`;
   },
   getCompanyLabel: (r: BusinessPartner, lookup) =>
     lookup.companiesById.get(r.companyId)?.shortName ||
@@ -38,12 +44,20 @@ export const PARTNERS_SEARCH_SCHEMA: SearchDatasetSchema<BusinessPartner> = {
   fields: [
     {
       key: 'nameOrCode',
-      label: '夥伴名稱 / 代號 / 同體系關聯',
+      label: '夥伴名稱 / 代號 / 營業項目 / 同體系關聯',
       dataType: 'TEXT',
       sensitivity: 'PUBLIC',
-      placeholder: '如：新頂、頂響、富鼎、BP-...',
+      placeholder: '如：正偉、C型鋼、BP-...',
       extract: (r: BusinessPartner, lookup) => {
-        const base = [r.name, r.bpCode, r.representative || '', r.partnerGroupName || ''];
+        const base = [
+          r.name,
+          r.bpCode,
+          r.representative || '',
+          r.partnerGroupName || '',
+          r.businessItems || '',
+          r.archiveReason || '',
+          ...(r.fitTags || [])
+        ];
         if (r.partnerGroupId) {
           for (const p of lookup.partnersById.values()) {
             if (p.id !== r.id && !p.isDeleted && p.partnerGroupId === r.partnerGroupId) {
@@ -79,15 +93,17 @@ export const PARTNERS_SEARCH_SCHEMA: SearchDatasetSchema<BusinessPartner> = {
       sensitivity: 'PUBLIC',
       options: [
         { value: 'CUSTOMER', label: '業主 / 客戶' },
-        { value: 'VENDOR', label: '材料 / 合作廠商' },
-        { value: 'SUBCONTRACTOR', label: '工程下包工班' },
+        { value: 'VENDOR', label: '合作廠商' },
+        { value: 'CREW_TEAM', label: '工班（聯絡人即班頭）' },
+        { value: 'INDIVIDUAL_LABOR', label: '協力人員（點工 / 零工）' },
         { value: 'BOTH', label: '業主兼廠商' }
       ],
       extract: (r: BusinessPartner) => {
         const roles: string[] = [];
         if (r.isCustomer || r.type === 'CUSTOMER' || r.type === 'BOTH') roles.push('CUSTOMER');
         if (r.isVendor || r.type === 'VENDOR' || r.type === 'BOTH') roles.push('VENDOR');
-        if (r.type === 'SUBCONTRACTOR') roles.push('SUBCONTRACTOR');
+        if (r.vendorKind === 'CREW_TEAM' || r.type === 'SUBCONTRACTOR') roles.push('CREW_TEAM');
+        if (r.vendorKind === 'INDIVIDUAL_LABOR') roles.push('INDIVIDUAL_LABOR');
         if ((r.isCustomer && r.isVendor) || r.type === 'BOTH') roles.push('BOTH');
         return roles;
       },
@@ -96,8 +112,10 @@ export const PARTNERS_SEARCH_SCHEMA: SearchDatasetSchema<BusinessPartner> = {
           ? '業主兼廠商'
           : r.isCustomer
           ? '業主/客戶'
-          : r.type === 'SUBCONTRACTOR'
-          ? '工程下包'
+          : r.vendorKind === 'CREW_TEAM'
+          ? '工班（班頭）'
+          : r.vendorKind === 'INDIVIDUAL_LABOR'
+          ? '協力人員（點工）'
           : '合作廠商'
     },
     {
@@ -105,7 +123,7 @@ export const PARTNERS_SEARCH_SCHEMA: SearchDatasetSchema<BusinessPartner> = {
       label: '所在縣市／鄉鎮／廠區據點',
       dataType: 'REGION',
       sensitivity: 'PUBLIC',
-      placeholder: '如：新北市、斗南鎮、加工廠、南科',
+      placeholder: '如：雲林縣、斗南鎮、加工廠、南科',
       extract: (r: BusinessPartner) => {
         const pool: string[] = [];
         if (r.address) pool.push(r.address);
@@ -130,20 +148,32 @@ export const PARTNERS_SEARCH_SCHEMA: SearchDatasetSchema<BusinessPartner> = {
     },
     {
       key: 'tradeCategories',
-      label: '工種 / 供料分類標籤',
+      label: '專業大分類 / 子分類 / 營業項目',
       dataType: 'TEXT',
       sensitivity: 'PUBLIC',
-      placeholder: '如：混凝土、鋼筋、水電、拆圖',
+      placeholder: '如：鋼鐵、浪板、C型鋼、吊車、水電',
       extract: (r: BusinessPartner) => [
         r.serviceCategoryMain || '',
         r.serviceCategorySub || '',
         r.categoryMain || '',
         r.categorySub || '',
+        r.businessItems || '',
         ...(r.categoryTags || []),
         ...(r.serviceCategories || []).map(sc => `${sc.main} ${sc.sub}`)
       ],
-      formatDisplay: (r: BusinessPartner) =>
-        Array.from(new Set([...(r.categoryTags || []), r.categoryMain || '', r.serviceCategoryMain || ''].filter(Boolean))).join('、') || '未設定'
+      formatDisplay: (r: BusinessPartner) => {
+        const list = (r.serviceCategories || []).map(sc => (sc.sub ? `${sc.main}›${sc.sub}` : sc.main));
+        if (list.length > 0) return list.join('、');
+        return Array.from(new Set([...(r.categoryTags || []), r.categoryMain || '', r.serviceCategoryMain || ''].filter(Boolean))).join('、') || '未設定';
+      }
+    },
+    {
+      key: 'businessItems',
+      label: '營業項目 / 供應產品明細',
+      dataType: 'TEXT',
+      sensitivity: 'PUBLIC',
+      placeholder: '輸入營業項目或供應產品關鍵字',
+      extract: (r: BusinessPartner) => r.businessItems || ''
     },
     {
       key: 'contactInfo',
@@ -183,9 +213,58 @@ export const PARTNERS_SEARCH_SCHEMA: SearchDatasetSchema<BusinessPartner> = {
         { value: 'ACTIVE', label: '正常往來' },
         { value: 'WARNING', label: '觀察警示' },
         { value: 'PAYMENT_LOCKED', label: '暫停付款' },
-        { value: 'SUSPENDED', label: '停權停用' }
+        { value: 'SUSPENDED', label: '停業／解散封存' }
       ],
-      extract: (r: BusinessPartner) => r.status || 'ACTIVE'
+      extract: (r: BusinessPartner) => r.status || 'ACTIVE',
+      formatDisplay: (r: BusinessPartner) =>
+        r.status === 'SUSPENDED'
+          ? r.archiveReason || '停業／封存'
+          : r.status === 'PAYMENT_LOCKED'
+          ? '暫停付款'
+          : r.status === 'WARNING'
+          ? '觀察警示'
+          : '正常往來'
+    },
+    {
+      key: 'cooperationTier',
+      label: '合作分級（主力首選／觀察／不再叫料）',
+      dataType: 'SELECT',
+      sensitivity: 'PUBLIC',
+      options: [
+        { value: 'PREFERRED', label: '主力首選' },
+        { value: 'STANDARD', label: '正常合作' },
+        { value: 'TRIAL', label: '試用觀察中' },
+        { value: 'CAUTION', label: '慎選 / 需盯場' },
+        { value: 'AVOID', label: '不再建議叫料' }
+      ],
+      extract: (r: BusinessPartner) => r.cooperationTier || 'STANDARD',
+      formatDisplay: (r: BusinessPartner) =>
+        r.cooperationTier === 'PREFERRED'
+          ? '主力首選'
+          : r.cooperationTier === 'TRIAL'
+          ? '試用觀察中'
+          : r.cooperationTier === 'CAUTION'
+          ? '慎選 / 需盯場'
+          : r.cooperationTier === 'AVOID'
+          ? '不再建議叫料'
+          : '正常合作'
+    },
+    {
+      key: 'fitTags',
+      label: '適用情境／風險標籤',
+      dataType: 'TEXT',
+      sensitivity: 'PUBLIC',
+      placeholder: '如：品質穩定、進口料源、材證、交期',
+      extract: (r: BusinessPartner) => r.fitTags || [],
+      formatDisplay: (r: BusinessPartner) => (r.fitTags || []).join('、') || '無'
+    },
+    {
+      key: 'isFavorite',
+      label: '是否為常用廠商',
+      dataType: 'BOOLEAN',
+      sensitivity: 'PUBLIC',
+      extract: (r: BusinessPartner) => Boolean(r.isFavorite),
+      formatDisplay: (r: BusinessPartner) => (r.isFavorite ? '常用釘選' : '一般')
     },
     {
       key: 'hasCheque',

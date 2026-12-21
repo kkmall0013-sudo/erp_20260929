@@ -14,7 +14,7 @@ import {
   HardHat
 } from 'lucide-react';
 import { BusinessPartner } from '../../types/erp';
-import { batchImportBusinessPartners } from '../../db/sqlite';
+import { batchImportBusinessPartners, rebuildTiantaoPartnersFromPreset } from '../../db/sqlite';
 import { exportCsvFile } from '../../utils/csvExport';
 import { readFileAsText } from '../../utils/fileIO';
 
@@ -28,6 +28,7 @@ interface PartnerImportModalProps {
 interface ParsedPartnerRow {
   name: string;
   type: 'CUSTOMER' | 'VENDOR' | 'SUBCONTRACTOR' | 'BOTH';
+  vendorKind?: 'COMPANY' | 'INDIVIDUAL_LABOR' | 'CREW_TEAM';
   isIndividual: boolean;
   taxId: string;
   phone: string;
@@ -36,6 +37,7 @@ interface ParsedPartnerRow {
   address: string;
   categoryMain: string;
   categorySub: string;
+  businessItems: string;
   bankName: string;
   bankCode: string;
   bankAccount: string;
@@ -82,27 +84,49 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
   const [isProcessing, setIsProcessing] = useState(false);
   const [importSummary, setImportSummary] = useState<{ imported: number; updated: number; errors: string[] } | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [confirmPresetRebuild, setConfirmPresetRebuild] = useState(false);
 
   if (!isOpen) return null;
+
+  const handleRebuildFrom1217Preset = () => {
+    setIsProcessing(true);
+    try {
+      const operator = currentUser?.fullName || '系統管理員';
+      const ok = rebuildTiantaoPartnersFromPreset(operator);
+      if (ok) {
+        setImportSummary({ imported: 576, updated: 0, errors: [] });
+        setErrorMessage(null);
+        setConfirmPresetRebuild(false);
+        onSuccess();
+      } else {
+        setErrorMessage('重建 1217 合作廠商清冊失敗，請稍後重試。');
+      }
+    } catch (err: any) {
+      setErrorMessage('重建失敗：' + (err?.message || '未知錯誤'));
+    } finally {
+      setIsProcessing(false);
+    }
+  };
 
   // 下載標準 CSV 匯入範本
   const handleDownloadTemplate = () => {
     const headers = [
       '夥伴名稱/公司全銜 (必填)',
-      '業務型態 (業主/廠商/工班/雙重)',
+      '業務型態 (業主/廠商/點工/工班/雙重)',
       '是否為個人 (是/否)',
       '統一編號或身分證號',
       '聯絡電話',
       '主要聯絡人',
       '電子信箱',
       '通訊地址',
-      '第一階工料大類 (廠商用: 如鋼材/混凝土/拆圖)',
-      '第二階細項工項 (廠商用)',
+      '第一階專業大類 (如: 鋼鐵/五金/土木營造)',
+      '第二階專業子分類 (如: 鋼鐵材料/加工)',
       '銀行代碼 (3碼)',
       '銀行名稱',
       '銀行帳號',
       '戶名',
-      '付款天數 (天)'
+      '付款天數 (天)',
+      '營業項目 / 供應產品明細'
     ];
 
     const sampleRows = [
@@ -115,6 +139,7 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
         '王經理',
         'contact@fuding.com.tw',
         '臺北市南港區經貿二路100號',
+        '',
         '',
         '',
         '',
@@ -138,41 +163,44 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
         '',
         '',
         '',
+        '',
         ''
       ],
       [
-        '宏聯結構工程拆圖顧問有限公司',
+        '正偉鋼鐵工業股份有限公司',
         '廠商',
         '否',
         '54321678',
-        '02-2345-6789',
-        '黃宏達 技師',
-        'detail@honglian.com.tw',
-        '台北市中山區南京東路三段28號',
-        '拆圖',
-        '結構大樣圖拆圖',
+        '05-597-1122',
+        '陳經理',
+        'sales@zhengwei.com.tw',
+        '雲林縣斗南鎮延平路二段100號',
+        '鋼鐵',
+        '鋼鐵材料/加工',
         '012',
         '台北富邦銀行',
         '012001998877',
-        '宏聯結構工程拆圖顧問有限公司',
-        '30'
+        '正偉鋼鐵工業股份有限公司',
+        '30',
+        'C型鋼、浪板、鋼板批發零售'
       ],
       [
-        '東和鋼鐵企業股份有限公司',
-        '廠商',
-        '否',
-        '11223344',
-        '02-2500-1122',
-        '陳副理',
-        'sales@tunghosteel.com',
-        '台北市中山區長安東路一段9號',
-        '鋼材',
-        'H型鋼與鋼板供料',
+        '王師傅點工團隊',
+        '工班',
+        '是',
+        '',
+        '0933-112-233',
+        '王班頭',
+        '',
+        '雲林縣虎尾鎮光復路88號',
+        '土木營造',
+        '泥作/磁磚工程',
         '004',
         '臺灣銀行',
-        '004001223344',
-        '東和鋼鐵企業股份有限公司',
-        '60'
+        '',
+        '王班頭',
+        '0',
+        '廠房地坪泥作及零星修繕工班'
       ]
     ];
 
@@ -209,12 +237,18 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
 
         const typeStr = (cols[1] || '廠商').trim();
         let type: 'CUSTOMER' | 'VENDOR' | 'SUBCONTRACTOR' | 'BOTH' = 'VENDOR';
-        if (typeStr.includes('業主') || typeStr.includes('客戶')) {
-          type = 'CUSTOMER';
-        } else if (typeStr.includes('工班')) {
-          type = 'SUBCONTRACTOR';
-        } else if (typeStr.includes('雙重')) {
+        let vendorKind: 'COMPANY' | 'INDIVIDUAL_LABOR' | 'CREW_TEAM' | undefined = 'COMPANY';
+        if (typeStr.includes('雙重')) {
           type = 'BOTH';
+        } else if (typeStr.includes('業主') || typeStr.includes('客戶')) {
+          type = 'CUSTOMER';
+          vendorKind = undefined;
+        } else if (typeStr.includes('點工') || typeStr.includes('零工') || typeStr.includes('協力人員')) {
+          type = 'VENDOR';
+          vendorKind = 'INDIVIDUAL_LABOR';
+        } else if (typeStr.includes('工班') || typeStr.includes('班頭')) {
+          type = 'VENDOR';
+          vendorKind = 'CREW_TEAM';
         }
 
         const isIndStr = (cols[2] || '').trim();
@@ -232,6 +266,7 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
         const bankAccount = (cols[12] || '').trim();
         const bankAccountName = (cols[13] || '').trim() || name;
         const rawTerms = (cols[14] || '').trim();
+        const businessItems = (cols[15] || '').trim();
         const paymentTermsDays =
           rawTerms === '未指定'
             ? -1
@@ -240,17 +275,18 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
             : 30;
 
         // 驗證檢查
-        let isValid = true;
+        const isValid = true;
         let error = '';
 
-        // 合作廠商需有工料分類提示
+        // 合作廠商需有分類提示
         if (type !== 'CUSTOMER' && !categoryMain) {
-          error = '建議填寫第一階工料分類';
+          error = '建議填寫第一階專業大類';
         }
 
         rows.push({
           name,
           type,
+          vendorKind,
           isIndividual,
           taxId,
           phone,
@@ -259,6 +295,7 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
           address,
           categoryMain,
           categorySub,
+          businessItems,
           bankName,
           bankCode,
           bankAccount,
@@ -285,6 +322,8 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
       const partnersToImport: Partial<BusinessPartner>[] = parsedRows.map((r, idx) => {
         const isCust = r.type === 'CUSTOMER' || r.type === 'BOTH';
         const isVend = r.type === 'VENDOR' || r.type === 'SUBCONTRACTOR' || r.type === 'BOTH';
+        const mainCat = r.categoryMain || (isVend ? '生活服務/其他' : undefined);
+        const subCat = r.categorySub || (isVend && !r.categoryMain ? '個人/其他聯絡' : '');
 
         return {
           id: `BP-IMP-${Date.now().toString().slice(-6)}-${idx + 1}`,
@@ -292,6 +331,7 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
           name: r.name,
           taxId: r.taxId,
           entityType: r.isIndividual ? 'NATURAL_PERSON' : 'CORPORATION',
+          vendorKind: isVend ? (r.vendorKind || (r.isIndividual ? 'INDIVIDUAL_LABOR' : 'COMPANY')) : undefined,
           isIndividual: r.isIndividual,
           type: r.type,
           isCustomer: isCust,
@@ -300,11 +340,15 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
           phone: r.phone,
           email: r.email,
           address: r.address,
-          serviceCategoryMain: r.categoryMain || (isVend ? '一般協力廠商' : undefined),
-          serviceCategorySub: r.categorySub || (isVend ? '材料工項' : undefined),
-          categoryMain: r.categoryMain,
-          categorySub: r.categorySub,
-          categoryTags: r.categoryMain ? [r.categoryMain] : (isVend ? ['一般協力廠商'] : []),
+          serviceCategoryMain: mainCat,
+          serviceCategorySub: subCat || undefined,
+          categoryMain: mainCat,
+          categorySub: subCat || undefined,
+          categoryTags: mainCat ? [mainCat] : [],
+          serviceCategories: mainCat
+            ? [{ id: `SC-IMP-${Date.now()}-${idx + 1}`, main: mainCat, sub: subCat, isPrimary: true }]
+            : [],
+          businessItems: r.businessItems || undefined,
           bankName: r.bankName,
           bankCode: r.bankCode,
           bankAccount: r.bankAccount,
@@ -358,6 +402,50 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
 
         {/* 內容區塊 */}
         <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
+          {/* 1217 查核版合作廠商清冊快速清空重建卡片 */}
+          <div className="p-4 bg-amber-50/80 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="font-bold text-amber-950 flex items-center gap-1.5 text-xs">
+                <RefreshCw className="w-4 h-4 text-amber-600" />
+                <span>一鍵清空聯絡明細並重建「1217 查核版合作廠商清冊 (576 筆)」</span>
+              </div>
+              <p className="text-[11px] text-amber-800 leading-relaxed">
+                將清除目前所有業主與合作廠商測試資料，重置為 17 大分類 × 70 子分類，並匯入查核後的 576 筆合作廠商（含公司行號、工班、點工、金大祥／鈺山關聯企業與更名封存引導紀錄，不含任何業主）。
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {!confirmPresetRebuild ? (
+                <button
+                  type="button"
+                  disabled={isProcessing}
+                  onClick={() => setConfirmPresetRebuild(true)}
+                  className="px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold shadow-2xs transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+                >
+                  清空並重建 576 筆廠商
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={isProcessing}
+                    onClick={handleRebuildFrom1217Preset}
+                    className="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold shadow-2xs transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+                  >
+                    確認清空並匯入
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isProcessing}
+                    onClick={() => setConfirmPresetRebuild(false)}
+                    className="px-3 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    取消
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
           {/* 下載範本與上傳卡片 */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* 卡片 1: 下載標準範本 */}

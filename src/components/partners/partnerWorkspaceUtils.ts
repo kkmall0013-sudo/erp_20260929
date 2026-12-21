@@ -3,9 +3,14 @@ import { exportCsvFile } from '../../utils/csvExport';
 import { stripTaiwanPhoneForStorage } from '../../utils/phoneFormat';
 import { parseTaiwanAddress, normalizeTaiwanCity, matchesTaiwanRegion } from '../../utils/taiwanPostalCodes';
 import { MappedCategoryItem } from './tabs/PartnerBasicInfoTab';
+import {
+  COOPERATION_TIER_META,
+  COOPERATION_TIER_RISK_RANK,
+  COOPERATION_TIER_SORT_RANK
+} from './partnerEvaluationUtils';
 
 export type PartnerTabKey = 'ACTIVE_CLIENTS' | 'CLIENTS' | 'VENDORS';
-export type VendorSortMode = 'CATEGORY' | 'CODE';
+export type VendorSortMode = 'CATEGORY' | 'CODE' | 'FAVORITE_SCORE' | 'ISSUES';
 
 export interface CategoryPastelTheme {
   rowClass: string;
@@ -71,21 +76,94 @@ export const UNIFORM_TAG_SELECTED_CLASS =
   'bg-slate-800 text-white border border-slate-800';
 
 export function getPartnerPrimaryCategory(p: BusinessPartner): string {
+  const primarySc = p.serviceCategories?.find(s => s.isPrimary) || p.serviceCategories?.[0];
   return (
-    p.categoryTags?.[0]?.trim() ||
+    primarySc?.main?.trim() ||
     p.categoryMain?.trim() ||
     p.serviceCategoryMain?.trim() ||
+    p.categoryTags?.[0]?.trim() ||
     '未分類'
   );
+}
+
+export function getPartnerPrimarySubCategory(p: BusinessPartner): string {
+  const primarySc = p.serviceCategories?.find(s => s.isPrimary) || p.serviceCategories?.[0];
+  return (
+    primarySc?.sub?.trim() ||
+    p.categorySub?.trim() ||
+    p.serviceCategorySub?.trim() ||
+    ''
+  );
+}
+
+export function getVendorKindMeta(vendorKind?: BusinessPartner['vendorKind']): {
+  label: string;
+  shortLabel: string;
+  badgeClass: string;
+} {
+  if (vendorKind === 'INDIVIDUAL_LABOR') {
+    return {
+      label: '協力人員（點工/零工）',
+      shortLabel: '點工',
+      badgeClass: 'bg-sky-50 text-sky-800 border border-sky-200'
+    };
+  }
+  if (vendorKind === 'CREW_TEAM') {
+    return {
+      label: '工班（班頭）',
+      shortLabel: '工班',
+      badgeClass: 'bg-teal-50 text-teal-800 border border-teal-200'
+    };
+  }
+  return {
+    label: '公司行號',
+    shortLabel: '公司',
+    badgeClass: 'bg-slate-100 text-slate-700 border border-slate-200'
+  };
 }
 
 export function sortPartnersForDisplay(
   list: BusinessPartner[],
   sortMode: VendorSortMode,
-  categoryTree: MappedCategoryItem[]
+  categoryTree: MappedCategoryItem[],
+  majorIssueCountMap?: Map<string, number>
 ): BusinessPartner[] {
   if (sortMode === 'CODE') {
     return [...list].sort((a, b) => a.bpCode.localeCompare(b.bpCode, 'zh-Hant'));
+  }
+
+  if (sortMode === 'FAVORITE_SCORE') {
+    return [...list].sort((a, b) => {
+      const suspA = a.status === 'SUSPENDED' ? 1 : 0;
+      const suspB = b.status === 'SUSPENDED' ? 1 : 0;
+      if (suspA !== suspB) return suspA - suspB;
+      const favA = a.isFavorite ? 0 : 1;
+      const favB = b.isFavorite ? 0 : 1;
+      if (favA !== favB) return favA - favB;
+      const tierA = COOPERATION_TIER_SORT_RANK[a.cooperationTier || 'STANDARD'] ?? 1;
+      const tierB = COOPERATION_TIER_SORT_RANK[b.cooperationTier || 'STANDARD'] ?? 1;
+      if (tierA !== tierB) return tierA - tierB;
+      const scoreDiff = (b.currentScore ?? 85) - (a.currentScore ?? 85);
+      if (scoreDiff !== 0) return scoreDiff;
+      return a.name.localeCompare(b.name, 'zh-Hant');
+    });
+  }
+
+  if (sortMode === 'ISSUES') {
+    return [...list].sort((a, b) => {
+      const tierA = COOPERATION_TIER_RISK_RANK[a.cooperationTier || 'STANDARD'] ?? 3;
+      const tierB = COOPERATION_TIER_RISK_RANK[b.cooperationTier || 'STANDARD'] ?? 3;
+      if (tierA !== tierB) return tierA - tierB;
+      const riskA = a.isHighRisk ? 0 : 1;
+      const riskB = b.isHighRisk ? 0 : 1;
+      if (riskA !== riskB) return riskA - riskB;
+      const majorA = majorIssueCountMap?.get(a.id) || 0;
+      const majorB = majorIssueCountMap?.get(b.id) || 0;
+      if (majorA !== majorB) return majorB - majorA;
+      const scoreDiff = (a.currentScore ?? 85) - (b.currentScore ?? 85);
+      if (scoreDiff !== 0) return scoreDiff;
+      return a.name.localeCompare(b.name, 'zh-Hant');
+    });
   }
 
   const categoryOrderMap = new Map<string, number>();
@@ -443,6 +521,8 @@ export function filterBusinessPartners(
         (p.serviceCategoryMain || '').toLowerCase().includes(q) ||
         (p.categorySub || '').toLowerCase().includes(q) ||
         (p.serviceCategorySub || '').toLowerCase().includes(q) ||
+        (p.businessItems || '').toLowerCase().includes(q) ||
+        (p.archiveReason || '').toLowerCase().includes(q) ||
         (p.serviceCategories || []).some(
           c => c.main.toLowerCase().includes(q) || c.sub.toLowerCase().includes(q)
         ) ||
@@ -476,7 +556,8 @@ export function buildNewPartnerDraft(
   const newCode = isClientMode
     ? `CUST-${(clientsCount + 1).toString().padStart(4, '0')}`
     : `VEND-${(vendorsCount + 1).toString().padStart(4, '0')}`;
-  const defaultVendorCategory = categoryTree[0]?.mainCategory || '鋼材';
+  const defaultVendorCategory = categoryTree[0]?.mainCategory || '鋼鐵';
+  const defaultVendorSub = categoryTree[0]?.subCategories?.[0] || '';
 
   return {
     id: newId,
@@ -484,17 +565,23 @@ export function buildNewPartnerDraft(
     name: '',
     taxId: '',
     entityType: isClientMode ? 'NATURAL_PERSON' : 'CORPORATION',
+    vendorKind: !isClientMode ? 'COMPANY' : undefined,
     isIndividual: isClientMode,
     type: isClientMode ? 'CUSTOMER' : 'VENDOR',
     isCustomer: isClientMode,
     isVendor: !isClientMode,
     categoryMain: !isClientMode ? defaultVendorCategory : undefined,
-    categorySub: '',
-    serviceCategoryMain: !isClientMode ? defaultVendorCategory : '泥作裝修工程',
-    serviceCategorySub: '',
+    categorySub: !isClientMode ? defaultVendorSub : '',
+    categoryTags: !isClientMode ? [defaultVendorCategory] : [],
+    serviceCategoryMain: !isClientMode ? defaultVendorCategory : '',
+    serviceCategorySub: !isClientMode ? defaultVendorSub : '',
     serviceCategories: !isClientMode
-      ? [{ id: `CAT-${Date.now()}-1`, main: defaultVendorCategory, sub: '' }]
+      ? [{ id: `CAT-${Date.now()}-1`, main: defaultVendorCategory, sub: defaultVendorSub, isPrimary: true }]
       : [],
+    businessItems: '',
+    archiveReason: '',
+    successorPartnerId: '',
+    predecessorPartnerId: '',
     representative: '',
     contactPerson: '',
     phone: '',
@@ -512,6 +599,10 @@ export function buildNewPartnerDraft(
     hasInvoice: true,
     paymentTermsDays: 30,
     isHighRisk: false,
+    isFavorite: false,
+    cooperationTier: 'STANDARD',
+    fitTags: [],
+    scoreBase: 85,
     currentScore: 85,
     status: 'ACTIVE',
     companyId: 'COMP-01',
@@ -604,20 +695,37 @@ export function normalizePartnerForEditor(p: BusinessPartner): BusinessPartner {
     : {};
   const fallbackCity = fallbackParsed.city ? normalizeTaiwanCity(fallbackParsed.city) : '';
   const primaryBank = p.bankAccounts?.[0];
+  const resolvedMain = p.categoryMain || p.serviceCategoryMain || '';
+  const resolvedSub = p.categorySub || p.serviceCategorySub || '';
+  const rawSc = p.serviceCategories && p.serviceCategories.length > 0
+    ? p.serviceCategories
+    : resolvedMain
+    ? [{ id: `CAT-${Date.now()}-1`, main: resolvedMain, sub: resolvedSub, isPrimary: true }]
+    : [];
+  const hasPrimarySc = rawSc.some(s => s.isPrimary);
+  const normalizedServiceCategories = rawSc.map((s, idx) => ({
+    ...s,
+    isPrimary: hasPrimarySc ? Boolean(s.isPrimary) : idx === 0
+  }));
 
   return {
     ...p,
     fax: p.fax || '',
+    vendorKind:
+      p.vendorKind ||
+      (p.isVendor
+        ? p.entityType === 'NATURAL_PERSON' || p.isIndividual
+          ? 'INDIVIDUAL_LABOR'
+          : 'COMPANY'
+        : undefined),
+    businessItems: p.businessItems || '',
+    archiveReason: p.archiveReason || '',
+    successorPartnerId: p.successorPartnerId || '',
+    predecessorPartnerId: p.predecessorPartnerId || '',
     branchCode: p.branchCode || primaryBank?.branchCode || '',
     branchName: p.branchName || primaryBank?.branchName || '',
     preferredPaymentMethod: p.preferredPaymentMethod || 'TRANSFER',
-    serviceCategories: p.serviceCategories || [
-      {
-        id: `CAT-${Date.now()}-1`,
-        main: p.serviceCategoryMain || '泥作裝修工程',
-        sub: p.serviceCategorySub || '粉刷打底工'
-      }
-    ],
+    serviceCategories: normalizedServiceCategories,
     addresses:
       p.addresses && p.addresses.length > 0
         ? p.addresses.map(a => normalizeAddressRecord(a, p.id))
@@ -688,6 +796,7 @@ export function exportPartnersToCsv(
     '夥伴代碼',
     '全銜/姓名',
     '業務型態',
+    '合作型態',
     '實體性質',
     '是否為個人',
     '統一編號/身分證',
@@ -695,8 +804,10 @@ export function exportPartnersToCsv(
     '聯絡電話',
     '電子信箱',
     '通訊地址',
-    '第一階工料大類',
-    '第二階細部工項',
+    '第一階專業大類',
+    '第二階專業子類',
+    '營業項目/供應產品明細',
+    '營運狀態/封存註記',
     '銀行代碼(3碼)',
     '金融機構名稱',
     '分行代碼(4碼)',
@@ -705,6 +816,10 @@ export function exportPartnersToCsv(
     '銀行帳號',
     '帳戶戶名',
     '付款天數',
+    '常用廠商',
+    '合作分級',
+    '目前分數',
+    '適用情境標籤',
     '高風險管制',
     '風險原因'
   ];
@@ -712,6 +827,7 @@ export function exportPartnersToCsv(
   const rows = partnersList.map(p => {
     const typeLabel =
       p.type === 'CUSTOMER' ? '業主客戶' : p.type === 'BOTH' ? '雙重身分(業主暨廠商)' : '合作廠商';
+    const vendorKindLabel = p.isVendor ? getVendorKindMeta(p.vendorKind).label : '';
     const entityLabel =
       p.isIndividual || p.entityType === 'NATURAL_PERSON' ? '自然人' : '公司法人';
     const primaryAddr =
@@ -727,11 +843,15 @@ export function exportPartnersToCsv(
     const branchCode = primaryBank?.branchCode || p.branchCode || '';
     const branchName = primaryBank?.branchName || p.branchName || '';
     const sevenDigitCode = bankCode && branchCode ? `\t${bankCode}${branchCode}` : '';
+    const primaryMain = getPartnerPrimaryCategory(p);
+    const primarySub = getPartnerPrimarySubCategory(p);
+    const statusLabel = p.status === 'SUSPENDED' ? (p.archiveReason || '已停業封存') : '正常往來';
 
     return [
       p.bpCode,
       p.name || '',
       typeLabel,
+      vendorKindLabel,
       entityLabel,
       p.isIndividual ? '是' : '否',
       p.taxId || '',
@@ -739,16 +859,22 @@ export function exportPartnersToCsv(
       primaryPhone,
       p.email || '',
       primaryAddr,
-      p.categoryMain || p.serviceCategoryMain || '',
-      p.categorySub || p.serviceCategorySub || '',
+      primaryMain === '未分類' ? '' : primaryMain,
+      primarySub,
+      p.businessItems || '',
+      statusLabel,
       bankCode ? `\t${bankCode}` : '',
       bankName,
       branchCode ? `\t${branchCode}` : '',
       branchName,
       sevenDigitCode,
-      p.bankAccount ? `\t${p.bankAccount}` : '',
-      p.bankAccountName || p.name,
+      (primaryBank?.accountNumber || p.bankAccount) ? `\t${primaryBank?.accountNumber || p.bankAccount}` : '',
+      primaryBank?.accountName || p.bankAccountName || p.name,
       p.paymentTermsDays === -1 ? '未指定' : (p.paymentTermsDays ?? 30),
+      p.isFavorite ? '是' : '否',
+      COOPERATION_TIER_META[p.cooperationTier || 'STANDARD']?.label || COOPERATION_TIER_META.STANDARD.label,
+      p.currentScore ?? 85,
+      (p.fitTags || []).join('、'),
       p.isHighRisk ? '是' : '否',
       p.riskReason || ''
     ];

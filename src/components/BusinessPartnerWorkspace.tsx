@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Users2,
   Building2,
@@ -8,7 +8,9 @@ import {
   ArrowRightLeft,
   Upload,
   Layers,
-  Download
+  Download,
+  Star,
+  Clock
 } from 'lucide-react';
 import {
   AccountReceivable,
@@ -20,6 +22,7 @@ import {
   ProjectAdvanceReceipt,
   StoredMediaFile,
   PartnerBusinessCard,
+  PartnerCooperationTier,
   Project
 } from '../types/erp';
 import { ENGINEERING_CATEGORIES } from '../utils/engineeringCategories';
@@ -41,7 +44,9 @@ import {
   convertVendorToClient,
   savePartnerBusinessCard,
   deletePartnerBusinessCard,
-  getSubcontractorCategoryTree
+  getSubcontractorCategoryTree,
+  getPartnerEvaluationSummaryMap,
+  togglePartnerFavorite
 } from '../db/sqlite';
 import { useAuth } from '../context/AuthContext';
 import { WorkspaceHeaderShell } from './widgets/WorkspaceHeaderShell';
@@ -64,6 +69,11 @@ import {
 import { PartnerDirectoryCardView } from './partners/PartnerDirectoryCardView';
 import { PartnerBusinessCardModal } from './partners/PartnerBusinessCardModal';
 import { PartnerVendorToClientModal } from './partners/PartnerVendorToClientModal';
+import { PartnerPendingReviewModal } from './partners/PartnerPendingReviewModal';
+import {
+  COOPERATION_TIER_META,
+  COOPERATION_TIER_ORDER
+} from './partners/partnerEvaluationUtils';
 import {
   computePartnerFundsMap,
   resolvePartnerFundsAccess
@@ -77,6 +87,7 @@ import {
   buildNewPartnerDraft,
   buildPartnerProjectMap,
   exportPartnersToCsv,
+  getPartnerPrimaryCategory,
   normalizePartnerForEditor,
   sortPartnersForDisplay
 } from './partners/partnerWorkspaceUtils';
@@ -120,16 +131,24 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
   const [projectAdvances, setProjectAdvances] = useState<ProjectAdvanceReceipt[]>([]);
   const [bankChecks, setBankChecks] = useState<BankCheck[]>([]);
   const [activeTab, setActiveTab] = useState<PartnerTabKey>('ACTIVE_CLIENTS');
+  const hasAutoSelectedTabRef = useRef(false);
   const [viewMode, setViewMode] = useState<'TABLE' | 'CARDS'>('TABLE');
   const [pageSize, setPageSize] = useState<number>(25);
   const [currentPage, setCurrentPage] = useState<number>(1);
 
-  // 篩選與排序條件（主分類標籤 + 排序模式 + UniversalSearchBar 多欄位權限過濾結果）
+  // 篩選與排序條件（主分類標籤 + 子分類 + 合作型態 + 封存切換 + 排序模式 + UniversalSearchBar）
   const [selectedMainCategory, setSelectedMainCategory] = useState<string>('ALL');
+  const [selectedSubCategory, setSelectedSubCategory] = useState<string>('ALL');
+  const [vendorKindFilter, setVendorKindFilter] = useState<'ALL' | 'COMPANY' | 'INDIVIDUAL_LABOR' | 'CREW_TEAM'>('ALL');
+  const [onlyFavorites, setOnlyFavorites] = useState<boolean>(false);
+  const [tierFilter, setTierFilter] = useState<'ALL' | PartnerCooperationTier>('ALL');
+  const [showSuspended, setShowSuspended] = useState<boolean>(true);
   const [vendorSortMode, setVendorSortMode] = useState<VendorSortMode>('CATEGORY');
   const [recentPartnerId, setRecentPartnerId] = useState<string | null>(null);
   const [searchFilteredPartners, setSearchFilteredPartners] = useState<BusinessPartner[] | null>(null);
   const [searchActiveCount, setSearchActiveCount] = useState<number>(0);
+  const [isPendingReviewOpen, setIsPendingReviewOpen] = useState<boolean>(false);
+  const [evalDbRev, setEvalDbRev] = useState<number>(0);
 
   // 子彈窗狀態
   const [viewingPartner, setViewingPartner] = useState<BusinessPartner | null>(null);
@@ -184,21 +203,13 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
     }
   };
 
-  const reloadData = () => {
-    const list = getAllBusinessPartners();
-    setPartners(list);
-    try {
-      setProjects(getAllProjects());
-    } catch {
-      setProjects([]);
-    }
-    loadFinanceReadOnlySnapshots(fundsAccess.canViewPartnerFunds);
+  const refreshCategoryTreeFromDb = () => {
     try {
       const tree = getSubcontractorCategoryTree();
       if (tree && tree.length > 0) {
         const mapped = tree.map(cg => ({
           mainCategory: cg.category,
-          subCategories: (cg.vendors || []).filter(v => v.isActive !== false).map(v => v.name)
+          subCategories: (cg.subCategories || []).map(s => s.name).filter(Boolean)
         }));
         if (mapped.length > 0) setCategoryTree(mapped);
       }
@@ -207,16 +218,31 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
     }
   };
 
+  const reloadData = () => {
+    const list = getAllBusinessPartners();
+    setPartners(list);
+    if (!hasAutoSelectedTabRef.current && list.length > 0) {
+      hasAutoSelectedTabRef.current = true;
+      const hasCustomers = list.some(p => p.isCustomer || p.type === 'CUSTOMER' || p.type === 'BOTH');
+      const hasVendors = list.some(p => p.isVendor || p.type === 'VENDOR' || p.type === 'SUBCONTRACTOR' || p.type === 'BOTH');
+      if (!hasCustomers && hasVendors) {
+        setActiveTab('VENDORS');
+      }
+    }
+    try {
+      setProjects(getAllProjects());
+    } catch {
+      setProjects([]);
+    }
+    loadFinanceReadOnlySnapshots(fundsAccess.canViewPartnerFunds);
+    refreshCategoryTreeFromDb();
+    setEvalDbRev(prev => prev + 1);
+  };
+
   useEffect(() => {
     reloadData();
     const unsubscribe = subscribeToDatabase(() => {
-      setPartners(getAllBusinessPartners());
-      try {
-        setProjects(getAllProjects());
-      } catch {
-        // ignore
-      }
-      loadFinanceReadOnlySnapshots(fundsAccess.canViewPartnerFunds);
+      reloadData();
     });
     return () => unsubscribe();
   }, [fundsAccess.canViewPartnerFunds]);
@@ -277,6 +303,40 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
     });
   }, [partners]);
 
+  const suspendedVendorsCount = useMemo(
+    () => partners.filter(p => p.isVendor && p.status === 'SUSPENDED').length,
+    [partners]
+  );
+
+  const evalSummaryMap = useMemo(() => {
+    try {
+      return getPartnerEvaluationSummaryMap();
+    } catch {
+      return new Map();
+    }
+  }, [evalDbRev, partners]);
+
+  const majorIssueCountMap = useMemo(() => {
+    const map = new Map<string, number>();
+    evalSummaryMap.forEach((summary, partnerId) => {
+      if (summary.majorCount > 0) map.set(partnerId, summary.majorCount);
+    });
+    return map;
+  }, [evalSummaryMap]);
+
+  const favoriteVendorsCount = useMemo(
+    () => partners.filter(p => p.isVendor && p.isFavorite).length,
+    [partners]
+  );
+
+  const totalPendingEventsCount = useMemo(() => {
+    let total = 0;
+    evalSummaryMap.forEach(summary => {
+      total += summary.pendingCount || 0;
+    });
+    return total;
+  }, [evalSummaryMap]);
+
   const tabAndCategoryPartners = useMemo(() => {
     return partners.filter(p => {
       if (activeTab === 'ACTIVE_CLIENTS') {
@@ -286,6 +346,17 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
       } else if (activeTab === 'VENDORS' && !p.isVendor) {
         return false;
       }
+      if (activeTab === 'VENDORS') {
+        if (!showSuspended && p.status === 'SUSPENDED') return false;
+        if (onlyFavorites && !p.isFavorite) return false;
+        if (tierFilter !== 'ALL' && (p.cooperationTier || 'STANDARD') !== tierFilter) return false;
+        if (vendorKindFilter !== 'ALL') {
+          const resolvedKind =
+            p.vendorKind ||
+            (p.entityType === 'NATURAL_PERSON' || p.isIndividual ? 'INDIVIDUAL_LABOR' : 'COMPANY');
+          if (resolvedKind !== vendorKindFilter) return false;
+        }
+      }
       if (selectedMainCategory !== 'ALL') {
         const hasMain =
           (p.categoryTags || []).includes(selectedMainCategory) ||
@@ -294,17 +365,45 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
           (p.serviceCategories || []).some(c => c.main === selectedMainCategory);
         if (!hasMain) return false;
       }
+      if (selectedSubCategory !== 'ALL') {
+        const hasSub =
+          (p.serviceCategories || []).some(
+            c =>
+              (selectedMainCategory === 'ALL' || c.main === selectedMainCategory) &&
+              c.sub === selectedSubCategory
+          ) ||
+          ((selectedMainCategory === 'ALL' || getPartnerPrimaryCategory(p) === selectedMainCategory) &&
+            (p.categorySub === selectedSubCategory || p.serviceCategorySub === selectedSubCategory));
+        if (!hasSub) return false;
+      }
       return true;
     });
-  }, [partners, activeTab, selectedMainCategory, partnerProjectMap]);
+  }, [
+    partners,
+    activeTab,
+    selectedMainCategory,
+    selectedSubCategory,
+    vendorKindFilter,
+    onlyFavorites,
+    tierFilter,
+    showSuspended,
+    partnerProjectMap
+  ]);
 
   const filteredPartners = useMemo(() => {
     const base = searchFilteredPartners ?? tabAndCategoryPartners;
     if (activeTab === 'VENDORS') {
-      return sortPartnersForDisplay(base, vendorSortMode, categoryTree);
+      return sortPartnersForDisplay(base, vendorSortMode, categoryTree, majorIssueCountMap);
     }
     return base;
-  }, [searchFilteredPartners, tabAndCategoryPartners, activeTab, vendorSortMode, categoryTree]);
+  }, [
+    searchFilteredPartners,
+    tabAndCategoryPartners,
+    activeTab,
+    vendorSortMode,
+    categoryTree,
+    majorIssueCountMap
+  ]);
 
   const categoryColorMap = useMemo(() => {
     if (activeTab !== 'VENDORS' || vendorSortMode !== 'CATEGORY') {
@@ -326,25 +425,57 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [activeTab, selectedMainCategory, vendorSortMode, filteredPartners.length]);
+  }, [
+    activeTab,
+    selectedMainCategory,
+    selectedSubCategory,
+    vendorKindFilter,
+    onlyFavorites,
+    tierFilter,
+    showSuspended,
+    vendorSortMode,
+    filteredPartners.length
+  ]);
 
   const tagQuickItems = useMemo(() => {
     return categoryTree.map(cat => {
       const count = partners.filter(
         p =>
           p.isVendor &&
+          (showSuspended || p.status !== 'SUSPENDED') &&
           ((p.categoryTags || []).includes(cat.mainCategory) ||
             p.categoryMain === cat.mainCategory ||
-            p.serviceCategoryMain === cat.mainCategory)
+            p.serviceCategoryMain === cat.mainCategory ||
+            (p.serviceCategories || []).some(sc => sc.main === cat.mainCategory))
       ).length;
       return {
         key: cat.mainCategory,
         label: cat.mainCategory,
         count,
-        title: `點選快速檢視標記有「${cat.mainCategory}」之廠商 (${count}家)`
+        title: `點選快速檢視「${cat.mainCategory}」之廠商 (${count}家)`
       };
     });
-  }, [categoryTree, partners]);
+  }, [categoryTree, partners, showSuspended]);
+
+  const activeSubCategoryItems = useMemo(() => {
+    if (activeTab !== 'VENDORS' || selectedMainCategory === 'ALL') return [];
+    const group = categoryTree.find(c => c.mainCategory === selectedMainCategory);
+    if (!group || !group.subCategories.length) return [];
+    return group.subCategories.map(subName => {
+      const count = partners.filter(p => {
+        if (!p.isVendor) return false;
+        if (!showSuspended && p.status === 'SUSPENDED') return false;
+        if (p.serviceCategories && p.serviceCategories.length > 0) {
+          return p.serviceCategories.some(sc => sc.main === selectedMainCategory && sc.sub === subName);
+        }
+        return (
+          (p.categoryMain === selectedMainCategory || p.serviceCategoryMain === selectedMainCategory) &&
+          (p.categorySub === subName || p.serviceCategorySub === subName)
+        );
+      }).length;
+      return { subName, count };
+    });
+  }, [activeTab, selectedMainCategory, categoryTree, partners, showSuspended]);
 
   const handleOpenCreatePartner = () => {
     setEditingPartner(buildNewPartnerDraft(activeTab, clientsCount, vendorsCount, categoryTree));
@@ -363,6 +494,21 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
     }
     exportPartnersToCsv(filteredPartners, activeTab);
     showToast(`✓ 已成功匯出 ${filteredPartners.length} 筆資料為 CSV！`);
+  };
+
+  const handleToggleFavorite = (partner: BusinessPartner) => {
+    if (!canWrite) {
+      showToast('⚠️ 目前權限僅供檢視，無法調整常用廠商標記');
+      return;
+    }
+    try {
+      const next = !partner.isFavorite;
+      togglePartnerFavorite(partner.id, next, currentUser?.fullName || '系統管理員');
+      reloadData();
+      showToast(next ? `★ 已將「${partner.name}」加入常用廠商` : `已取消「${partner.name}」的常用標記`);
+    } catch (err: any) {
+      showToast('❌ 更新常用標記失敗：' + (err.message || '未知錯誤'));
+    }
   };
 
   const handleExecuteDeletePartner = (id: string, name: string, onlyRemoveCustomer = false) => {
@@ -612,6 +758,10 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
         onTabChange={tab => {
           setActiveTab(tab as PartnerTabKey);
           setSelectedMainCategory('ALL');
+          setSelectedSubCategory('ALL');
+          setVendorKindFilter('ALL');
+          setOnlyFavorites(false);
+          setTierFilter('ALL');
           setSearchFilteredPartners(null);
         }}
         viewMode={viewMode}
@@ -627,7 +777,7 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
                 ? '搜尋進行中未結案業主（名稱、統編、窗口、電話、地址、名片...）'
                 : activeTab === 'CLIENTS'
                 ? '搜尋全部業主（名稱、統編、窗口、電話、地址／台臺別名、名片...）'
-                : '搜尋全部合作廠商（名稱、統編、工種分類、地區／台臺別名、名片...）'
+                : '搜尋合作廠商（名稱、統編、大分類、子分類、營業項目、地區、聯絡人...）'
             }
             onResultsChange={(results, meta) => {
               if (meta.hasDatasetAccess) {
@@ -640,26 +790,70 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
           />
 
           {activeTab === 'VENDORS' && (
-            <TagQuickFilterBar
-              allLabel="全部廠商"
-              allCount={vendorsCount}
-              items={tagQuickItems}
-              selectedKey={selectedMainCategory}
-              onSelect={setSelectedMainCategory}
-              getBadgeClass={(key, isSelected) => {
-                if (vendorSortMode === 'CATEGORY') {
-                  const theme = categoryColorMap?.get(key);
-                  if (theme) {
-                    return `text-xs px-2.5 py-1 rounded-lg font-bold transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap ${
-                      isSelected ? theme.selectedBadgeClass : theme.badgeClass
-                    }`;
+            <div className="space-y-2">
+              <TagQuickFilterBar
+                allLabel="全部廠商"
+                allCount={vendorsCount}
+                items={tagQuickItems}
+                selectedKey={selectedMainCategory}
+                onSelect={nextCat => {
+                  setSelectedMainCategory(nextCat);
+                  setSelectedSubCategory('ALL');
+                }}
+                getBadgeClass={(key, isSelected) => {
+                  if (vendorSortMode === 'CATEGORY') {
+                    const theme = categoryColorMap?.get(key);
+                    if (theme) {
+                      return `text-xs px-2.5 py-1 rounded-lg font-bold transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                        isSelected ? theme.selectedBadgeClass : theme.badgeClass
+                      }`;
+                    }
                   }
-                }
-                return `text-xs px-2.5 py-1 rounded-lg font-bold transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap ${
-                  isSelected ? UNIFORM_TAG_SELECTED_CLASS : UNIFORM_TAG_BADGE_CLASS
-                }`;
-              }}
-            />
+                  return `text-xs px-2.5 py-1 rounded-lg font-bold transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                    isSelected ? UNIFORM_TAG_SELECTED_CLASS : UNIFORM_TAG_BADGE_CLASS
+                  }`;
+                }}
+              />
+
+              {/* 第二階子分類列（點選大分類時展開） */}
+              {activeSubCategoryItems.length > 0 && (
+                <div className="flex items-center gap-1.5 flex-wrap px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px]">
+                  <span className="font-bold text-slate-500 mr-1">
+                    {selectedMainCategory} 子分類：
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSubCategory('ALL')}
+                    className={`px-2 py-0.5 rounded-md font-bold transition-colors cursor-pointer ${
+                      selectedSubCategory === 'ALL'
+                        ? 'bg-slate-800 text-white'
+                        : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    全部子類
+                  </button>
+                  {activeSubCategoryItems.map(item => (
+                    <button
+                      key={item.subName}
+                      type="button"
+                      onClick={() =>
+                        setSelectedSubCategory(
+                          selectedSubCategory === item.subName ? 'ALL' : item.subName
+                        )
+                      }
+                      className={`px-2 py-0.5 rounded-md font-bold transition-colors cursor-pointer inline-flex items-center gap-1 ${
+                        selectedSubCategory === item.subName
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-white text-slate-700 border border-slate-200 hover:bg-indigo-50'
+                      }`}
+                    >
+                      <span>{item.subName}</span>
+                      <span className="font-mono text-[10px] opacity-75">({item.count})</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
 
           <div className="flex items-center justify-between text-xs text-slate-500 pt-0.5 flex-wrap gap-2">
@@ -670,12 +864,97 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
               {selectedMainCategory !== 'ALL' && (
                 <button
                   type="button"
-                  onClick={() => setSelectedMainCategory('ALL')}
+                  onClick={() => {
+                    setSelectedMainCategory('ALL');
+                    setSelectedSubCategory('ALL');
+                  }}
                   className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded text-[11px] font-bold cursor-pointer"
-                  title="點擊取消分類標籤過濾"
+                  title="點擊取消分類過濾"
                 >
-                  工項：{selectedMainCategory} ×
+                  大分類：{selectedMainCategory}
+                  {selectedSubCategory !== 'ALL' ? ` › ${selectedSubCategory}` : ''} ×
                 </button>
+              )}
+              {activeTab === 'VENDORS' && (
+                <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-[11px]">
+                  {(
+                    [
+                      { key: 'ALL', label: '全部型態' },
+                      { key: 'COMPANY', label: '公司行號' },
+                      { key: 'INDIVIDUAL_LABOR', label: '點工/零工' },
+                      { key: 'CREW_TEAM', label: '工班/班頭' }
+                    ] as const
+                  ).map(opt => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setVendorKindFilter(opt.key)}
+                      className={`px-2 py-0.5 rounded font-bold cursor-pointer transition-colors ${
+                        vendorKindFilter === opt.key
+                          ? 'bg-white text-slate-900 shadow-2xs'
+                          : 'text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {activeTab === 'VENDORS' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setOnlyFavorites(prev => !prev)}
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      onlyFavorites
+                        ? 'bg-amber-400 text-amber-950 border-amber-500 shadow-2xs'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-amber-50 hover:text-amber-900 hover:border-amber-300'
+                    }`}
+                    title="僅顯示標記為常用的合作廠商"
+                  >
+                    <Star className={`w-3.5 h-3.5 ${onlyFavorites ? 'fill-amber-950' : 'text-amber-500'}`} />
+                    <span>僅看常用 ({favoriteVendorsCount})</span>
+                  </button>
+
+                  <select
+                    value={tierFilter}
+                    onChange={e => setTierFilter(e.target.value as 'ALL' | PartnerCooperationTier)}
+                    className="text-[11px] bg-white border border-slate-200 rounded-lg px-2 py-1 font-bold text-slate-700 cursor-pointer"
+                    title="依合作分級篩選"
+                  >
+                    <option value="ALL">全部合作分級</option>
+                    {COOPERATION_TIER_ORDER.map(tier => (
+                      <option key={tier} value={tier}>
+                        {COOPERATION_TIER_META[tier].label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsPendingReviewOpen(true)}
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      totalPendingEventsCount > 0
+                        ? 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                    title="檢視與審核各案場填報的廠商事件加扣分"
+                  >
+                    <Clock className={`w-3.5 h-3.5 ${totalPendingEventsCount > 0 ? 'text-amber-600' : 'text-slate-400'}`} />
+                    <span>待審核事件 ({totalPendingEventsCount})</span>
+                  </button>
+                </>
+              )}
+              {activeTab === 'VENDORS' && suspendedVendorsCount > 0 && (
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer select-none px-2 py-0.5 rounded bg-slate-50 border border-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={showSuspended}
+                    onChange={e => setShowSuspended(e.target.checked)}
+                    className="rounded text-slate-700"
+                  />
+                  <span>顯示解散／停業留底 ({suspendedVendorsCount})</span>
+                </label>
               )}
               {searchActiveCount > 0 && (
                 <span className="text-[11px] text-slate-500">
@@ -686,30 +965,54 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
 
             <div className="flex items-center gap-2.5 flex-wrap">
               {activeTab === 'VENDORS' && (
-                <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-[11px]">
+                <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-[11px] flex-wrap">
                   <button
                     type="button"
                     onClick={() => setVendorSortMode('CATEGORY')}
-                    className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`px-2 py-1 rounded-md font-bold transition-colors cursor-pointer whitespace-nowrap ${
                       vendorSortMode === 'CATEGORY'
                         ? 'bg-white text-indigo-700 shadow-2xs'
                         : 'text-slate-500 hover:text-slate-800'
                     }`}
                     title="依主要業務分類分群排序，並以淡雅色塊區隔（同體系公司相鄰呈現）"
                   >
-                    依主要業務排序 (分色)
+                    主要業務
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVendorSortMode('FAVORITE_SCORE')}
+                    className={`px-2 py-1 rounded-md font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      vendorSortMode === 'FAVORITE_SCORE'
+                        ? 'bg-white text-indigo-700 shadow-2xs'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                    title="常用廠商優先，再依合作分級與目前分數排序"
+                  >
+                    常用與評分
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVendorSortMode('ISSUES')}
+                    className={`px-2 py-1 rounded-md font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      vendorSortMode === 'ISSUES'
+                        ? 'bg-white text-rose-700 shadow-2xs'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                    title="高風險／不建議合作／重大出包次數最多與低分優先"
+                  >
+                    風險/出包優先
                   </button>
                   <button
                     type="button"
                     onClick={() => setVendorSortMode('CODE')}
-                    className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`px-2 py-1 rounded-md font-bold transition-colors cursor-pointer whitespace-nowrap ${
                       vendorSortMode === 'CODE'
                         ? 'bg-white text-indigo-700 shadow-2xs'
                         : 'text-slate-500 hover:text-slate-800'
                     }`}
                     title="依建立時間／編號順序排列，採用統一純白底色避免視覺疲勞"
                   >
-                    依建立編號排序 (純色)
+                    建立編號
                   </button>
                 </div>
               )}
@@ -756,8 +1059,12 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
             activeTab={activeTab}
             partnerProjectMap={partnerProjectMap}
             partnerFundsMap={partnerFundsMap}
+            evalSummaryMap={evalSummaryMap}
             selectedMainCategory={selectedMainCategory}
-            onSelectMainCategory={setSelectedMainCategory}
+            onSelectMainCategory={nextCat => {
+              setSelectedMainCategory(nextCat);
+              setSelectedSubCategory('ALL');
+            }}
             vendorSortMode={vendorSortMode}
             categoryColorMap={categoryColorMap}
             recentPartnerId={recentPartnerId}
@@ -775,6 +1082,11 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
             onRequestDeletePartner={setDeleteConfirmTarget}
             onOpenLightbox={setLightboxMedia}
             onHoverPreview={setHoverPreview}
+            onToggleFavorite={handleToggleFavorite}
+            onJumpToPartner={id => {
+              const found = partners.find(item => item.id === id);
+              if (found) setViewingPartner(found);
+            }}
           />
         ) : (
           <PartnerDirectoryCardView
@@ -783,8 +1095,12 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
             activeTab={activeTab}
             partnerProjectMap={partnerProjectMap}
             partnerFundsMap={partnerFundsMap}
+            evalSummaryMap={evalSummaryMap}
             selectedMainCategory={selectedMainCategory}
-            onSelectMainCategory={setSelectedMainCategory}
+            onSelectMainCategory={nextCat => {
+              setSelectedMainCategory(nextCat);
+              setSelectedSubCategory('ALL');
+            }}
             vendorSortMode={vendorSortMode}
             categoryColorMap={categoryColorMap}
             recentPartnerId={recentPartnerId}
@@ -796,6 +1112,11 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
             onOpenAddCard={handleOpenAddCard}
             onUpgradeClient={setUpgradeClientTarget}
             onRequestDeletePartner={setDeleteConfirmTarget}
+            onToggleFavorite={handleToggleFavorite}
+            onJumpToPartner={id => {
+              const found = partners.find(item => item.id === id);
+              if (found) setViewingPartner(found);
+            }}
           />
         )}
       </div>
@@ -937,10 +1258,24 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
         isOpen={isImportModalOpen}
         onClose={() => setIsImportModalOpen(false)}
         onSuccess={() => {
+          hasAutoSelectedTabRef.current = false;
           reloadData();
           showToast('✓ 批次名冊資料已成功匯入！');
         }}
         currentUser={currentUser}
+      />
+
+      <PartnerPendingReviewModal
+        isOpen={isPendingReviewOpen}
+        partners={partners}
+        dbRevision={evalDbRev}
+        onClose={() => setIsPendingReviewOpen(false)}
+        onOpenPartner={p => {
+          setIsPendingReviewOpen(false);
+          setViewingPartner(p);
+        }}
+        onOpenLightbox={setLightboxMedia}
+        onNotify={showToast}
       />
 
       {lightboxMedia && (

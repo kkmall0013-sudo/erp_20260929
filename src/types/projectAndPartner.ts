@@ -60,13 +60,19 @@ export interface BuildingCategoryGroup {
   items: BuildingCategoryItem[];
 }
 
-// 🏛️ 協力廠商二階段階層字典 (第一階層: 工料類別 ➔ 第二階層: 已建檔廠商公司名稱)
+// 🏛️ 協力廠商二階段階層字典 (第一階層: 工料大分類 ➔ 第二階層: 專業子分類 + 關聯廠商)
+export interface SubcontractorSubCategoryItem {
+  id: string;
+  name: string;
+  sortOrder?: number;
+}
+
 export interface SubcontractorVendorItem {
   id: string; // 廠商 ID (對應 business_partners)
   name: string; // 公司名稱
   bpCode?: string; // 廠商編號 (如: VEND-001)
-  categorySub?: string; // 叫料項目 / 供應料件規格備註 (例如: 專供 H 型鋼、C 型鋼、板材裁切加工)
-  categoryTags?: string[]; // 此廠商擁有的所有工料分類標籤 (支援多角化)
+  categorySub?: string; // 主要子分類 / 供應料件規格備註
+  categoryTags?: string[]; // 此廠商擁有的所有工料大分類標籤 (支援多角化)
   contactPerson?: string; // 聯絡窗口
   phone?: string; // 電話
   mobile?: string; // 行動電話
@@ -75,7 +81,8 @@ export interface SubcontractorVendorItem {
 
 export interface SubcontractorCategoryGroup {
   id: string;
-  category: string; // 第一階層: 工料類別 (例如: 鋼材, 屋頂浪板, 螺絲五金, 混凝土, 拆圖, 鋼構吊裝, 門窗五金, 機電消防, 泥作裝修, 其他...)
+  category: string; // 第一階層: 工料大分類 (17 大類)
+  subCategories?: SubcontractorSubCategoryItem[]; // 第二階層: 專業子分類 (70 子類)
   vendors: SubcontractorVendorItem[];
 }
 
@@ -212,6 +219,61 @@ export interface PartnerServiceCategoryItem {
   id: string;
   main: string;
   sub: string;
+  isPrimary?: boolean; // 主要營運項目（用於預設分類排序與列表顯示主色系）
+}
+
+export type PartnerCooperationTier =
+  | 'PREFERRED' // 主力首選
+  | 'STANDARD'  // 正常合作
+  | 'TRIAL'     // 試用觀察中
+  | 'CAUTION'   // 慎選 / 需盯場
+  | 'AVOID';    // 不再建議叫料
+
+export type PartnerEvalStage =
+  | 'QUOTING'     // 報價接洽
+  | 'DELIVERY'    // 進料點收
+  | 'FABRICATION' // 廠內加工
+  | 'ERECTION'    // 現場組立
+  | 'DOCUMENT'    // 文件/材證
+  | 'WARRANTY';   // 驗收/保固
+
+export type PartnerEvalDimension =
+  | 'DELIVERY_ACCURACY'   // 供料準確度
+  | 'QUALITY'             // 加工/施工品質
+  | 'DOCUMENT_COMPLIANCE' // 文件與合規
+  | 'RESPONSIVENESS';     // 交期與配合度
+
+export type PartnerEvalSeverity =
+  | 'POSITIVE' // 亮點加分 (+5)
+  | 'MINOR'    // 輕微提醒 (-2)
+  | 'MODERATE' // 一般扣分 (-5)
+  | 'MAJOR';   // 重大出包 (-15)
+
+export type PartnerEvalApprovalStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export interface PartnerEvaluationEvent {
+  id: string;
+  partnerId: string;
+  projectId?: string;
+  projectName: string; // 系統案場名稱或手動輸入案場
+  workScope?: string;  // 例：供料、代工加工、組立施工、材質證明
+  stage: PartnerEvalStage;
+  dimension: PartnerEvalDimension;
+  severity: PartnerEvalSeverity;
+  scoreDelta: number;  // 預設 +5 / -2 / -5 / -15
+  summary: string;     // 事件白話描述
+  evidenceFiles?: StoredMediaFile[]; // 佐證照片或附件
+  occurredDate: string; // 發生/發現日期 YYYY-MM-DD
+  reportedById?: string;
+  reportedByName: string;
+  approvalStatus: PartnerEvalApprovalStatus;
+  reviewedById?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
+  reviewNote?: string;
+  isDeleted?: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface BusinessPartner {
@@ -219,7 +281,8 @@ export interface BusinessPartner {
   bpCode: string;
   name: string;
   taxId: string; // 8 碼公司統編 或 10 碼自然人身分證號
-  entityType?: 'CORPORATION' | 'NATURAL_PERSON'; // 公司法人 vs 自然人 (地主/工班師傅)
+  entityType?: 'CORPORATION' | 'NATURAL_PERSON'; // 公司法人 vs 自然人 (點工/工班/個人業主)
+  vendorKind?: 'COMPANY' | 'INDIVIDUAL_LABOR' | 'CREW_TEAM'; // 合作型態：公司行號 vs 協力人員(點工/零工) vs 工班(班頭)
   isIndividual?: boolean; // 是否為個人自然人 (個人業主不強制填身分證)
   type: 'CUSTOMER' | 'VENDOR' | 'SUBCONTRACTOR' | 'BOTH';
   isCustomer?: boolean; // 具備業主 (客戶/發包方) 身分
@@ -230,9 +293,13 @@ export interface BusinessPartner {
   serviceCategoryMain?: string; // 合作廠商主要工項大類 (主要)
   serviceCategorySub?: string; // 合作廠商主要工項子類 (主要)
   categoryMain?: string; // 第一階工料大類 (主要)
-  categorySub?: string; // 第二階專業工項 / 叫料規格備註 (對接案場工程發包字典)
-  categoryTags?: string[]; // 支援加入 2 種以上工料分類標籤 (例如: ['鋼材', '螺絲五金', '屋頂浪板'])
-  serviceCategories?: PartnerServiceCategoryItem[]; // 支援加入多項多元工種清單！
+  categorySub?: string; // 第二階專業子分類 (主要)
+  categoryTags?: string[]; // 支援加入 2 種以上工料大分類標籤
+  serviceCategories?: PartnerServiceCategoryItem[]; // 104 履歷式多項多元營運內容清單 (可指定一項主要)
+  businessItems?: string; // 營業項目 / 供應產品明細 (獨立文字欄位，可搜尋)
+  archiveReason?: string; // 封存原因標籤 (如: 已解散、已廢止、已歇業、已撤銷、已更名轉出)
+  successorPartnerId?: string; // 後繼承接新公司夥伴 ID (點擊引導跳轉)
+  predecessorPartnerId?: string; // 前身舊公司夥伴 ID (供追蹤改名/重設沿革)
   ownerIdNumber?: string; // 負責人身分證字號 (防弊/防換殼)
   representative?: string; // 負責人姓名
   contactPerson: string; // 主要聯絡人
@@ -253,6 +320,10 @@ export interface BusinessPartner {
   paymentMethodNotes?: string; // 付款方式純文字備註 (如: 固定匯台銀帳戶、只收公司票)
   isHighRisk: boolean;
   riskReason?: string;
+  isFavorite?: boolean; // ★ 常用廠商釘選
+  cooperationTier?: PartnerCooperationTier; // 合作分級 (主力首選 / 正常合作 / 試用觀察 / 慎選 / 不再建議叫料)
+  fitTags?: string[]; // 合作特性與注意事項標籤 (例: 品質穩定、進口料源、文件／材證須複核)
+  scoreBase?: number; // 基礎分數 (預設 85，currentScore = clamp(0, 100, scoreBase + 已審核事件加減分總和))
   currentScore?: number; // 廠商評鑑分數 (0 ~ 100)
   status?: 'ACTIVE' | 'PENDING' | 'WARNING' | 'SUSPENDED' | 'PAYMENT_LOCKED';
   companyId: string;

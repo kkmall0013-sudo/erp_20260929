@@ -21,13 +21,20 @@ import {
   CategoryPastelTheme,
   UNIFORM_TAG_BADGE_CLASS,
   UNIFORM_TAG_SELECTED_CLASS,
-  getPartnerPrimaryCategory,
   getProjectStatusMeta
 } from './partnerWorkspaceUtils';
 import {
   mapBankCheckToPartnerChequeRecord,
   PartnerFundTransaction
 } from './partnerFundsUtils';
+import type { PartnerEvalSummary } from '../../db/sqlite';
+import {
+  derivePartnerRowMeta,
+  PartnerEvalScoreBadges,
+  PartnerFavoriteStarButton,
+  PartnerFitTagsRow,
+  PartnerLineageLinks
+} from './PartnerDirectoryBadges';
 
 interface PartnerDirectoryCardViewProps {
   pagedPartners: BusinessPartner[];
@@ -35,6 +42,7 @@ interface PartnerDirectoryCardViewProps {
   activeTab: PartnerTabKey;
   partnerProjectMap: Map<string, PartnerProjectSummary>;
   partnerFundsMap?: Map<string, PartnerFundTransaction[]>;
+  evalSummaryMap?: Map<string, PartnerEvalSummary>;
   selectedMainCategory: string;
   onSelectMainCategory: (tag: string) => void;
   vendorSortMode?: VendorSortMode;
@@ -48,6 +56,8 @@ interface PartnerDirectoryCardViewProps {
   onOpenAddCard: (partner: BusinessPartner) => void;
   onUpgradeClient: (partner: BusinessPartner) => void;
   onRequestDeletePartner: (req: DeletePartnerRequest) => void;
+  onToggleFavorite?: (partner: BusinessPartner) => void;
+  onJumpToPartner?: (partnerId: string) => void;
 }
 
 export const PartnerDirectoryCardView: React.FC<PartnerDirectoryCardViewProps> = ({
@@ -56,6 +66,7 @@ export const PartnerDirectoryCardView: React.FC<PartnerDirectoryCardViewProps> =
   activeTab,
   partnerProjectMap,
   partnerFundsMap,
+  evalSummaryMap,
   selectedMainCategory,
   onSelectMainCategory,
   vendorSortMode = 'CODE',
@@ -68,10 +79,19 @@ export const PartnerDirectoryCardView: React.FC<PartnerDirectoryCardViewProps> =
   onSelectChequeDetail,
   onOpenAddCard,
   onUpgradeClient,
-  onRequestDeletePartner
+  onRequestDeletePartner,
+  onToggleFavorite,
+  onJumpToPartner
 }) => {
   const isClientView = activeTab === 'ACTIVE_CLIENTS' || activeTab === 'CLIENTS';
   const useCategoryColors = !isClientView && vendorSortMode === 'CATEGORY';
+
+  const partnerByIdMap = useMemo(() => {
+    const map = new Map<string, BusinessPartner>();
+    const source = allPartners.length > 0 ? allPartners : pagedPartners;
+    source.forEach(item => map.set(item.id, item));
+    return map;
+  }, [allPartners, pagedPartners]);
 
   const partnerGroupMap = useMemo(() => {
     const map = new Map<string, BusinessPartner[]>();
@@ -94,20 +114,29 @@ export const PartnerDirectoryCardView: React.FC<PartnerDirectoryCardViewProps> =
         const firstCheckTx = partnerFunds.find(f => f.linkedBankCheck);
         const cardCount = p.businessCards?.length || 0;
         const ongoingProjects = partnerProjectMap.get(p.id)?.ongoingProjects || [];
-        const tags =
-          p.categoryTags && p.categoryTags.length > 0
-            ? p.categoryTags
-            : p.categoryMain || p.serviceCategoryMain
-            ? [p.categoryMain || p.serviceCategoryMain!]
-            : [];
-
-        const groupMembers = p.partnerGroupId ? partnerGroupMap.get(p.partnerGroupId) || [] : [];
-        const sisterMembers = groupMembers.filter(m => m.id !== p.id);
-        const primaryCategory = getPartnerPrimaryCategory(p);
-        const catTheme = useCategoryColors ? categoryColorMap?.get(primaryCategory) : undefined;
+        const evalSummary = evalSummaryMap?.get(p.id);
+        const {
+          isSuspended,
+          successor,
+          predecessor,
+          groupMembers,
+          sisterMembers,
+          primaryCategory,
+          primarySub,
+          extraServiceCount,
+          vendorKindMeta,
+          tier,
+          tierMeta,
+          effectiveScore,
+          fitTags,
+          activeBranchCount
+        } = derivePartnerRowMeta(p, partnerByIdMap, partnerGroupMap, evalSummary);
+        const catTheme = useCategoryColors && !isSuspended ? categoryColorMap?.get(primaryCategory) : undefined;
         const isRecent = recentPartnerId === p.id;
         const cardSurfaceCls = isRecent
           ? 'bg-emerald-50/80 border-emerald-400 ring-1 ring-emerald-300'
+          : isSuspended
+          ? 'bg-slate-100/90 border-slate-300 text-slate-600'
           : catTheme
           ? catTheme.cardClass
           : 'bg-white border-slate-200 hover:border-indigo-300';
@@ -123,6 +152,11 @@ export const PartnerDirectoryCardView: React.FC<PartnerDirectoryCardViewProps> =
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 flex-wrap">
+                    <PartnerFavoriteStarButton
+                      partner={p}
+                      canWrite={canWrite}
+                      onToggleFavorite={onToggleFavorite}
+                    />
                     <span className="font-mono text-xs font-bold text-slate-400">{p.bpCode}</span>
                     {p.isCustomer && p.isVendor ? (
                       <span className="text-[10px] px-1.5 py-0.5 rounded font-bold bg-purple-100 text-purple-800 whitespace-nowrap">
@@ -137,6 +171,24 @@ export const PartnerDirectoryCardView: React.FC<PartnerDirectoryCardViewProps> =
                         合作廠商
                       </span>
                     )}
+                    {vendorKindMeta && (
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold whitespace-nowrap ${vendorKindMeta.badgeClass}`}>
+                        {vendorKindMeta.shortLabel}
+                      </span>
+                    )}
+                    {p.isVendor && !isSuspended && tier !== 'STANDARD' && (
+                      <span
+                        className={`text-[10px] px-1.5 py-0.5 rounded border font-bold whitespace-nowrap ${tierMeta.badgeClass}`}
+                        title={tierMeta.description}
+                      >
+                        {tierMeta.shortLabel}
+                      </span>
+                    )}
+                    {isSuspended && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded font-bold bg-slate-200 text-slate-700 border border-slate-300 whitespace-nowrap">
+                        {p.archiveReason || '已停業'}
+                      </span>
+                    )}
                     {sisterMembers.length > 0 && (
                       <span
                         className="text-[10px] px-1.5 py-0.5 rounded font-bold bg-violet-100 text-violet-800 border border-violet-200 inline-flex items-center gap-0.5 whitespace-nowrap"
@@ -149,24 +201,37 @@ export const PartnerDirectoryCardView: React.FC<PartnerDirectoryCardViewProps> =
                       </span>
                     )}
                   </div>
-                  <h3 className="text-sm font-bold text-slate-900 truncate mt-1" title={p.name}>
+                  <h3
+                    className={`text-sm font-bold truncate mt-1 ${
+                      isSuspended ? 'text-slate-600 line-through decoration-slate-400/70' : 'text-slate-900'
+                    }`}
+                    title={p.name}
+                  >
                     {p.name}
                   </h3>
-                  {sisterMembers.length > 0 && (
-                    <p
-                      className="text-[10px] text-violet-700 truncate mt-0.5"
-                      title={sisterMembers.map(s => `${s.name}${s.taxId ? ` (${s.taxId})` : ''}`).join('、')}
-                    >
-                      關聯體系：{sisterMembers.map(s => s.name).join('、')}
-                    </p>
-                  )}
+                  <PartnerLineageLinks
+                    successor={successor}
+                    predecessor={predecessor}
+                    sisterMembers={sisterMembers}
+                    onJumpToPartner={onJumpToPartner}
+                    variant="card"
+                  />
                 </div>
 
-                {p.isHighRisk && (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-700 shrink-0 whitespace-nowrap">
-                    高風險
-                  </span>
-                )}
+                <div className="flex flex-col items-end gap-1 shrink-0">
+                  <PartnerEvalScoreBadges
+                    partner={p}
+                    isSuspended={isSuspended}
+                    effectiveScore={effectiveScore}
+                    evalSummary={evalSummary}
+                    compact={false}
+                  />
+                  {p.isHighRisk && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-700 whitespace-nowrap">
+                      高風險
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="space-y-2 text-xs text-slate-600">
@@ -209,42 +274,49 @@ export const PartnerDirectoryCardView: React.FC<PartnerDirectoryCardViewProps> =
                     )}
                   </div>
                 ) : (
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-slate-400 text-[11px]">分類：</span>
-                    {tags.map((tag, tIdx) => {
-                      const isSelectedTag = selectedMainCategory === tag;
-                      const tagColorObj = useCategoryColors ? categoryColorMap?.get(tag) : undefined;
-                      const tagCls = useCategoryColors
-                        ? isSelectedTag
-                          ? tagColorObj?.selectedBadgeClass || UNIFORM_TAG_SELECTED_CLASS
-                          : tagColorObj?.badgeClass || UNIFORM_TAG_BADGE_CLASS
-                        : isSelectedTag
-                        ? UNIFORM_TAG_SELECTED_CLASS
-                        : UNIFORM_TAG_BADGE_CLASS;
-
-                      return (
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-slate-400 text-[11px]">分類：</span>
+                      {primaryCategory !== '未分類' && (
                         <button
-                          key={tIdx}
                           type="button"
                           onClick={e => {
                             e.stopPropagation();
-                            onSelectMainCategory(tag === selectedMainCategory ? 'ALL' : tag);
+                            onSelectMainCategory(
+                              primaryCategory === selectedMainCategory ? 'ALL' : primaryCategory
+                            );
                           }}
-                          className={`text-[10px] px-1.5 py-0.5 rounded font-bold flex items-center gap-0.5 transition-colors cursor-pointer whitespace-nowrap ${tagCls}`}
-                          title={`點擊快速篩選標籤「${tag}」`}
+                          className={`text-[10px] px-1.5 py-0.5 rounded font-bold flex items-center gap-0.5 transition-colors cursor-pointer whitespace-nowrap ${
+                            useCategoryColors
+                              ? selectedMainCategory === primaryCategory
+                                ? catTheme?.selectedBadgeClass || UNIFORM_TAG_SELECTED_CLASS
+                                : catTheme?.badgeClass || UNIFORM_TAG_BADGE_CLASS
+                              : selectedMainCategory === primaryCategory
+                              ? UNIFORM_TAG_SELECTED_CLASS
+                              : UNIFORM_TAG_BADGE_CLASS
+                          }`}
+                          title={`點擊快速篩選標籤「${primaryCategory}」`}
                         >
-                          {tag}
+                          {primaryCategory}
                         </button>
-                      );
-                    })}
-                    {(p.categorySub || p.serviceCategorySub) && (
-                      <span
-                        className="text-[10px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded border border-slate-200 font-medium"
-                        title={`細部專長/叫料項目：${p.categorySub || p.serviceCategorySub}`}
-                      >
-                        {p.categorySub || p.serviceCategorySub}
-                      </span>
+                      )}
+                      {primarySub && (
+                        <span className="text-[10px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded border border-slate-200 font-medium">
+                          {primarySub}
+                        </span>
+                      )}
+                      {extraServiceCount > 0 && (
+                        <span className="text-[10px] font-mono text-slate-500 font-semibold">
+                          +{extraServiceCount}
+                        </span>
+                      )}
+                    </div>
+                    {p.businessItems && (
+                      <div className="text-[10px] text-slate-500 truncate" title={p.businessItems}>
+                        營業：{p.businessItems}
+                      </div>
                     )}
+                    <PartnerFitTagsRow fitTags={fitTags} compact={false} />
                   </div>
                 )}
 
@@ -258,16 +330,11 @@ export const PartnerDirectoryCardView: React.FC<PartnerDirectoryCardViewProps> =
                 <div className="flex items-center gap-2 text-slate-600">
                   <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                   <span className="truncate flex-1">{p.address || '未登記通訊地址'}</span>
-                  {(() => {
-                    const activeBranchCount = (p.addresses || []).filter(
-                      a => !a.isHistorical && !a.isDeleted
-                    ).length;
-                    return activeBranchCount > 1 ? (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 font-bold shrink-0">
-                        {activeBranchCount}據點
-                      </span>
-                    ) : null;
-                  })()}
+                  {activeBranchCount > 1 && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 font-bold shrink-0">
+                      {activeBranchCount}據點
+                    </span>
+                  )}
                 </div>
               </div>
 

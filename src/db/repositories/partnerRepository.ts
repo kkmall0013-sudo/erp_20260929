@@ -147,6 +147,15 @@ export function getAllBusinessPartners(): BusinessPartner[] {
   try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN preferredPaymentMethod TEXT DEFAULT 'TRANSFER';`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN branchCode TEXT;`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN branchName TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN vendorKind TEXT DEFAULT 'COMPANY';`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN businessItems TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN archiveReason TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN successorPartnerId TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN predecessorPartnerId TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN isFavorite INTEGER DEFAULT 0;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN cooperationTier TEXT DEFAULT 'STANDARD';`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN fitTags TEXT DEFAULT '[]';`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN scoreBase REAL DEFAULT 85;`); } catch (_) {}
 
   const bpRes = dbInstance.exec(`
     SELECT 
@@ -156,7 +165,9 @@ export function getAllBusinessPartners(): BusinessPartner[] {
       hasInvoice, paymentTermsDays, isHighRisk, riskReason, currentScore, status, companyId,
       isDeleted, version, createdAt, updatedAt, serviceCategories,
       isIndividual, categoryMain, categorySub, categoryTags, paymentMethodNotes,
-      partnerGroupId, partnerGroupName, fax, preferredPaymentMethod, branchCode, branchName
+      partnerGroupId, partnerGroupName, fax, preferredPaymentMethod, branchCode, branchName,
+      vendorKind, businessItems, archiveReason, successorPartnerId, predecessorPartnerId,
+      isFavorite, cooperationTier, fitTags, scoreBase
     FROM business_partners
     WHERE isDeleted = 0
     ORDER BY bpCode;
@@ -310,12 +321,25 @@ export function getAllBusinessPartners(): BusinessPartner[] {
       if (v[33]) parsedServiceCategories = JSON.parse(String(v[33]));
     } catch (e) {}
 
+    const primarySc = Array.isArray(parsedServiceCategories)
+      ? (parsedServiceCategories.find((s: any) => s?.isPrimary) || parsedServiceCategories[0])
+      : null;
+    const resolvedCategoryMain =
+      (v[35] ? String(v[35]) : '') ||
+      (v[9] ? String(v[9]) : '') ||
+      (primarySc?.main ? String(primarySc.main) : '');
+    const resolvedCategorySub =
+      (v[36] ? String(v[36]) : '') ||
+      (v[10] ? String(v[10]) : '') ||
+      (primarySc?.sub ? String(primarySc.sub) : '');
+
     return {
       id,
       bpCode: String(v[1]),
       name: String(v[2]),
       taxId: String(v[3]),
       entityType: (v[4] as BusinessPartner['entityType']) || 'CORPORATION',
+      vendorKind: ((v[45] ? String(v[45]) : '') as BusinessPartner['vendorKind']) || 'COMPANY',
       isIndividual: v[34] !== null && v[34] !== undefined ? Boolean(v[34]) : ((v[4] as any) === 'NATURAL_PERSON'),
       type: bType,
       isCustomer: isCust,
@@ -323,9 +347,10 @@ export function getAllBusinessPartners(): BusinessPartner[] {
       convertedFromVendorId: v[8] ? String(v[8]) : undefined,
       partnerGroupId: v[39] ? String(v[39]) : undefined,
       partnerGroupName: v[40] ? String(v[40]) : undefined,
-      serviceCategoryMain: v[9] ? String(v[9]) : undefined,
-      categoryMain: v[35] ? String(v[35]) : (v[9] ? String(v[9]) : undefined),
-      categorySub: v[36] ? String(v[36]) : (v[10] ? String(v[10]) : undefined),
+      serviceCategoryMain: resolvedCategoryMain || undefined,
+      serviceCategorySub: resolvedCategorySub || undefined,
+      categoryMain: resolvedCategoryMain || undefined,
+      categorySub: resolvedCategorySub || undefined,
       categoryTags: (() => {
         let tags: string[] = [];
         if (v[37]) {
@@ -334,13 +359,22 @@ export function getAllBusinessPartners(): BusinessPartner[] {
             if (Array.isArray(raw)) tags = raw.map(s => String(s).trim()).filter(Boolean);
           } catch (_) {}
         }
-        if (tags.length === 0 && (v[35] || v[9])) {
-          const fallback = String(v[35] || v[9] || '').trim();
-          if (fallback) tags = [fallback];
+        if (Array.isArray(parsedServiceCategories)) {
+          for (const sc of parsedServiceCategories) {
+            const m = String(sc?.main || '').trim();
+            if (m && !tags.includes(m)) tags.push(m);
+          }
+        }
+        if (tags.length === 0 && resolvedCategoryMain) {
+          tags = [resolvedCategoryMain];
         }
         return tags;
       })(),
       serviceCategories: parsedServiceCategories,
+      businessItems: v[46] ? String(v[46]) : undefined,
+      archiveReason: v[47] ? String(v[47]) : undefined,
+      successorPartnerId: v[48] ? String(v[48]) : undefined,
+      predecessorPartnerId: v[49] ? String(v[49]) : undefined,
       ownerIdNumber: v[11] ? String(v[11]) : undefined,
       representative: v[12] ? String(v[12]) : undefined,
       contactPerson: String(v[13] || ''),
@@ -361,6 +395,18 @@ export function getAllBusinessPartners(): BusinessPartner[] {
       paymentMethodNotes: v[38] ? String(v[38]) : undefined,
       isHighRisk: Boolean(v[24]),
       riskReason: v[25] ? String(v[25]) : undefined,
+      isFavorite: Boolean(Number(v[50] || 0)),
+      cooperationTier: ((v[51] ? String(v[51]) : 'STANDARD') as BusinessPartner['cooperationTier']),
+      fitTags: (() => {
+        if (!v[52]) return [];
+        try {
+          const parsed = JSON.parse(String(v[52]));
+          return Array.isArray(parsed) ? parsed.map(s => String(s).trim()).filter(Boolean) : [];
+        } catch (_) {
+          return [];
+        }
+      })(),
+      scoreBase: v[53] !== null && v[53] !== undefined && Number.isFinite(Number(v[53])) ? Number(v[53]) : 85,
       currentScore: Number(v[26] ?? 85),
       status: (v[27] as BusinessPartner['status']) || 'ACTIVE',
       companyId: String(v[28] || 'COMP-01'),
@@ -454,10 +500,39 @@ export function saveBusinessPartner(
   const bankAccount = partner.bankAccount || primaryBank?.accountNumber || '';
   const bankAccountName = partner.bankAccountName || primaryBank?.accountName || partner.name;
 
-  const tagsToSave = Array.isArray(partner.categoryTags) && partner.categoryTags.length > 0
-    ? Array.from(new Set(partner.categoryTags.map(s => String(s).trim()).filter(Boolean)))
-    : (partner.categoryMain ? [partner.categoryMain.trim()] : []);
-  const primaryCategory = tagsToSave[0] || partner.categoryMain || partner.serviceCategoryMain || '';
+  let normalizedServiceCats = Array.isArray(partner.serviceCategories)
+    ? partner.serviceCategories
+        .map((sc, idx) => ({
+          id: sc.id || `SC-${idx + 1}`,
+          main: String(sc.main || '').trim(),
+          sub: String(sc.sub || '').trim(),
+          isPrimary: Boolean(sc.isPrimary)
+        }))
+        .filter(sc => Boolean(sc.main))
+    : [];
+
+  if (normalizedServiceCats.length === 0 && (partner.categoryMain || partner.serviceCategoryMain)) {
+    normalizedServiceCats = [{
+      id: `SC-${Date.now().toString().slice(-5)}`,
+      main: String(partner.categoryMain || partner.serviceCategoryMain || '').trim(),
+      sub: String(partner.categorySub || partner.serviceCategorySub || '').trim(),
+      isPrimary: true
+    }];
+  } else if (normalizedServiceCats.length > 0 && !normalizedServiceCats.some(s => s.isPrimary)) {
+    normalizedServiceCats[0] = { ...normalizedServiceCats[0], isPrimary: true };
+  }
+
+  const primaryServiceCat = normalizedServiceCats.find(s => s.isPrimary) || normalizedServiceCats[0];
+  const tagsToSave = Array.from(
+    new Set([
+      ...(primaryServiceCat ? [primaryServiceCat.main] : []),
+      ...normalizedServiceCats.map(s => s.main),
+      ...(Array.isArray(partner.categoryTags) ? partner.categoryTags.map(s => String(s).trim()).filter(Boolean) : [])
+    ])
+  );
+  const primaryCategory = primaryServiceCat?.main || tagsToSave[0] || partner.categoryMain || partner.serviceCategoryMain || '';
+  const primarySub = primaryServiceCat?.sub || partner.categorySub || partner.serviceCategorySub || '';
+  const resolvedVendorKind = partner.vendorKind || 'COMPANY';
 
   try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN paymentMethodNotes TEXT;`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN partnerGroupId TEXT;`); } catch (_) {}
@@ -466,6 +541,15 @@ export function saveBusinessPartner(
   try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN preferredPaymentMethod TEXT DEFAULT 'TRANSFER';`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN branchCode TEXT;`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN branchName TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN vendorKind TEXT DEFAULT 'COMPANY';`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN businessItems TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN archiveReason TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN successorPartnerId TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN predecessorPartnerId TEXT;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN isFavorite INTEGER DEFAULT 0;`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN cooperationTier TEXT DEFAULT 'STANDARD';`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN fitTags TEXT DEFAULT '[]';`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN scoreBase REAL DEFAULT 85;`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE partner_addresses ADD COLUMN phone TEXT;`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE partner_addresses ADD COLUMN fax TEXT;`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE partner_addresses ADD COLUMN contactPerson TEXT;`); } catch (_) {}
@@ -473,14 +557,20 @@ export function saveBusinessPartner(
   try { dbInstance.run(`ALTER TABLE partner_contacts ADD COLUMN addressId TEXT;`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE partner_contacts ADD COLUMN branchLabel TEXT;`); } catch (_) {}
 
+  const cleanFitTags = Array.from(
+    new Set((partner.fitTags || []).map(t => String(t).trim()).filter(Boolean))
+  );
+
   dbInstance.run(`
     INSERT INTO business_partners (
       id, bpCode, name, taxId, entityType, type, isCustomer, isVendor, convertedFromVendorId,
       partnerGroupId, partnerGroupName,
       serviceCategoryMain, serviceCategorySub, serviceCategories, ownerIdNumber, representative, contactPerson,
       phone, fax, email, address, bankName, bankCode, branchCode, branchName, bankAccount, bankAccountName, preferredPaymentMethod, bankFeePayer,
-      hasInvoice, paymentTermsDays, paymentMethodNotes, isHighRisk, riskReason, currentScore, status, companyId,
-      isDeleted, version, createdAt, updatedAt, isIndividual, categoryMain, categorySub, categoryTags
+      hasInvoice, paymentTermsDays, paymentMethodNotes, isHighRisk, riskReason,
+      isFavorite, cooperationTier, fitTags, scoreBase, currentScore, status, companyId,
+      isDeleted, version, createdAt, updatedAt, isIndividual, vendorKind, categoryMain, categorySub, categoryTags,
+      businessItems, archiveReason, successorPartnerId, predecessorPartnerId
     ) VALUES (
       '${targetId}',
       '${targetCode.replace(/'/g, "''")}',
@@ -494,8 +584,8 @@ export function saveBusinessPartner(
       ${partner.partnerGroupId ? `'${partner.partnerGroupId.replace(/'/g, "''")}'` : 'NULL'},
       ${partner.partnerGroupName ? `'${partner.partnerGroupName.replace(/'/g, "''")}'` : 'NULL'},
       ${primaryCategory ? `'${primaryCategory.replace(/'/g, "''")}'` : 'NULL'},
-      ${partner.serviceCategorySub ? `'${partner.serviceCategorySub.replace(/'/g, "''")}'` : 'NULL'},
-      ${partner.serviceCategories && partner.serviceCategories.length > 0 ? `'${JSON.stringify(partner.serviceCategories).replace(/'/g, "''")}'` : 'NULL'},
+      ${primarySub ? `'${primarySub.replace(/'/g, "''")}'` : 'NULL'},
+      ${normalizedServiceCats.length > 0 ? `'${JSON.stringify(normalizedServiceCats).replace(/'/g, "''")}'` : 'NULL'},
       ${partner.ownerIdNumber ? `'${partner.ownerIdNumber.replace(/'/g, "''")}'` : 'NULL'},
       ${partner.representative ? `'${partner.representative.replace(/'/g, "''")}'` : 'NULL'},
       '${primaryContact.replace(/'/g, "''")}',
@@ -516,6 +606,10 @@ export function saveBusinessPartner(
       ${partner.paymentMethodNotes ? `'${partner.paymentMethodNotes.replace(/'/g, "''")}'` : 'NULL'},
       ${partner.isHighRisk ? 1 : 0},
       ${partner.riskReason ? `'${partner.riskReason.replace(/'/g, "''")}'` : 'NULL'},
+      ${partner.isFavorite ? 1 : 0},
+      '${partner.cooperationTier || 'STANDARD'}',
+      '${JSON.stringify(cleanFitTags).replace(/'/g, "''")}',
+      ${partner.scoreBase ?? 85},
       ${partner.currentScore ?? 85},
       '${partner.status || 'ACTIVE'}',
       '${partner.companyId || 'COMP-01'}',
@@ -524,9 +618,14 @@ export function saveBusinessPartner(
       '${partner.createdAt || now}',
       '${now}',
       ${partner.isIndividual || partner.entityType === 'NATURAL_PERSON' ? 1 : 0},
+      '${resolvedVendorKind}',
       ${primaryCategory ? `'${primaryCategory.replace(/'/g, "''")}'` : 'NULL'},
-      ${partner.categorySub || partner.serviceCategorySub ? `'${(partner.categorySub || partner.serviceCategorySub || '').replace(/'/g, "''")}'` : 'NULL'},
-      '${JSON.stringify(tagsToSave).replace(/'/g, "''")}'
+      ${primarySub ? `'${primarySub.replace(/'/g, "''")}'` : 'NULL'},
+      '${JSON.stringify(tagsToSave).replace(/'/g, "''")}',
+      ${partner.businessItems?.trim() ? `'${partner.businessItems.trim().replace(/'/g, "''")}'` : 'NULL'},
+      ${partner.archiveReason?.trim() ? `'${partner.archiveReason.trim().replace(/'/g, "''")}'` : 'NULL'},
+      ${partner.successorPartnerId?.trim() ? `'${partner.successorPartnerId.trim().replace(/'/g, "''")}'` : 'NULL'},
+      ${partner.predecessorPartnerId?.trim() ? `'${partner.predecessorPartnerId.trim().replace(/'/g, "''")}'` : 'NULL'}
     )
     ON CONFLICT(id) DO UPDATE SET
       bpCode = excluded.bpCode,
@@ -546,6 +645,11 @@ export function saveBusinessPartner(
       categorySub = excluded.categorySub,
       categoryTags = excluded.categoryTags,
       isIndividual = excluded.isIndividual,
+      vendorKind = excluded.vendorKind,
+      businessItems = excluded.businessItems,
+      archiveReason = excluded.archiveReason,
+      successorPartnerId = excluded.successorPartnerId,
+      predecessorPartnerId = excluded.predecessorPartnerId,
       ownerIdNumber = excluded.ownerIdNumber,
       representative = excluded.representative,
       contactPerson = excluded.contactPerson,
@@ -566,6 +670,10 @@ export function saveBusinessPartner(
       paymentMethodNotes = excluded.paymentMethodNotes,
       isHighRisk = excluded.isHighRisk,
       riskReason = excluded.riskReason,
+      isFavorite = excluded.isFavorite,
+      cooperationTier = excluded.cooperationTier,
+      fitTags = excluded.fitTags,
+      scoreBase = excluded.scoreBase,
       currentScore = excluded.currentScore,
       status = excluded.status,
       companyId = excluded.companyId,

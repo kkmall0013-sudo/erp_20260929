@@ -5,7 +5,7 @@ import { ensurePostalCatalogSeeded } from '../repositories/postalCatalogReposito
 import { clearAllInternalAssets, resetInternalAssetsToDefault } from '../../utils/internalAssetStore';
 import { clearAllSpeedDrafts } from '../../components/inbound/excelInboundEngine';
 import { TIANTAO_ENTITIES_APPLIED_KEY } from './tiantaoEntitiesPreset';
-import { TIANTAO_PARTNERS_APPLIED_KEY } from './tiantaoPartnersPreset';
+import { TIANTAO_PARTNERS_APPLIED_KEY, TIANTAO_PARTNERS_V2_KEY } from './tiantaoPartnersPreset';
 
 // 所有業務單據、組織、夥伴、財務與歷程資料表（乾淨原廠還原時將徹底清空）
 const BUSINESS_AND_USER_DATA_TABLES = [
@@ -405,6 +405,15 @@ export function resetToCleanFactoryState(operatorName: string = '系統架構師
     dbInstance.run(`
       INSERT INTO app_configs (id, configKey, configValue, description, valueType, isDeleted, version, updatedBy, createdAt, updatedAt)
       VALUES ('APP-CFG-TT-PARTNERS', '${TIANTAO_PARTNERS_APPLIED_KEY}', 'SKIPPED', '是否已套用正式「廠商及客戶」連絡明細名冊初始化資料', 'STRING', 0, 1, 'SUPERADMIN', '${nowDate}', '${nowDate}')
+      ON CONFLICT(configKey) DO UPDATE SET
+        configValue = 'SKIPPED',
+        isDeleted = 0,
+        updatedBy = 'SUPERADMIN',
+        updatedAt = '${nowDate}';
+    `);
+    dbInstance.run(`
+      INSERT INTO app_configs (id, configKey, configValue, description, valueType, isDeleted, version, updatedBy, createdAt, updatedAt)
+      VALUES ('APP-CFG-TT-PARTNERS-V2', '${TIANTAO_PARTNERS_V2_KEY}', 'SKIPPED', '是否已執行 1217 查核版專業分類與合作廠商清空重建', 'STRING', 0, 1, 'SUPERADMIN', '${nowDate}', '${nowDate}')
       ON CONFLICT(configKey) DO UPDATE SET
         configValue = 'SKIPPED',
         isDeleted = 0,

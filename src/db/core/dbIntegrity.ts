@@ -7,7 +7,7 @@ import { ensureUsersAndFinanceIntegrity } from './dbIntegrityUsersAndFinance';
 import { ensurePostalCatalogSeeded, syncPostalCatalogToUtility } from '../repositories/postalCatalogRepository';
 import { reseedDocumentSequences } from '../repositories/sequenceRepository';
 import { ensureTiantao1112EntitiesInitialized } from './tiantaoEntitiesPreset';
-import { ensureTiantaoPartnersInitialized } from './tiantaoPartnersPreset';
+import { ensureAdditionalTiantaoPartnersSeeded, ensureTiantaoPartnersInitialized } from './tiantaoPartnersPreset';
 
 // 平滑資料庫完整性修復器 (保證現有快照升級時表結構與種子資料齊全)
 export function ensureDatabaseIntegrity(db: Database): void {
@@ -434,9 +434,47 @@ export function ensureDatabaseIntegrity(db: Database): void {
   try { db.run(`ALTER TABLE partner_cheque_records ADD COLUMN chequeFiles TEXT;`); } catch (e) {}
 
   try { db.run(`ALTER TABLE business_partners ADD COLUMN isIndividual INTEGER DEFAULT 0;`); } catch (e) {}
+  try { db.run(`ALTER TABLE business_partners ADD COLUMN vendorKind TEXT DEFAULT 'COMPANY';`); } catch (e) {}
   try { db.run(`ALTER TABLE business_partners ADD COLUMN categoryMain TEXT;`); } catch (e) {}
   try { db.run(`ALTER TABLE business_partners ADD COLUMN categorySub TEXT;`); } catch (e) {}
   try { db.run(`ALTER TABLE business_partners ADD COLUMN categoryTags TEXT DEFAULT '[]';`); } catch (e) {}
+  try { db.run(`ALTER TABLE business_partners ADD COLUMN businessItems TEXT;`); } catch (e) {}
+  try { db.run(`ALTER TABLE business_partners ADD COLUMN archiveReason TEXT;`); } catch (e) {}
+  try { db.run(`ALTER TABLE business_partners ADD COLUMN successorPartnerId TEXT;`); } catch (e) {}
+  try { db.run(`ALTER TABLE business_partners ADD COLUMN predecessorPartnerId TEXT;`); } catch (e) {}
+  try { db.run(`ALTER TABLE business_partners ADD COLUMN isFavorite INTEGER DEFAULT 0;`); } catch (e) {}
+  try { db.run(`ALTER TABLE business_partners ADD COLUMN cooperationTier TEXT DEFAULT 'STANDARD';`); } catch (e) {}
+  try { db.run(`ALTER TABLE business_partners ADD COLUMN fitTags TEXT DEFAULT '[]';`); } catch (e) {}
+  try { db.run(`ALTER TABLE business_partners ADD COLUMN scoreBase REAL DEFAULT 85;`); } catch (e) {}
+
+  try {
+    db.run(`
+      CREATE TABLE IF NOT EXISTS partner_evaluation_events (
+        id TEXT PRIMARY KEY,
+        partnerId TEXT NOT NULL,
+        projectId TEXT,
+        projectName TEXT NOT NULL,
+        workScope TEXT,
+        stage TEXT NOT NULL DEFAULT 'DELIVERY',
+        dimension TEXT NOT NULL DEFAULT 'QUALITY',
+        severity TEXT NOT NULL DEFAULT 'MODERATE',
+        scoreDelta REAL NOT NULL DEFAULT -5,
+        summary TEXT NOT NULL,
+        evidenceFiles TEXT DEFAULT '[]',
+        occurredDate TEXT NOT NULL,
+        reportedById TEXT,
+        reportedByName TEXT NOT NULL,
+        approvalStatus TEXT NOT NULL DEFAULT 'PENDING',
+        reviewedById TEXT,
+        reviewedByName TEXT,
+        reviewedAt TEXT,
+        reviewNote TEXT,
+        isDeleted INTEGER DEFAULT 0,
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL
+      );
+    `);
+  } catch (e) {}
 
   try { db.run(`ALTER TABLE project_sites ADD COLUMN postalCode TEXT;`); } catch (e) {}
   try { db.run(`ALTER TABLE project_sites ADD COLUMN city TEXT;`); } catch (e) {}
@@ -496,7 +534,28 @@ export function ensureDatabaseIntegrity(db: Database): void {
 
   const cleanMode = isFactoryCleanMode(db);
 
-  if (!cleanMode) {
+  // 確保企業實體擁有歷史地址留存與完整地址擴充欄位
+  ensureCompanyExtendedColumns(db);
+
+  // 依據 11-12 月公司資料單次建立田頭營運法人（僅於未套用旗標且資料庫淨空時執行）
+  ensureTiantao1112EntitiesInitialized(db);
+
+  // 依據 1217 查核版合作廠商清冊單次清空重建連絡明細與 17×70 專業分類（非原廠清空模式時執行）
+  ensureTiantaoPartnersInitialized(db);
+
+  // 補建後續查詢新增之合作廠商及關聯企業（如金大祥鋼鐵、鈺山鋼鐵）
+  ensureAdditionalTiantaoPartnersSeeded(db);
+
+  let isV2PartnersApplied = false;
+  try {
+    const v2Res = db.exec(
+      `SELECT configValue FROM app_configs WHERE configKey = 'APP_TIANTAO_PARTNERS_1217_V2' AND isDeleted = 0 LIMIT 1;`
+    );
+    isV2PartnersApplied =
+      v2Res.length > 0 && v2Res[0].values.length > 0 && String(v2Res[0].values[0][0]) === 'true';
+  } catch (_) {}
+
+  if (!cleanMode && !isV2PartnersApplied) {
     try {
       const bpCount = db.exec(`SELECT count(*) FROM project_budget_partners;`);
       if (!bpCount.length || Number(bpCount[0].values[0][0]) === 0) {
@@ -568,15 +627,6 @@ export function ensureDatabaseIntegrity(db: Database): void {
       }
     } catch (e) {}
   }
-
-  // 確保企業實體擁有歷史地址留存與完整地址擴充欄位
-  ensureCompanyExtendedColumns(db);
-
-  // 依據 11-12 月公司資料單次建立田頭營運法人（僅於未套用旗標且資料庫淨空時執行）
-  ensureTiantao1112EntitiesInitialized(db);
-
-  // 依據「廠商及客戶」名冊單次建立連絡明細（業主名冊＋合作廠商，僅於未套用旗標且夥伴表淨空時執行）
-  ensureTiantaoPartnersInitialized(db);
 
   ensureUsersAndFinanceIntegrity(db);
 

@@ -10,6 +10,7 @@ export * from './core/dbIntegrity';
 export * from './core/dbIntegrityUsersAndFinance';
 export * from './core/dbSeed';
 export * from './core/tiantaoEntitiesPreset';
+export * from './core/tiantaoPartnersPreset';
 export * from './core/dbInit';
 
 export * from './repositories/auditRepository';
@@ -21,6 +22,7 @@ export * from './repositories/projectCatalogRepository';
 export * from './repositories/projectRepository';
 export * from './repositories/partnerRepository';
 export * from './repositories/partnerSubRecordsRepository';
+export * from './repositories/partnerEvaluationRepository';
 export * from './repositories/inboundCostAndAutoHelper';
 export * from './repositories/inboundRepository';
 export * from './repositories/quotationAndPoRepository';

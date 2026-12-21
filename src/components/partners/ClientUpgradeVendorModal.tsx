@@ -57,10 +57,18 @@ export const ClientUpgradeVendorModal: React.FC<ClientUpgradeVendorModalProps> =
 
   useEffect(() => {
     if (isOpen && client) {
-      setCategoryTree(getSubcontractorCategoryTree());
+      const freshTree = getSubcontractorCategoryTree();
+      setCategoryTree(freshTree);
+      const defaultMain = client.categoryMain || client.serviceCategoryMain || freshTree[0]?.category || '鋼鐵';
+      const matchedGroup = freshTree.find(c => c.category === defaultMain);
+      const defaultSub =
+        client.categorySub ||
+        client.serviceCategorySub ||
+        matchedGroup?.subCategories?.[0]?.name ||
+        '';
       setTaxId(client.taxId || '');
-      setWorkScopeMain(client.categoryMain || client.serviceCategoryMain || '鋼材');
-      setWorkScopeSub(client.categorySub || client.serviceCategorySub || client.name);
+      setWorkScopeMain(defaultMain);
+      setWorkScopeSub(defaultSub);
       setBankCode(client.bankCode || '004');
       setBankName(client.bankName || '臺灣銀行');
       setBranchCode(client.branchCode || client.bankAccounts?.[0]?.branchCode || '');
@@ -76,10 +84,13 @@ export const ClientUpgradeVendorModal: React.FC<ClientUpgradeVendorModalProps> =
 
   if (!isOpen || !client) return null;
 
+  const selectedGroup = categoryTree.find(c => c.category === workScopeMain);
+  const subCategoryOptions = selectedGroup?.subCategories || [];
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!workScopeMain.trim()) {
-      setErrorMessage('請指定該廠商之「第一階工料大類」（如鋼材、拆圖、混凝土等）');
+      setErrorMessage('請指定該廠商之「第一階專業大類」（如鋼鐵、五金、土木營造等）');
       return;
     }
     if (!bankAccount.trim()) {
@@ -89,15 +100,23 @@ export const ClientUpgradeVendorModal: React.FC<ClientUpgradeVendorModalProps> =
 
     try {
       const operator = currentUser?.fullName || '系統管理員';
+      const cleanMain = workScopeMain.trim();
+      const cleanSub = workScopeSub.trim();
+      const existingSc = (client.serviceCategories || []).filter(s => s.main !== cleanMain || s.sub !== cleanSub);
       const updated: BusinessPartner = {
         ...client,
         isVendor: true,
+        vendorKind: client.vendorKind || (client.entityType === 'NATURAL_PERSON' || client.isIndividual ? 'INDIVIDUAL_LABOR' : 'COMPANY'),
         type: 'BOTH', // 同時具備業主與廠商雙重身分
-        serviceCategoryMain: workScopeMain.trim(),
-        serviceCategorySub: workScopeSub.trim(),
-        categoryMain: workScopeMain.trim(),
-        categorySub: workScopeSub.trim(),
-        categoryTags: [workScopeMain.trim()],
+        serviceCategoryMain: cleanMain,
+        serviceCategorySub: cleanSub,
+        categoryMain: cleanMain,
+        categorySub: cleanSub,
+        categoryTags: Array.from(new Set([cleanMain, ...(client.categoryTags || [])])),
+        serviceCategories: [
+          { id: `SC-${Date.now()}-1`, main: cleanMain, sub: cleanSub, isPrimary: true },
+          ...existingSc.map(s => ({ ...s, isPrimary: false }))
+        ],
         taxId: taxId.trim(),
         bankCode: bankCode.trim(),
         bankName: bankName.trim(),
@@ -215,33 +234,51 @@ export const ClientUpgradeVendorModal: React.FC<ClientUpgradeVendorModalProps> =
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  第一階工料大類 <span className="text-rose-500">*</span>
+                  第一階專業大類 <span className="text-rose-500">*</span>
                 </label>
                 <select
                   value={workScopeMain}
-                  onChange={(e) => setWorkScopeMain(e.target.value)}
+                  onChange={(e) => {
+                    const nextMain = e.target.value;
+                    const nextGroup = categoryTree.find(c => c.category === nextMain);
+                    setWorkScopeMain(nextMain);
+                    setWorkScopeSub(nextGroup?.subCategories?.[0]?.name || '');
+                  }}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-800 font-bold focus:bg-white focus:ring-1 focus:ring-amber-500 outline-none"
                 >
-                  <option value="">-- 請選擇工料大類 --</option>
+                  <option value="">-- 請選擇專業大類 --</option>
                   {categoryTree.map(cat => (
                     <option key={cat.id} value={cat.category}>{cat.category}</option>
                   ))}
                 </select>
-                <p className="text-[10px] text-slate-400 mt-1">如：鋼材、混凝土、拆圖、屋頂浪板、機電等</p>
+                <p className="text-[10px] text-slate-400 mt-1">如：鋼鐵、五金、土木營造、水電工程等</p>
               </div>
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  第二階專業工項或公司簡稱
+                  第二階專業子分類
                 </label>
-                <input
-                  type="text"
-                  value={workScopeSub}
-                  onChange={(e) => setWorkScopeSub(e.target.value)}
-                  placeholder="例如: 鋼構加工、結構大樣圖拆圖"
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-800 focus:bg-white focus:ring-1 focus:ring-amber-500 outline-none"
-                />
-                <p className="text-[10px] text-slate-400 mt-1">選填，供案場叫料與發包時快速辨識</p>
+                {subCategoryOptions.length > 0 ? (
+                  <select
+                    value={workScopeSub}
+                    onChange={(e) => setWorkScopeSub(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-800 font-medium focus:bg-white focus:ring-1 focus:ring-amber-500 outline-none"
+                  >
+                    <option value="">（不指定子分類）</option>
+                    {subCategoryOptions.map(sub => (
+                      <option key={sub.id} value={sub.name}>{sub.name}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    value={workScopeSub}
+                    onChange={(e) => setWorkScopeSub(e.target.value)}
+                    placeholder="輸入第二階專業子分類..."
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-800 focus:bg-white focus:ring-1 focus:ring-amber-500 outline-none"
+                  />
+                )}
+                <p className="text-[10px] text-slate-400 mt-1">選填，供名單分類與叫料發包快速篩選</p>
               </div>
             </div>
           </div>

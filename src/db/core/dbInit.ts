@@ -49,7 +49,16 @@ export async function getDatabase(): Promise<Database> {
     const savedDb = localStorage.getItem('engineering_erp_sqlite_db');
     if (savedDb) {
       try {
-        const uInt8Array = new Uint8Array(JSON.parse(savedDb));
+        let uInt8Array: Uint8Array;
+        if (savedDb.startsWith('b64:') && typeof atob === 'function') {
+          const binStr = atob(savedDb.slice(4));
+          uInt8Array = new Uint8Array(binStr.length);
+          for (let i = 0; i < binStr.length; i++) {
+            uInt8Array[i] = binStr.charCodeAt(i);
+          }
+        } else {
+          uInt8Array = new Uint8Array(JSON.parse(savedDb));
+        }
         const restored = new SQL.Database(uInt8Array);
         setDbInstance(restored);
         console.log('✅ 成功從本機快照還原 SQLite 資料庫');
@@ -65,6 +74,7 @@ export async function getDatabase(): Promise<Database> {
   setDbInstance(freshDb);
   initializeTables(freshDb);
   seedInitialData(freshDb);
+  ensureDatabaseIntegrity(freshDb);
   syncPostalCatalogToUtility(freshDb);
   saveDatabaseSnapshot();
   return freshDb;

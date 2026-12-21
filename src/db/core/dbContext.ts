@@ -37,14 +37,26 @@ export function subscribeToDatabase(listener: () => void): () => void {
   };
 }
 
-// 儲存資料庫狀態至 localStorage
+function encodeBytesToBase64(bytes: Uint8Array): string {
+  if (typeof btoa === 'function') {
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      const sub = bytes.subarray(i, i + chunkSize);
+      binary += String.fromCharCode.apply(null, Array.from(sub));
+    }
+    return `b64:${btoa(binary)}`;
+  }
+  return JSON.stringify(Array.from(bytes));
+}
+
+// 儲存資料庫狀態至 localStorage（採用精簡 Base64 避免大筆數廠商資料超出瀏覽器配額）
 export function saveDatabaseSnapshot(): void {
   if (!dbInstance) return;
   if (typeof localStorage === 'undefined') return;
   try {
     const binary = dbInstance.export();
-    const array = Array.from(binary);
-    localStorage.setItem('engineering_erp_sqlite_db', JSON.stringify(array));
+    localStorage.setItem('engineering_erp_sqlite_db', encodeBytesToBase64(binary));
   } catch (e) {
     console.error('儲存本機 SQLite 快照失敗', e);
   }

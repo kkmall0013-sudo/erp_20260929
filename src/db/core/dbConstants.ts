@@ -33,19 +33,198 @@ export const DEFAULT_BUILDING_CATEGORY_TREE: BuildingCategoryGroup[] = [
 ];
 
 // ============================================================================
-// 🏗️ 協力廠商二階段階層分類字典預設常數
+// 🏗️ 協力廠商二階段階層分類字典預設常數 (17 大分類 ➔ 70 子分類)
 // ============================================================================
 export const DEFAULT_SUBCONTRACTOR_CATEGORY_TREE: SubcontractorCategoryGroup[] = [
-  { id: 'CAT-STEEL', category: '鋼材', vendors: [] },
-  { id: 'CAT-SHEET', category: '屋頂浪板', vendors: [] },
-  { id: 'CAT-HARDWARE', category: '螺絲五金', vendors: [] },
-  { id: 'CAT-CONCRETE', category: '混凝土', vendors: [] },
-  { id: 'CAT-DRAWING', category: '拆圖', vendors: [] },
-  { id: 'CAT-STRUCTURE', category: '鋼構吊裝', vendors: [] },
-  { id: 'CAT-WINDOWS', category: '門窗五金', vendors: [] },
-  { id: 'CAT-MEP', category: '機電消防', vendors: [] },
-  { id: 'CAT-MASONRY', category: '泥作裝修', vendors: [] },
-  { id: 'CAT-OTH', category: '其他協力', vendors: [] }
+  {
+    id: 'CAT-01',
+    category: '五金',
+    subCategories: [
+      { id: 'SUB-01-01', name: '五金材料/加工', sortOrder: 1 },
+      { id: 'SUB-01-02', name: '五金百貨', sortOrder: 2 },
+      { id: 'SUB-01-03', name: '建材五金', sortOrder: 3 },
+      { id: 'SUB-01-04', name: '焊材/焊條', sortOrder: 4 },
+      { id: 'SUB-01-05', name: '螺絲扣件', sortOrder: 5 },
+      { id: 'SUB-01-06', name: '捲門材料', sortOrder: 6 },
+      { id: 'SUB-01-07', name: '通風設備', sortOrder: 7 },
+      { id: 'SUB-01-08', name: '吊具鋼索', sortOrder: 8 },
+      { id: 'SUB-01-09', name: '工安防護', sortOrder: 9 },
+      { id: 'SUB-01-10', name: '壓克力', sortOrder: 10 },
+    ],
+    vendors: []
+  },
+  {
+    id: 'CAT-02',
+    category: '鋼鐵',
+    subCategories: [
+      { id: 'SUB-02-01', name: '鋼鐵材料/加工', sortOrder: 1 },
+      { id: 'SUB-02-02', name: '鋼構工程', sortOrder: 2 },
+      { id: 'SUB-02-03', name: '不銹鋼/金屬製品', sortOrder: 3 },
+      { id: 'SUB-02-04', name: '浪板/鋼板', sortOrder: 4 },
+      { id: 'SUB-02-05', name: '廢五金回收', sortOrder: 5 },
+    ],
+    vendors: []
+  },
+  {
+    id: 'CAT-03',
+    category: '土木營造',
+    subCategories: [
+      { id: 'SUB-03-01', name: '土木工程', sortOrder: 1 },
+      { id: 'SUB-03-02', name: '土木建材', sortOrder: 2 },
+      { id: 'SUB-03-03', name: '綁鐵/鋼筋工程', sortOrder: 3 },
+      { id: 'SUB-03-04', name: '板模工程', sortOrder: 4 },
+      { id: 'SUB-03-05', name: '泥作/磁磚工程', sortOrder: 5 },
+      { id: 'SUB-03-06', name: '預拌混凝土/壓送', sortOrder: 6 },
+      { id: 'SUB-03-07', name: '鷹架工程', sortOrder: 7 },
+      { id: 'SUB-03-08', name: '土方/拆除/防水', sortOrder: 8 },
+      { id: 'SUB-03-09', name: '鋼網牆/輕隔間', sortOrder: 9 },
+      { id: 'SUB-03-10', name: '測量放樣', sortOrder: 10 },
+      { id: 'SUB-03-11', name: '鑿井工程', sortOrder: 11 },
+      { id: 'SUB-03-12', name: '景觀工程', sortOrder: 12 },
+    ],
+    vendors: []
+  },
+  {
+    id: 'CAT-04',
+    category: '起重運輸',
+    subCategories: [
+      { id: 'SUB-04-01', name: '起重吊車', sortOrder: 1 },
+      { id: 'SUB-04-02', name: '貨運運輸', sortOrder: 2 },
+      { id: 'SUB-04-03', name: '砂石運輸', sortOrder: 3 },
+      { id: 'SUB-04-04', name: '廢棄物清運', sortOrder: 4 },
+    ],
+    vendors: []
+  },
+  {
+    id: 'CAT-05',
+    category: '檢測檢驗',
+    subCategories: [
+      { id: 'SUB-05-01', name: '非破壞檢測', sortOrder: 1 },
+    ],
+    vendors: []
+  },
+  {
+    id: 'CAT-06',
+    category: '水電工程',
+    subCategories: [
+      { id: 'SUB-06-01', name: '水電工程', sortOrder: 1 },
+      { id: 'SUB-06-02', name: '水電材料', sortOrder: 2 },
+      { id: 'SUB-06-03', name: '太陽能光電', sortOrder: 3 },
+      { id: 'SUB-06-04', name: '發電機租賃', sortOrder: 4 },
+      { id: 'SUB-06-05', name: '通信/監視保全', sortOrder: 5 },
+      { id: 'SUB-06-06', name: '電力事業', sortOrder: 6 },
+    ],
+    vendors: []
+  },
+  {
+    id: 'CAT-07',
+    category: '消防冷凍',
+    subCategories: [
+      { id: 'SUB-07-01', name: '消防工程/器材', sortOrder: 1 },
+      { id: 'SUB-07-02', name: '冷凍空調', sortOrder: 2 },
+    ],
+    vendors: []
+  },
+  {
+    id: 'CAT-08',
+    category: '浪板工程',
+    subCategories: [
+      { id: 'SUB-08-01', name: '浪板工程', sortOrder: 1 },
+    ],
+    vendors: []
+  },
+  {
+    id: 'CAT-09',
+    category: '塗裝防蝕',
+    subCategories: [
+      { id: 'SUB-09-01', name: '油漆/防火塗料', sortOrder: 1 },
+      { id: 'SUB-09-02', name: '噴砂/表面處理', sortOrder: 2 },
+      { id: 'SUB-09-03', name: '熱浸鍍鋅', sortOrder: 3 },
+      { id: 'SUB-09-04', name: '地坪工程', sortOrder: 4 },
+    ],
+    vendors: []
+  },
+  {
+    id: 'CAT-10',
+    category: '機具設備',
+    subCategories: [
+      { id: 'SUB-10-01', name: '施工機具/設備', sortOrder: 1 },
+      { id: 'SUB-10-02', name: '天車/升降機', sortOrder: 2 },
+      { id: 'SUB-10-03', name: '工業氣體/化學', sortOrder: 3 },
+    ],
+    vendors: []
+  },
+  {
+    id: 'CAT-11',
+    category: '建材裝修',
+    subCategories: [
+      { id: 'SUB-11-01', name: '門窗/捲門', sortOrder: 1 },
+      { id: 'SUB-11-02', name: '室內裝修', sortOrder: 2 },
+      { id: 'SUB-11-03', name: '家具', sortOrder: 3 },
+    ],
+    vendors: []
+  },
+  {
+    id: 'CAT-12',
+    category: '資訊印刷',
+    subCategories: [
+      { id: 'SUB-12-01', name: '印刷/刻印', sortOrder: 1 },
+      { id: 'SUB-12-02', name: '事務機', sortOrder: 2 },
+      { id: 'SUB-12-03', name: '電腦資訊', sortOrder: 3 },
+      { id: 'SUB-12-04', name: '廣告設計', sortOrder: 4 },
+    ],
+    vendors: []
+  },
+  {
+    id: 'CAT-13',
+    category: '金融會計',
+    subCategories: [
+      { id: 'SUB-13-01', name: '會計/代書', sortOrder: 1 },
+      { id: 'SUB-13-02', name: '人力仲介', sortOrder: 2 },
+      { id: 'SUB-13-03', name: '銀行金融', sortOrder: 3 },
+    ],
+    vendors: []
+  },
+  {
+    id: 'CAT-14',
+    category: '汽車修護',
+    subCategories: [
+      { id: 'SUB-14-01', name: '汽車銷售/維修', sortOrder: 1 },
+      { id: 'SUB-14-02', name: '汽車材料/輪胎', sortOrder: 2 },
+    ],
+    vendors: []
+  },
+  {
+    id: 'CAT-15',
+    category: '餐飲食品',
+    subCategories: [
+      { id: 'SUB-15-01', name: '餐飲/便當', sortOrder: 1 },
+      { id: 'SUB-15-02', name: '食品飲料批發/零售', sortOrder: 2 },
+    ],
+    vendors: []
+  },
+  {
+    id: 'CAT-16',
+    category: '社團公部門',
+    subCategories: [
+      { id: 'SUB-16-01', name: '社團/公會', sortOrder: 1 },
+      { id: 'SUB-16-02', name: '公家機關', sortOrder: 2 },
+      { id: 'SUB-16-03', name: '長照機構', sortOrder: 3 },
+    ],
+    vendors: []
+  },
+  {
+    id: 'CAT-17',
+    category: '生活服務/其他',
+    subCategories: [
+      { id: 'SUB-17-01', name: '個人/其他聯絡', sortOrder: 1 },
+      { id: 'SUB-17-02', name: '生活家電/媒體', sortOrder: 2 },
+      { id: 'SUB-17-03', name: '旅遊/住宿', sortOrder: 3 },
+      { id: 'SUB-17-04', name: '工作服/清潔', sortOrder: 4 },
+      { id: 'SUB-17-05', name: '花店', sortOrder: 5 },
+    ],
+    vendors: []
+  }
 ];
 
 // ============================================================================

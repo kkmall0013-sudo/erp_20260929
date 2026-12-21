@@ -551,11 +551,39 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 | `hasInvoice` | 是否可開立發票。 |
 | `parentBpId` | 母公司／上層商業夥伴 ID。 |
 | `bankFeePayer` | 匯費與郵費負擔方：預設為 `COMPANY`（公司吸收，工程實務請款 100 全額給付 100 不內扣）；業主時表示付款方式。 |
-| `status` | 正常、警告、停權或付款鎖定等狀態。 |
+| `vendorKind` | 合作型態：`COMPANY`（公司行號）、`INDIVIDUAL_LABOR`（點工／零工）、`CREW_TEAM`（工班／班頭）。 |
+| `businessItems` | 主要營業項目／供應產品明細（搜尋與清單輔助辨識）。 |
+| `status` | 營運／往來狀態：`ACTIVE`、`WARNING`、`SUSPENDED`（解散／廢止／停業灰底封存）或 `PAYMENT_LOCKED`。 |
+| `archiveReason`、`predecessorPartnerId`、`successorPartnerId` | 封存事由與沿革承接鏈 ID；舊公司保留於清單並顯示引導牌跳轉新公司。 |
 | `isHighRisk`、`riskReason` | 高風險關聯標記與管制事由，供採購及報價警示。 |
-| `currentScore`、`predecessorId` | 廠商評鑑分數快照；換法人後承接的前一商業夥伴 ID。 |
+| `isFavorite` | 是否標記為常用廠商（`1` / `0`），供列表星號快速篩選與排序。 |
+| `cooperationTier` | 合作分級：`PREFERRED`（主力推薦）、`STANDARD`（一般往來）、`TRIAL`（觀察中）、`CAUTION`（謹慎使用）、`AVOID`（不建議合作）。 |
+| `fitTags` | 合作特性與注意事項標籤 JSON 陣列（如 `品質穩定`、`價格合理`、`文件／材證須複核`）。 |
+| `scoreBase` | 評分基礎分數（預設 `85` 分）。 |
+| `currentScore`、`predecessorId` | 廠商評鑑分數快照（由已核准事件重算，範圍 `0..100`）；換法人後承接的前一商業夥伴 ID。 |
 | `createdBy`、`updatedBy` | 建立者及最近更新者。 |
 | `isDeleted`、`version`、`createdAt`、`updatedAt` | 憲法標準軟刪除、樂觀鎖版本與時間戳欄位。 |
+
+### PartnerEvaluationEvent｜廠商案場事件評鑑履歷 (`partner_evaluation_events`)
+
+> **簡化固定加減分 ＋ 主管審核制**：全員皆可填報事件（預設 `PENDING` 不影響分數）；主管（`BOSS`、`SUPERADMIN`、`ADMIN` 或具備 `canManageSystemConfigs`）核准（`APPROVED`）後才重算更新 `business_partners.currentScore`（基礎 `85` 分，夾限 `0..100`）。
+
+| 欄位 | 用途 |
+|---|---|
+| `id` | 評鑑事件識別碼（如 `PEV-...`）。 |
+| `partnerId` | 所屬合作廠商 ID（對應 `business_partners.id`）。 |
+| `projectId`、`projectName` | 關聯系統案場 ID（選填）與案場名稱（支援挑選系統案場或手動輸入舊案名稱）。 |
+| `workScope` | 影響之工項或料件範圍（選填，如「H型鋼」「組立」「代工」）。 |
+| `stage` | 發現階段：`QUOTING`、`DELIVERY`、`FABRICATION`、`ERECTION`、`DOCUMENT`、`WARRANTY`。 |
+| `dimension` | 評估面向：`DELIVERY_ACCURACY`（供料準確）、`QUALITY`（加工／施工品質）、`DOCUMENT_COMPLIANCE`（文件／材證）、`RESPONSIVENESS`（配合度／應變）。 |
+| `severity`、`scoreDelta` | 事件等級與固定加減分：`POSITIVE` (`+5`)、`MINOR` (`-2`)、`MODERATE` (`-5`)、`MAJOR` (`-15`)。 |
+| `summary` | 白話事件說明（記錄發生情況與後續處理）。 |
+| `evidenceFiles` | 佐證照片／PDF JSON 陣列（相容 `StoredMediaFile`）。 |
+| `occurredDate` | 實際發生／發現日期（`YYYY-MM-DD`）。 |
+| `reportedById`、`reportedByName` | 提報人 ID 與姓名。 |
+| `approvalStatus` | 審核狀態：`PENDING`（待審核）、`APPROVED`（已採計）、`REJECTED`（已退回）。 |
+| `reviewedById`、`reviewedByName`、`reviewedAt`、`reviewNote` | 主管審核者、時間與備註。 |
+| `isDeleted`、`createdAt`、`updatedAt` | 軟刪除與時間戳欄位。 |
 
 ### BPCompanyOverride｜法人別夥伴設定
 

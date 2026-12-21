@@ -54,11 +54,26 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
   const [linkSearchTerm, setLinkSearchTerm] = useState('');
   const [selectedLinkId, setSelectedLinkId] = useState('');
 
-  const defaultCat = categoryTree[0]?.mainCategory || '鋼材';
+  const defaultCat = categoryTree[0]?.mainCategory || '鋼鐵';
   const currentTags =
     editingPartner.categoryTags && editingPartner.categoryTags.length > 0
       ? editingPartner.categoryTags
-      : [editingPartner.categoryMain || defaultCat];
+      : editingPartner.categoryMain
+      ? [editingPartner.categoryMain]
+      : [defaultCat];
+
+  const partnerStatusMeta = [
+    { value: 'ACTIVE', label: '正常往來' },
+    { value: 'WARNING', label: '觀察警示' },
+    { value: 'PAYMENT_LOCKED', label: '暫停付款' },
+    { value: 'SUSPENDED', label: '已解散 / 廢止 / 歇業封存' }
+  ];
+
+  const archiveTargets = useMemo(() => {
+    return allPartners
+      .filter(p => !p.isDeleted && p.id !== editingPartner.id)
+      .slice(0, 600);
+  }, [allPartners, editingPartner.id]);
 
   const sisterMembers = useMemo(() => {
     if (!editingPartner.partnerGroupId) return [];
@@ -258,13 +273,58 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
         </div>
       </div>
 
-      {/* 廠商多角化分類標籤 (自由新增與刪除，僅剩 1 項時鎖定不可刪除) */}
+      {/* 合作型態與廠商分類標籤 */}
       {editingPartner.isVendor && (
-        <div className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-xl space-y-2.5">
+        <div className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-xl space-y-3">
+          {/* 合作型態：公司行號 / 點工零工 / 工班班頭 */}
+          <div className="flex items-center justify-between flex-wrap gap-2 pb-2.5 border-b border-amber-200/70">
+            <span className="text-xs font-bold text-amber-950">
+              合作廠商型態（皆隸屬合作廠商，非個人業主）：
+            </span>
+            <div className="flex items-center gap-2 flex-wrap">
+              {(
+                [
+                  { key: 'COMPANY', label: '公司 / 行號' },
+                  { key: 'INDIVIDUAL_LABOR', label: '協力人員（點工 / 零工）' },
+                  { key: 'CREW_TEAM', label: '工班（聯絡人即班頭）' }
+                ] as const
+              ).map(opt => {
+                const activeKind =
+                  editingPartner.vendorKind ||
+                  (editingPartner.entityType === 'NATURAL_PERSON' || editingPartner.isIndividual
+                    ? 'INDIVIDUAL_LABOR'
+                    : 'COMPANY');
+                const isSelected = activeKind === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => {
+                      const isNatural = opt.key !== 'COMPANY' && !/^\d{8}$/.test((editingPartner.taxId || '').trim());
+                      setEditingPartner({
+                        ...editingPartner,
+                        vendorKind: opt.key,
+                        entityType: isNatural ? 'NATURAL_PERSON' : opt.key === 'COMPANY' ? 'CORPORATION' : editingPartner.entityType,
+                        isIndividual: isNatural ? true : opt.key === 'COMPANY' ? false : editingPartner.isIndividual
+                      });
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
+                        : 'bg-white text-slate-700 border-amber-200 hover:bg-amber-100/60'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="flex items-center justify-between flex-wrap gap-2">
             <label className="block text-xs font-bold text-amber-950 flex items-center gap-1.5">
               <Layers className="w-4 h-4 text-amber-700" />
-              <span>廠商供料／工料分類標籤 (多角化多標籤)</span>
+              <span>專業分類標籤（可複選，詳細子分類與主項目設定請至「多元工種服務」頁籤）</span>
               <span className="text-red-500">* (至少保留 1 項)</span>
             </label>
             {currentTags.length <= 1 && (
@@ -282,7 +342,7 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
                   key={`${tag}-${tIdx}`}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold shadow-2xs bg-amber-50 text-amber-900 border border-amber-300"
                 >
-                  <span>🏷️ {tag}</span>
+                  <span>{tag}</span>
                   {canDeleteTag && (
                     <button
                       type="button"
@@ -292,11 +352,19 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
                           return;
                         }
                         const newTags = currentTags.filter((_, idx) => idx !== tIdx);
+                        let nextSc = (editingPartner.serviceCategories || []).filter(s => s.main !== tag);
+                        if (nextSc.length > 0 && !nextSc.some(s => s.isPrimary)) {
+                          nextSc = nextSc.map((s, idx) => ({ ...s, isPrimary: idx === 0 }));
+                        }
+                        const primarySc = nextSc.find(s => s.isPrimary) || nextSc[0];
                         setEditingPartner({
                           ...editingPartner,
                           categoryTags: newTags,
-                          categoryMain: newTags[0] || '',
-                          serviceCategoryMain: newTags[0] || ''
+                          serviceCategories: nextSc,
+                          categoryMain: primarySc?.main || newTags[0] || '',
+                          serviceCategoryMain: primarySc?.main || newTags[0] || '',
+                          categorySub: primarySc?.sub ?? editingPartner.categorySub,
+                          serviceCategorySub: primarySc?.sub ?? editingPartner.serviceCategorySub
                         });
                         setLastRemovedTag(tag);
                         showToast(`✓ 已移除標籤「${tag}」`);
@@ -319,23 +387,41 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
                 if (!selected) return;
                 if (!currentTags.includes(selected)) {
                   const updated = [...currentTags, selected];
+                  const existingSc = editingPartner.serviceCategories || [];
+                  const matchedGroup = categoryTree.find(g => g.mainCategory === selected);
+                  const firstSub = matchedGroup?.subCategories?.[0] || '';
+                  const nextSc = existingSc.some(s => s.main === selected)
+                    ? existingSc
+                    : [
+                        ...existingSc,
+                        {
+                          id: `SC-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                          main: selected,
+                          sub: firstSub,
+                          isPrimary: existingSc.length === 0
+                        }
+                      ];
+                  const primarySc = nextSc.find(s => s.isPrimary) || nextSc[0];
                   setEditingPartner({
                     ...editingPartner,
                     categoryTags: updated,
-                    categoryMain: updated[0],
-                    serviceCategoryMain: updated[0]
+                    serviceCategories: nextSc,
+                    categoryMain: primarySc?.main || updated[0],
+                    serviceCategoryMain: primarySc?.main || updated[0],
+                    categorySub: primarySc?.sub ?? editingPartner.categorySub,
+                    serviceCategorySub: primarySc?.sub ?? editingPartner.serviceCategorySub
                   });
-                  showToast(`✓ 已加入產品標籤「${selected}」`);
+                  showToast(`✓ 已加入專業分類「${selected}」`);
                 }
               }}
               className="text-xs py-1.5 px-2 bg-amber-50 border border-dashed border-amber-400 rounded-lg text-amber-900 font-semibold cursor-pointer"
             >
-              <option value="">＋ 新增字典標籤...</option>
+              <option value="">＋ 新增專業分類...</option>
               {categoryTree
                 .filter(g => !currentTags.includes(g.mainCategory))
                 .map(g => (
                   <option key={g.mainCategory} value={g.mainCategory}>
-                    🏷️ {g.mainCategory}
+                    {g.mainCategory}
                   </option>
                 ))}
             </select>
@@ -343,7 +429,7 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
 
           {lastRemovedTag && (
             <div className="flex items-center justify-between p-2 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-950 text-xs">
-              <span>剛才移除了標籤：🏷️ {lastRemovedTag}</span>
+              <span>剛才移除了標籤：{lastRemovedTag}</span>
               <button
                 type="button"
                 onClick={() => {
@@ -352,9 +438,23 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
                     setLastRemovedTag(null);
                     return;
                   }
+                  const existingSc = editingPartner.serviceCategories || [];
+                  const matchedGroup = categoryTree.find(g => g.mainCategory === lastRemovedTag);
+                  const nextSc = existingSc.some(s => s.main === lastRemovedTag)
+                    ? existingSc
+                    : [
+                        ...existingSc,
+                        {
+                          id: `SC-${Date.now()}-restore`,
+                          main: lastRemovedTag,
+                          sub: matchedGroup?.subCategories?.[0] || '',
+                          isPrimary: existingSc.length === 0
+                        }
+                      ];
                   setEditingPartner({
                     ...editingPartner,
-                    categoryTags: [...existing, lastRemovedTag]
+                    categoryTags: [...existing, lastRemovedTag],
+                    serviceCategories: nextSc
                   });
                   setLastRemovedTag(null);
                 }}
@@ -365,6 +465,20 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
               </button>
             </div>
           )}
+
+          {/* 獨立欄位：營業項目 / 供應產品明細 */}
+          <div>
+            <label className="block text-xs font-bold text-amber-950 mb-1">
+              營業項目 / 供應產品明細（供關鍵字精準檢索）
+            </label>
+            <textarea
+              rows={2}
+              value={editingPartner.businessItems || ''}
+              onChange={e => setEditingPartner({ ...editingPartner, businessItems: e.target.value })}
+              placeholder="例：H型鋼、C型鋼、彩色浪板、鋼結構組立、防水防火塗料、吊車出租..."
+              className="w-full text-xs p-2.5 bg-white border border-amber-300 rounded-lg focus:ring-2 focus:ring-amber-500/20"
+            />
+          </div>
         </div>
       )}
 
@@ -582,6 +696,174 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
           />
         </div>
       )}
+
+      {/* 營運狀態與封存／更名沿革引導（解散、廢止、家族交接承接設定） */}
+      <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              商業登記／營運狀態
+            </label>
+            <select
+              value={editingPartner.status || 'ACTIVE'}
+              onChange={e =>
+                setEditingPartner({
+                  ...editingPartner,
+                  status: e.target.value as BusinessPartner['status']
+                })
+              }
+              className="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-lg font-bold"
+            >
+              {partnerStatusMeta.map(opt => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              封存原因／登記註記（停業、解散、廢止或更名註記）
+            </label>
+            <input
+              type="text"
+              value={editingPartner.archiveReason || ''}
+              onChange={e => setEditingPartner({ ...editingPartner, archiveReason: e.target.value })}
+              placeholder="例：已解散、已廢止、已更名轉由新公司承接..."
+              className="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-lg"
+            />
+          </div>
+        </div>
+
+        {(editingPartner.status === 'SUSPENDED' || editingPartner.successorPartnerId || editingPartner.predecessorPartnerId) && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                引導改找新承接公司（後繼公司）：
+              </label>
+              <select
+                value={editingPartner.successorPartnerId || ''}
+                onChange={e =>
+                  setEditingPartner({ ...editingPartner, successorPartnerId: e.target.value })
+                }
+                className="w-full text-xs p-2 bg-white border border-slate-300 rounded-lg"
+              >
+                <option value="">（無設定引導新公司）</option>
+                {archiveTargets.map(cand => (
+                  <option key={cand.id} value={cand.id}>
+                    {cand.name} ({cand.taxId || cand.bpCode})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                承接自前身舊公司（前身歷史紀錄）：
+              </label>
+              <select
+                value={editingPartner.predecessorPartnerId || ''}
+                onChange={e =>
+                  setEditingPartner({ ...editingPartner, predecessorPartnerId: e.target.value })
+                }
+                className="w-full text-xs p-2 bg-white border border-slate-300 rounded-lg"
+              >
+                <option value="">（無前身關聯）</option>
+                {archiveTargets.map(cand => (
+                  <option key={cand.id} value={cand.id}>
+                    {cand.name} ({cand.taxId || cand.bpCode})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 營運狀態與封存／更名沿革引導（解散、廢止、家族交接承接設定） */}
+      <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              商業登記／營運狀態
+            </label>
+            <select
+              value={editingPartner.status || 'ACTIVE'}
+              onChange={e =>
+                setEditingPartner({
+                  ...editingPartner,
+                  status: e.target.value as BusinessPartner['status']
+                })
+              }
+              className="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-lg font-bold"
+            >
+              {partnerStatusMeta.map(opt => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              封存原因／登記註記（停業、解散、廢止或更名註記）
+            </label>
+            <input
+              type="text"
+              value={editingPartner.archiveReason || ''}
+              onChange={e => setEditingPartner({ ...editingPartner, archiveReason: e.target.value })}
+              placeholder="例：已解散、已廢止、已更名轉由新公司承接..."
+              className="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-lg"
+            />
+          </div>
+        </div>
+
+        {(editingPartner.status === 'SUSPENDED' || editingPartner.successorPartnerId || editingPartner.predecessorPartnerId) && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                引導改找新承接公司（後繼公司）：
+              </label>
+              <select
+                value={editingPartner.successorPartnerId || ''}
+                onChange={e =>
+                  setEditingPartner({ ...editingPartner, successorPartnerId: e.target.value })
+                }
+                className="w-full text-xs p-2 bg-white border border-slate-300 rounded-lg"
+              >
+                <option value="">（無設定引導新公司）</option>
+                {archiveTargets.map(cand => (
+                  <option key={cand.id} value={cand.id}>
+                    {cand.name} ({cand.taxId || cand.bpCode})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                承接自前身舊公司（前身歷史紀錄）：
+              </label>
+              <select
+                value={editingPartner.predecessorPartnerId || ''}
+                onChange={e =>
+                  setEditingPartner({ ...editingPartner, predecessorPartnerId: e.target.value })
+                }
+                className="w-full text-xs p-2 bg-white border border-slate-300 rounded-lg"
+              >
+                <option value="">（無前身關聯）</option>
+                {archiveTargets.map(cand => (
+                  <option key={cand.id} value={cand.id}>
+                    {cand.name} ({cand.taxId || cand.bpCode})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* 免用統一發票 (僅合作廠商顯示) 與高風險管制 */}
       <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">

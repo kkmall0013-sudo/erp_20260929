@@ -76,7 +76,7 @@ function loadMappedCategoryTree(): MappedCategoryItem[] {
     if (tree && tree.length > 0) {
       return tree.map(cg => ({
         mainCategory: cg.category,
-        subCategories: (cg.vendors || []).filter(v => v.isActive !== false).map(v => v.name)
+        subCategories: (cg.subCategories || []).map(s => s.name).filter(Boolean)
       }));
     }
   } catch {
@@ -95,7 +95,8 @@ function createDefaultPartner(
   const newCode = isClientMode
     ? `CUST-${Date.now().toString().slice(-4)}`
     : `VEND-${Date.now().toString().slice(-4)}`;
-  const defaultVendorCategory = categoryTree[0]?.mainCategory || '鋼材';
+  const defaultVendorCategory = categoryTree[0]?.mainCategory || '鋼鐵';
+  const defaultVendorSub = categoryTree[0]?.subCategories?.[0] || '';
 
   return {
     id: newId,
@@ -103,17 +104,23 @@ function createDefaultPartner(
     name: initialName.trim(),
     taxId: '',
     entityType: 'CORPORATION',
+    vendorKind: !isClientMode ? 'COMPANY' : undefined,
     isIndividual: false,
     type: defaultType,
     isCustomer: defaultType === 'CUSTOMER' || defaultType === 'BOTH',
     isVendor: defaultType === 'VENDOR' || defaultType === 'BOTH',
     categoryMain: !isClientMode ? defaultVendorCategory : undefined,
-    categorySub: '',
-    serviceCategoryMain: !isClientMode ? defaultVendorCategory : '泥作裝修工程',
-    serviceCategorySub: '',
+    categorySub: !isClientMode ? defaultVendorSub : '',
+    categoryTags: !isClientMode ? [defaultVendorCategory] : [],
+    serviceCategoryMain: !isClientMode ? defaultVendorCategory : '',
+    serviceCategorySub: !isClientMode ? defaultVendorSub : '',
     serviceCategories: !isClientMode
-      ? [{ id: `CAT-${Date.now()}-1`, main: defaultVendorCategory, sub: '' }]
+      ? [{ id: `CAT-${Date.now()}-1`, main: defaultVendorCategory, sub: defaultVendorSub, isPrimary: true }]
       : [],
+    businessItems: '',
+    archiveReason: '',
+    successorPartnerId: '',
+    predecessorPartnerId: '',
     representative: '',
     contactPerson: '',
     phone: '',
@@ -242,6 +249,7 @@ export const PartnerEditorModal: React.FC<PartnerEditorModalProps> = ({
       } catch {
         setAllPartners([]);
       }
+      setCategoryTree(loadMappedCategoryTree());
     };
     loadPartners();
     const unsub = subscribeToDatabase(loadPartners);
@@ -331,13 +339,23 @@ export const PartnerEditorModal: React.FC<PartnerEditorModalProps> = ({
       const operator = currentUser?.fullName || '系統操作員';
       const primaryAddr =
         candidate.addresses?.find(a => !a.isHistorical) || candidate.addresses?.[0];
-      const tags =
-        candidate.categoryTags && candidate.categoryTags.length > 0
-          ? candidate.categoryTags
+      const scList = candidate.serviceCategories || [];
+      const primarySc = scList.find(s => s.isPrimary) || scList[0];
+      const tags = Array.from(
+        new Set([
+          ...(primarySc?.main ? [primarySc.main] : []),
+          ...(candidate.categoryTags || []),
+          ...(scList.map(s => s.main))
+        ].filter(Boolean))
+      );
+      const finalTags =
+        tags.length > 0
+          ? tags
           : candidate.categoryMain
           ? [candidate.categoryMain]
-          : [categoryTree[0]?.mainCategory || '鋼材'];
-      const fallbackCat = tags[0];
+          : [categoryTree[0]?.mainCategory || '鋼鐵'];
+      const fallbackCat = primarySc?.main || finalTags[0];
+      const fallbackSub = primarySc?.sub ?? candidate.categorySub ?? candidate.serviceCategorySub ?? '';
 
       const partnerToSave: BusinessPartner = {
         ...candidate,
@@ -354,16 +372,25 @@ export const PartnerEditorModal: React.FC<PartnerEditorModalProps> = ({
         ),
         fax: stripTaiwanPhoneForStorage(candidate.fax || ''),
         isIndividual: candidateIsPerson,
-        categoryTags: candidate.isVendor ? tags : candidate.categoryTags,
+        vendorKind: candidate.isVendor
+          ? candidate.vendorKind || (candidateIsPerson ? 'INDIVIDUAL_LABOR' : 'COMPANY')
+          : undefined,
+        businessItems: candidate.businessItems?.trim() || '',
+        archiveReason: candidate.archiveReason?.trim() || '',
+        successorPartnerId: candidate.successorPartnerId?.trim() || undefined,
+        predecessorPartnerId: candidate.predecessorPartnerId?.trim() || undefined,
+        categoryTags: candidate.isVendor ? finalTags : candidate.categoryTags,
         categoryMain: candidate.isVendor ? fallbackCat : candidate.categoryMain,
+        categorySub: candidate.isVendor ? fallbackSub : candidate.categorySub,
         serviceCategoryMain: candidate.isVendor ? fallbackCat : candidate.serviceCategoryMain,
+        serviceCategorySub: candidate.isVendor ? fallbackSub : candidate.serviceCategorySub,
         address: primaryAddr ? (primaryAddr.fullAddress || '') : (candidate.address || '')
       };
 
       const saved = saveBusinessPartner(partnerToSave, operator);
 
       if (partnerToSave.isVendor && partnerToSave.name) {
-        for (const tag of tags) {
+        for (const tag of finalTags) {
           try {
             addVendorToSubcontractorCategory(tag, partnerToSave.name, operator);
           } catch {

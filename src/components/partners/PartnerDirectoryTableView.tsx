@@ -26,13 +26,20 @@ import {
   CategoryPastelTheme,
   UNIFORM_TAG_BADGE_CLASS,
   UNIFORM_TAG_SELECTED_CLASS,
-  getPartnerPrimaryCategory,
   getProjectStatusMeta
 } from './partnerWorkspaceUtils';
 import {
   mapBankCheckToPartnerChequeRecord,
   PartnerFundTransaction
 } from './partnerFundsUtils';
+import type { PartnerEvalSummary } from '../../db/sqlite';
+import {
+  derivePartnerRowMeta,
+  PartnerEvalScoreBadges,
+  PartnerFavoriteStarButton,
+  PartnerFitTagsRow,
+  PartnerLineageLinks
+} from './PartnerDirectoryBadges';
 
 export interface DeletePartnerRequest {
   type: 'PARTNER';
@@ -49,6 +56,7 @@ interface PartnerDirectoryTableViewProps {
   activeTab: PartnerTabKey;
   partnerProjectMap: Map<string, PartnerProjectSummary>;
   partnerFundsMap?: Map<string, PartnerFundTransaction[]>;
+  evalSummaryMap?: Map<string, PartnerEvalSummary>;
   selectedMainCategory: string;
   onSelectMainCategory: (tag: string) => void;
   vendorSortMode?: VendorSortMode;
@@ -68,6 +76,8 @@ interface PartnerDirectoryTableViewProps {
   onRequestDeletePartner: (req: DeletePartnerRequest) => void;
   onOpenLightbox: (media: MediaPreviewItem) => void;
   onHoverPreview: (preview: HoverMediaPreviewData | null) => void;
+  onToggleFavorite?: (partner: BusinessPartner) => void;
+  onJumpToPartner?: (partnerId: string) => void;
 }
 
 export const PartnerDirectoryTableView: React.FC<PartnerDirectoryTableViewProps> = ({
@@ -77,6 +87,7 @@ export const PartnerDirectoryTableView: React.FC<PartnerDirectoryTableViewProps>
   activeTab,
   partnerProjectMap,
   partnerFundsMap,
+  evalSummaryMap,
   selectedMainCategory,
   onSelectMainCategory,
   vendorSortMode = 'CODE',
@@ -95,10 +106,19 @@ export const PartnerDirectoryTableView: React.FC<PartnerDirectoryTableViewProps>
   onUpgradeClient,
   onRequestDeletePartner,
   onOpenLightbox,
-  onHoverPreview
+  onHoverPreview,
+  onToggleFavorite,
+  onJumpToPartner
 }) => {
   const isClientView = activeTab === 'ACTIVE_CLIENTS' || activeTab === 'CLIENTS';
   const useCategoryColors = !isClientView && vendorSortMode === 'CATEGORY';
+
+  const partnerByIdMap = useMemo(() => {
+    const map = new Map<string, BusinessPartner>();
+    const source = allPartners.length > 0 ? allPartners : pagedPartners;
+    source.forEach(item => map.set(item.id, item));
+    return map;
+  }, [allPartners, pagedPartners]);
 
   const partnerGroupMap = useMemo(() => {
     const map = new Map<string, BusinessPartner[]>();
@@ -140,25 +160,32 @@ export const PartnerDirectoryTableView: React.FC<PartnerDirectoryTableViewProps>
               const cardCount = p.businessCards?.length || 0;
               const primaryCard = p.businessCards?.[0];
               const ongoingProjects = partnerProjectMap.get(p.id)?.ongoingProjects || [];
-              const tags =
-                p.categoryTags && p.categoryTags.length > 0
-                  ? p.categoryTags
-                  : p.categoryMain || p.serviceCategoryMain
-                  ? [p.categoryMain || p.serviceCategoryMain!]
-                  : [];
+              const evalSummary = evalSummaryMap?.get(p.id);
+              const {
+                isSuspended,
+                successor,
+                predecessor,
+                groupMembers,
+                sisterMembers,
+                primaryCategory,
+                primarySub,
+                extraServiceCount,
+                vendorKindMeta,
+                tier,
+                tierMeta,
+                effectiveScore,
+                fitTags,
+                activeBranchCount
+              } = derivePartnerRowMeta(p, partnerByIdMap, partnerGroupMap, evalSummary);
+              const serviceList = p.serviceCategories || [];
 
-              const primaryCategory = getPartnerPrimaryCategory(p);
-              const catTheme = useCategoryColors ? categoryColorMap?.get(primaryCategory) : undefined;
+              const catTheme = useCategoryColors && !isSuspended ? categoryColorMap?.get(primaryCategory) : undefined;
               const isRecent = recentPartnerId === p.id;
-
-              const groupMembers = p.partnerGroupId ? partnerGroupMap.get(p.partnerGroupId) || [] : [];
-              const sisterMembers = groupMembers.filter(m => m.id !== p.id);
-              const activeBranchCount = (p.addresses || []).filter(
-                a => !a.isHistorical && !a.isDeleted
-              ).length;
 
               const rowBgClass = isRecent
                 ? 'bg-emerald-50/90 hover:bg-emerald-100/70 ring-1 ring-inset ring-emerald-400'
+                : isSuspended
+                ? 'bg-slate-100/85 hover:bg-slate-200/70 text-slate-500 border-l-4 border-l-slate-400'
                 : catTheme
                 ? catTheme.rowClass
                 : 'bg-white hover:bg-indigo-50/40';
@@ -173,12 +200,42 @@ export const PartnerDirectoryTableView: React.FC<PartnerDirectoryTableViewProps>
                   {/* 1. 夥伴名稱 / 身分 / 編號與統編合併顯示 */}
                   <td className="py-2.5 px-3 align-top">
                     <div className="flex items-center gap-1.5 flex-wrap">
+                      <PartnerFavoriteStarButton
+                        partner={p}
+                        canWrite={canWrite}
+                        onToggleFavorite={onToggleFavorite}
+                      />
                       <span
-                        className="font-bold text-slate-900 group-hover:text-indigo-700 transition-colors truncate max-w-full"
+                        className={`font-bold transition-colors truncate max-w-full ${
+                          isSuspended
+                            ? 'text-slate-600 line-through decoration-slate-400/70'
+                            : 'text-slate-900 group-hover:text-indigo-700'
+                        }`}
                         title={p.name}
                       >
                         {p.name}
                       </span>
+                      {isSuspended && (
+                        <span className="text-[10px] px-1.5 py-0.2 rounded font-bold bg-slate-200 text-slate-700 border border-slate-300 shrink-0 whitespace-nowrap">
+                          {p.archiveReason || '已停業'}
+                        </span>
+                      )}
+                      {vendorKindMeta && (
+                        <span
+                          className={`text-[10px] px-1.5 py-0.2 rounded font-bold shrink-0 whitespace-nowrap ${vendorKindMeta.badgeClass}`}
+                          title={vendorKindMeta.label}
+                        >
+                          {vendorKindMeta.shortLabel}
+                        </span>
+                      )}
+                      {p.isVendor && !isSuspended && tier !== 'STANDARD' && (
+                        <span
+                          className={`text-[10px] px-1.5 py-0.2 rounded border font-bold shrink-0 whitespace-nowrap ${tierMeta.badgeClass}`}
+                          title={tierMeta.description}
+                        >
+                          {tierMeta.shortLabel}
+                        </span>
+                      )}
                       {p.isCustomer && p.isVendor ? (
                         <span className="text-[10px] px-1.5 py-0.2 rounded font-bold bg-purple-100 text-purple-800 shrink-0 whitespace-nowrap">
                           雙重
@@ -211,7 +268,7 @@ export const PartnerDirectoryTableView: React.FC<PartnerDirectoryTableViewProps>
                       )}
                     </div>
 
-                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-mono text-slate-500 min-w-0 flex-wrap">
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-slate-500 min-w-0 flex-wrap">
                       <span className="font-semibold text-slate-600">{p.bpCode}</span>
                       <span>·</span>
                       <span className="inline-flex items-center gap-0.5 text-slate-700">
@@ -234,19 +291,25 @@ export const PartnerDirectoryTableView: React.FC<PartnerDirectoryTableViewProps>
                           )
                         ) : null}
                       </span>
+                      <PartnerEvalScoreBadges
+                        partner={p}
+                        isSuspended={isSuspended}
+                        effectiveScore={effectiveScore}
+                        evalSummary={evalSummary}
+                        compact
+                      />
                     </div>
 
-                    {sisterMembers.length > 0 && (
-                      <div
-                        className="text-[10px] text-violet-700 mt-0.5 truncate"
-                        title={sisterMembers.map(s => `${s.name}${s.taxId ? ` (${s.taxId})` : ''}`).join('、')}
-                      >
-                        關聯：{sisterMembers.map(s => s.name).join('、')}
-                      </div>
-                    )}
+                    <PartnerLineageLinks
+                      successor={successor}
+                      predecessor={predecessor}
+                      sisterMembers={sisterMembers}
+                      onJumpToPartner={onJumpToPartner}
+                      variant="table"
+                    />
                   </td>
 
-                  {/* 2. 進行中案場 / 主要業務分類與專長 */}
+                  {/* 2. 進行中案場 / 主要業務分類與營業項目 */}
                   <td className="py-2.5 px-3 align-top">
                     {isClientView ? (
                       ongoingProjects.length > 0 ? (
@@ -274,44 +337,63 @@ export const PartnerDirectoryTableView: React.FC<PartnerDirectoryTableViewProps>
                         <span className="text-[11px] text-slate-400">尚無進行中案場</span>
                       )
                     ) : (
-                      <div className="flex items-center gap-1 flex-wrap">
-                        {tags.map((tag, tIdx) => {
-                          const isSelectedTag = selectedMainCategory === tag;
-                          const tagColorObj = useCategoryColors ? categoryColorMap?.get(tag) : undefined;
-                          const tagCls = useCategoryColors
-                            ? isSelectedTag
-                              ? tagColorObj?.selectedBadgeClass || UNIFORM_TAG_SELECTED_CLASS
-                              : tagColorObj?.badgeClass || UNIFORM_TAG_BADGE_CLASS
-                            : isSelectedTag
-                            ? UNIFORM_TAG_SELECTED_CLASS
-                            : UNIFORM_TAG_BADGE_CLASS;
-
-                          return (
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-1 flex-wrap">
+                          {primaryCategory !== '未分類' ? (
                             <button
-                              key={tIdx}
                               type="button"
                               onClick={e => {
                                 e.stopPropagation();
-                                onSelectMainCategory(tag === selectedMainCategory ? 'ALL' : tag);
+                                onSelectMainCategory(
+                                  primaryCategory === selectedMainCategory ? 'ALL' : primaryCategory
+                                );
                               }}
-                              className={`text-[10px] px-1.5 py-0.5 rounded font-bold inline-flex items-center gap-0.5 shrink-0 cursor-pointer transition-colors max-w-full truncate ${tagCls}`}
-                              title={`點擊快速篩選標籤「${tag}」 (再次點擊取消)`}
+                              className={`text-[10px] px-1.5 py-0.5 rounded font-bold inline-flex items-center gap-0.5 shrink-0 cursor-pointer transition-colors max-w-full truncate ${
+                                useCategoryColors
+                                  ? selectedMainCategory === primaryCategory
+                                    ? catTheme?.selectedBadgeClass || UNIFORM_TAG_SELECTED_CLASS
+                                    : catTheme?.badgeClass || UNIFORM_TAG_BADGE_CLASS
+                                  : selectedMainCategory === primaryCategory
+                                  ? UNIFORM_TAG_SELECTED_CLASS
+                                  : UNIFORM_TAG_BADGE_CLASS
+                              }`}
+                              title={`點擊快速篩選「${primaryCategory}」`}
                             >
-                              {tag}
+                              {primaryCategory}
                             </button>
-                          );
-                        })}
-                        {(p.categorySub || p.serviceCategorySub) && (
-                          <span
-                            className="text-[10px] bg-white/80 text-slate-700 px-1.5 py-0.5 rounded border border-slate-200 font-medium truncate max-w-full"
-                            title={`細部專長/叫料項目：${p.categorySub || p.serviceCategorySub}`}
+                          ) : null}
+                          {primarySub && (
+                            <span
+                              className="text-[10px] bg-white/85 text-slate-700 px-1.5 py-0.5 rounded border border-slate-200 font-medium truncate max-w-full"
+                              title={`主要子分類：${primarySub}`}
+                            >
+                              {primarySub}
+                            </span>
+                          )}
+                          {extraServiceCount > 0 && (
+                            <span
+                              className="text-[10px] font-mono text-slate-500 font-semibold"
+                              title={`另兼營：${serviceList
+                                .filter(sc => !sc.isPrimary)
+                                .map(sc => (sc.sub ? `${sc.main}›${sc.sub}` : sc.main))
+                                .join('、')}`}
+                            >
+                              +{extraServiceCount}
+                            </span>
+                          )}
+                          {primaryCategory === '未分類' && !primarySub && (
+                            <span className="text-[10px] text-slate-400">-</span>
+                          )}
+                        </div>
+                        {p.businessItems && (
+                          <div
+                            className="text-[10px] text-slate-500 truncate"
+                            title={p.businessItems}
                           >
-                            {p.categorySub || p.serviceCategorySub}
-                          </span>
+                            {p.businessItems}
+                          </div>
                         )}
-                        {tags.length === 0 && !(p.categorySub || p.serviceCategorySub) && (
-                          <span className="text-[10px] text-slate-400">-</span>
-                        )}
+                        <PartnerFitTagsRow fitTags={fitTags} compact />
                       </div>
                     )}
                   </td>
