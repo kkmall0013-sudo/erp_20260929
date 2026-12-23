@@ -340,7 +340,7 @@ export function initializeCoreTables(db: Database): void {
       branchName TEXT,
       bankAccount TEXT,
       bankAccountName TEXT,
-      preferredPaymentMethod TEXT DEFAULT 'TRANSFER',
+      preferredPaymentMethod TEXT DEFAULT 'UNSPECIFIED',
       bankFeePayer TEXT DEFAULT 'COMPANY',
       hasInvoice INTEGER DEFAULT 1,
       paymentTermsDays INTEGER DEFAULT 30,

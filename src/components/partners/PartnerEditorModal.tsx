@@ -131,7 +131,7 @@ function createDefaultPartner(
     bankCode: '004',
     bankAccount: '',
     bankAccountName: '',
-    preferredPaymentMethod: 'TRANSFER',
+    preferredPaymentMethod: 'UNSPECIFIED',
     bankFeePayer: 'COMPANY',
     hasInvoice: true,
     paymentTermsDays: 30,
@@ -220,6 +220,7 @@ export const PartnerEditorModal: React.FC<PartnerEditorModalProps> = ({
   const [lastRemovedTag, setLastRemovedTag] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [pendingLinkPartnerIds, setPendingLinkPartnerIds] = useState<string[]>([]);
 
   const [hoverPreview, setHoverPreview] = useState<HoverMediaPreviewData | null>(null);
   const [lightboxMedia, setLightboxMedia] = useState<MediaPreviewItem | null>(null);
@@ -264,6 +265,7 @@ export const PartnerEditorModal: React.FC<PartnerEditorModalProps> = ({
       setActiveEditorTab('BASIC');
       setLastRemovedTag(null);
       setLastSavedAt(null);
+      setPendingLinkPartnerIds([]);
       setEditingPartner(
         partner ? normalizePartnerForEditor(partner) : createDefaultPartner(initialName, defaultType, freshTree)
       );
@@ -388,6 +390,29 @@ export const PartnerEditorModal: React.FC<PartnerEditorModalProps> = ({
       };
 
       const saved = saveBusinessPartner(partnerToSave, operator);
+      let finalSaved = saved;
+
+      if (pendingLinkPartnerIds.length > 0) {
+        const firstPending = allPartners.find(p => p.id === pendingLinkPartnerIds[0]);
+        const effectiveGroupName =
+          partnerToSave.partnerGroupName?.trim() ||
+          firstPending?.partnerGroupName?.trim() ||
+          undefined;
+        const effectiveGroupId =
+          partnerToSave.partnerGroupId?.trim() ||
+          firstPending?.partnerGroupId?.trim() ||
+          undefined;
+        linkPartnersIntoGroup(
+          [saved.id, ...pendingLinkPartnerIds],
+          effectiveGroupName,
+          operator,
+          effectiveGroupId
+        );
+        const refreshed = getAllBusinessPartners();
+        setAllPartners(refreshed);
+        finalSaved = refreshed.find(p => p.id === saved.id) || saved;
+        setPendingLinkPartnerIds([]);
+      }
 
       if (partnerToSave.isVendor && partnerToSave.name) {
         for (const tag of finalTags) {
@@ -399,7 +424,7 @@ export const PartnerEditorModal: React.FC<PartnerEditorModalProps> = ({
         }
       }
 
-      return saved;
+      return finalSaved;
     } catch (err: any) {
       showToast('❌ 儲存失敗：' + (err.message || '未知錯誤'));
       return null;
@@ -425,10 +450,17 @@ export const PartnerEditorModal: React.FC<PartnerEditorModalProps> = ({
       const operator = currentUser?.fullName || '系統操作員';
       const isExistingInDb = allPartners.some(p => p.id === editingPartner.id);
       const targetPartner = allPartners.find(p => p.id === targetPartnerId);
+      if (!targetPartner) {
+        showToast('⚠️ 找不到要綁定的公司資料');
+        return;
+      }
+
+      // 優先順序：使用者輸入的群組名稱 → 目前夥伴既有群組名稱 → 目標公司既有群組名稱 → 預設「目前公司名稱體系」
+      // 當新公司尚未填寫群組名稱而綁定至既有體系（如新富濠有限公司）時，保留對方既有體系名稱不覆蓋
       const resolvedName =
         groupNameInput?.trim() ||
         editingPartner.partnerGroupName?.trim() ||
-        targetPartner?.partnerGroupName?.trim() ||
+        targetPartner.partnerGroupName?.trim() ||
         (editingPartner.name?.trim() ? `${editingPartner.name.trim()}體系` : '');
 
       if (isExistingInDb) {
@@ -436,31 +468,62 @@ export const PartnerEditorModal: React.FC<PartnerEditorModalProps> = ({
           [editingPartner.id, targetPartnerId],
           resolvedName,
           operator,
-          editingPartner.partnerGroupId
+          editingPartner.partnerGroupId || targetPartner.partnerGroupId
         );
+        const refreshed = getAllBusinessPartners();
+        const updatedMe = refreshed.find(p => p.id === editingPartner.id);
+        setAllPartners(refreshed);
         setEditingPartner(prev => ({
           ...prev,
           partnerGroupId: gId,
-          partnerGroupName: resolvedName || prev.partnerGroupName
+          partnerGroupName: updatedMe?.partnerGroupName || resolvedName || prev.partnerGroupName
         }));
+        const memberCount = refreshed.filter(p => !p.isDeleted && p.partnerGroupId === gId).length;
+        showToast(`🔗 已將「${targetPartner.name}」納入同體系（目前共 ${memberCount} 家關聯公司）！`);
       } else {
-        const gId = linkPartnersIntoGroup(
-          [targetPartnerId],
-          resolvedName,
-          operator,
-          editingPartner.partnerGroupId || targetPartner?.partnerGroupId
-        );
+        setPendingLinkPartnerIds(prev => (prev.includes(targetPartnerId) ? prev : [...prev, targetPartnerId]));
         setEditingPartner(prev => ({
           ...prev,
-          partnerGroupId: gId,
-          partnerGroupName: resolvedName || prev.partnerGroupName
+          partnerGroupId: prev.partnerGroupId || targetPartner.partnerGroupId,
+          partnerGroupName:
+            prev.partnerGroupName?.trim() ||
+            targetPartner.partnerGroupName?.trim() ||
+            resolvedName ||
+            prev.partnerGroupName
         }));
+        showToast(`🔗 已預選綁定「${targetPartner.name}」！請填寫完資料後按「儲存」正式建立同體系關聯`);
       }
-      setAllPartners(getAllBusinessPartners());
-      showToast(`🔗 已將「${targetPartner?.name || '目標夥伴'}」納入同體系關聯！`);
     } catch (err: any) {
       showToast('❌ 綁定關聯公司失敗：' + (err?.message || '未知錯誤'));
     }
+  };
+
+  const handleRemovePendingLinkPartner = (targetPartnerId: string) => {
+    const removedPartner = allPartners.find(p => p.id === targetPartnerId);
+    setPendingLinkPartnerIds(prev => {
+      const next = prev.filter(id => id !== targetPartnerId);
+      const isExistingInDb = allPartners.some(p => p.id === editingPartner.id);
+      if (!isExistingInDb && !partner?.partnerGroupId && next.length === 0) {
+        setEditingPartner(curr => {
+          if (
+            removedPartner?.partnerGroupId &&
+            curr.partnerGroupId === removedPartner.partnerGroupId
+          ) {
+            return {
+              ...curr,
+              partnerGroupId: undefined,
+              partnerGroupName:
+                curr.partnerGroupName === removedPartner.partnerGroupName
+                  ? undefined
+                  : curr.partnerGroupName
+            };
+          }
+          return curr;
+        });
+      }
+      return next;
+    });
+    showToast(`✓ 已取消預選綁定「${removedPartner?.name || '目標公司'}」`);
   };
 
   const handleUnlinkGroup = () => {
@@ -469,6 +532,7 @@ export const PartnerEditorModal: React.FC<PartnerEditorModalProps> = ({
       if (allPartners.some(p => p.id === editingPartner.id)) {
         unlinkPartnerFromGroup(editingPartner.id, operator);
       }
+      setPendingLinkPartnerIds([]);
       setEditingPartner(prev => ({
         ...prev,
         partnerGroupId: undefined,
@@ -636,6 +700,8 @@ export const PartnerEditorModal: React.FC<PartnerEditorModalProps> = ({
                   onLinkExistingPartner={handleLinkExistingPartner}
                   onUnlinkGroup={handleUnlinkGroup}
                   onCreateSisterPartner={handleCreateSisterPartner}
+                  pendingLinkPartnerIds={pendingLinkPartnerIds}
+                  onRemovePendingLinkPartner={handleRemovePendingLinkPartner}
                 />
               )}
 

@@ -428,7 +428,7 @@ export const FlowchartNavigator: React.FC<FlowchartNavigatorProps> = ({
         <div className="flex items-center gap-2">
           <ShieldAlert className="w-4 h-4 text-indigo-600 shrink-0" />
           <span>
-            <strong>憲法級防呆與三層權限落實：</strong>全系統單據折讓/扣款以正數自動抵減；過帳後快照凍結；Superadmin 金身防護與 PBAC 12 模組矩陣控管生效。
+            <strong>憲法級防呆與三層權限落實：</strong>全系統單據折讓/扣款以正數自動抵減；過帳後快照凍結；Superadmin 金身防護與 PBAC 13 模組矩陣控管生效。
           </span>
         </div>
         <div className="flex items-center gap-3 shrink-0">

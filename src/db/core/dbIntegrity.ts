@@ -8,6 +8,7 @@ import { ensurePostalCatalogSeeded, syncPostalCatalogToUtility } from '../reposi
 import { reseedDocumentSequences } from '../repositories/sequenceRepository';
 import { ensureTiantao1112EntitiesInitialized } from './tiantaoEntitiesPreset';
 import { ensureAdditionalTiantaoPartnersSeeded, ensureTiantaoPartnersInitialized } from './tiantaoPartnersPreset';
+import { ensureTiantaoCustomersImported } from './tiantaoCustomersPreset';
 
 // 平滑資料庫完整性修復器 (保證現有快照升級時表結構與種子資料齊全)
 export function ensureDatabaseIntegrity(db: Database): void {
@@ -303,7 +304,7 @@ export function ensureDatabaseIntegrity(db: Database): void {
     { name: 'branchCode', type: 'TEXT' },
     { name: 'branchName', type: 'TEXT' },
     { name: 'bankAccountName', type: 'TEXT' },
-    { name: 'preferredPaymentMethod', type: "TEXT DEFAULT 'TRANSFER'" },
+    { name: 'preferredPaymentMethod', type: "TEXT DEFAULT 'UNSPECIFIED'" },
     { name: 'bankFeePayer', type: "TEXT DEFAULT 'COMPANY'" },
     { name: 'hasInvoice', type: 'INTEGER DEFAULT 1' },
     { name: 'paymentMethodNotes', type: 'TEXT' },
@@ -545,6 +546,52 @@ export function ensureDatabaseIntegrity(db: Database): void {
 
   // 補建後續查詢新增之合作廠商及關聯企業（如金大祥鋼鐵、鈺山鋼鐵）
   ensureAdditionalTiantaoPartnersSeeded(db);
+
+  // 單次導入業主名冊（有疑問項目嚴格採原始資料，重疊合作廠商升級為雙重身分）
+  ensureTiantaoCustomersImported(db);
+
+  // 單次修正：將先前預設寫入 'TRANSFER' 且未曾人工新增/修改、無銀行帳號、無付款備註的資料改為 'UNSPECIFIED'（未指定）
+  try {
+    const pmFlagRes = db.exec(
+      `SELECT configValue FROM app_configs WHERE configKey = 'APP_PARTNER_PAY_METHOD_UNSPECIFIED_V1' AND isDeleted = 0 LIMIT 1;`
+    );
+    const pmApplied =
+      pmFlagRes.length > 0 && pmFlagRes[0].values.length > 0 && String(pmFlagRes[0].values[0][0]) === 'true';
+    if (!pmApplied) {
+      db.run(`
+        UPDATE business_partners
+        SET preferredPaymentMethod = 'UNSPECIFIED'
+        WHERE (preferredPaymentMethod IS NULL OR TRIM(preferredPaymentMethod) = '' OR preferredPaymentMethod = 'TRANSFER')
+          AND (bankAccount IS NULL OR TRIM(bankAccount) = '')
+          AND (paymentMethodNotes IS NULL OR TRIM(paymentMethodNotes) = '')
+          AND NOT EXISTS (
+            SELECT 1 FROM bp_bank_accounts ba
+            WHERE ba.bpId = business_partners.id
+              AND ba.isDeleted = 0
+              AND TRIM(COALESCE(ba.accountNumber, '')) <> ''
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM audit_logs al
+            WHERE al.targetTable = '商業夥伴'
+              AND al.targetId = business_partners.id
+              AND al.action IN ('新增資料', '修改資料')
+          );
+      `);
+      const nowDate = new Date().toISOString().slice(0, 10);
+      db.run(`
+        INSERT INTO app_configs (id, configKey, configValue, description, valueType, isDeleted, version, updatedBy, createdAt, updatedAt)
+        VALUES ('APP-CFG-BP-PM-UNSPEC-V1', 'APP_PARTNER_PAY_METHOD_UNSPECIFIED_V1', 'true', '是否已將未填寫付款資料之夥伴預設改為未指定(UNSPECIFIED)', 'STRING', 0, 1, 'SUPERADMIN', '${nowDate}', '${nowDate}')
+        ON CONFLICT(configKey) DO UPDATE SET
+          configValue = 'true',
+          isDeleted = 0,
+          updatedBy = 'SUPERADMIN',
+          updatedAt = '${nowDate}';
+      `);
+      saveDatabaseSnapshot();
+    }
+  } catch (e) {
+    console.warn('APP_PARTNER_PAY_METHOD_UNSPECIFIED_V1 migration warning:', e);
+  }
 
   let isV2PartnersApplied = false;
   try {

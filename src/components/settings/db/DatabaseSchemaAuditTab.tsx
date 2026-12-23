@@ -54,7 +54,7 @@ export const DatabaseSchemaAuditTab: React.FC = () => {
                 <td className="py-2.5 px-3 border-r border-slate-100 font-bold">權限與跨法人模型</td>
                 <td className="py-2.5 px-3 border-r border-slate-100 font-mono text-rose-600">Role / UserCompanyAccess</td>
                 <td className="py-2.5 px-3 border-r border-slate-100 font-mono font-bold text-emerald-700">user_groups + group_module_permissions + allowedCompanies</td>
-                <td className="py-2.5 px-3">舊版單層 Role 與 UserCompanyAccess 已由三層身分 (<code>users.role</code>)、跨法人陣列 (<code>users.allowedCompanies</code>)、業務群組 (<code>user_groups</code>) 與 12 大模組權限矩陣 (<code>group_module_permissions</code>) 完全取代。</td>
+                <td className="py-2.5 px-3">舊版單層 Role 與 UserCompanyAccess 已由三層身分 (<code>users.role</code>)、跨法人陣列 (<code>users.allowedCompanies</code>)、業務群組 (<code>user_groups</code>) 與 13 大模組權限矩陣 (<code>group_module_permissions</code>) 完全取代。</td>
               </tr>
               <tr className="hover:bg-slate-50">
                 <td className="py-2.5 px-3 border-r border-slate-100 font-bold">AuditLog (<code>audit_logs</code>)</td>

@@ -553,6 +553,7 @@ export const PartnerDetailModal: React.FC<PartnerDetailModalProps> = ({
               shouldMergeGroup={shouldMergeGroup}
               onChangeMergeGroupData={setMergeGroupData}
               onSwitchPartner={onSwitchPartner}
+              onManageGroup={canWrite ? () => onEdit(partner) : undefined}
               canViewFinanceTerms={canViewFinanceTerms}
               hasCustomerMember={hasCustomerMember}
               ongoingProjectsWithOwner={ongoingProjectsWithOwner}

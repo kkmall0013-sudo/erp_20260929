@@ -10,7 +10,8 @@ import {
   Layers,
   Download,
   Star,
-  Clock
+  Clock,
+  FileSpreadsheet
 } from 'lucide-react';
 import {
   AccountReceivable,
@@ -60,6 +61,7 @@ import { ChequeDetailModal } from './widgets/ChequeDetailModal';
 import { SubcontractorCategoryManagerModal } from './partners/SubcontractorCategoryManagerModal';
 import { ClientUpgradeVendorModal } from './partners/ClientUpgradeVendorModal';
 import { PartnerImportModal } from './partners/PartnerImportModal';
+import { CustomerStagingSheetModal } from './partners/CustomerStagingSheetModal';
 import { PartnerEditorModal } from './partners/PartnerEditorModal';
 import { PartnerDetailModal } from './partners/PartnerDetailModal';
 import {
@@ -165,6 +167,7 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
   const [isCategoryManagerOpen, setIsCategoryManagerOpen] = useState(false);
   const [upgradeClientTarget, setUpgradeClientTarget] = useState<BusinessPartner | null>(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [isStagingSheetOpen, setIsStagingSheetOpen] = useState(false);
   const [categoryTree, setCategoryTree] = useState(ENGINEERING_CATEGORIES);
 
   const loadFinanceReadOnlySnapshots = (allowViewFunds: boolean) => {
@@ -696,6 +699,15 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
                 <span>批次匯入</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setIsStagingSheetOpen(true)}
+              className="px-3 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
+              title="檢視清洗後的客戶資料與問題審查表並建立 Google 試算表（已導入業主名冊）"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+              <span>客戶導入試算表</span>
+            </button>
             <button
               type="button"
               onClick={handleExportCsv}
@@ -1263,6 +1275,12 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
           showToast('✓ 批次名冊資料已成功匯入！');
         }}
         currentUser={currentUser}
+      />
+
+      <CustomerStagingSheetModal
+        isOpen={isStagingSheetOpen}
+        onClose={() => setIsStagingSheetOpen(false)}
+        onNotify={showToast}
       />
 
       <PartnerPendingReviewModal

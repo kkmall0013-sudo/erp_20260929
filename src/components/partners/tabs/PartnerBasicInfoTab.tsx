@@ -6,6 +6,8 @@ import {
   Link2,
   CopyPlus,
   Unlink,
+  Search,
+  Plus,
   X
 } from 'lucide-react';
 import { BusinessPartner, PartnerAddress } from '../../../types/erp';
@@ -33,6 +35,8 @@ export interface PartnerBasicInfoTabProps {
   onLinkExistingPartner?: (targetPartnerId: string, groupName?: string) => void;
   onUnlinkGroup?: () => void;
   onCreateSisterPartner?: () => void;
+  pendingLinkPartnerIds?: string[];
+  onRemovePendingLinkPartner?: (targetPartnerId: string) => void;
 }
 
 export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
@@ -49,10 +53,11 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
   hideFinanceFields = false,
   onLinkExistingPartner,
   onUnlinkGroup,
-  onCreateSisterPartner
+  onCreateSisterPartner,
+  pendingLinkPartnerIds = [],
+  onRemovePendingLinkPartner
 }) => {
   const [linkSearchTerm, setLinkSearchTerm] = useState('');
-  const [selectedLinkId, setSelectedLinkId] = useState('');
 
   const defaultCat = categoryTree[0]?.mainCategory || '鋼鐵';
   const currentTags =
@@ -75,6 +80,26 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
       .slice(0, 600);
   }, [allPartners, editingPartner.id]);
 
+  const isExistingInDb = useMemo(
+    () => allPartners.some(p => p.id === editingPartner.id),
+    [allPartners, editingPartner.id]
+  );
+
+  const pendingLinkPartners = useMemo(() => {
+    if (pendingLinkPartnerIds.length === 0) return [];
+    const setIds = new Set(pendingLinkPartnerIds);
+    return allPartners.filter(p => !p.isDeleted && setIds.has(p.id));
+  }, [allPartners, pendingLinkPartnerIds]);
+
+  const groupSizeById = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of allPartners) {
+      if (p.isDeleted || !p.partnerGroupId) continue;
+      map.set(p.partnerGroupId, (map.get(p.partnerGroupId) || 0) + 1);
+    }
+    return map;
+  }, [allPartners]);
+
   const sisterMembers = useMemo(() => {
     if (!editingPartner.partnerGroupId) return [];
     return allPartners.filter(
@@ -82,22 +107,23 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
     );
   }, [allPartners, editingPartner.id, editingPartner.partnerGroupId]);
 
-  const linkableCandidates = useMemo(() => {
+  const linkSearchMatches = useMemo(() => {
     const q = linkSearchTerm.trim().toLowerCase();
-    return allPartners
-      .filter(p => {
-        if (p.isDeleted || p.id === editingPartner.id) return false;
-        if (editingPartner.partnerGroupId && p.partnerGroupId === editingPartner.partnerGroupId) return false;
-        if (!q) return true;
-        return (
-          p.name.toLowerCase().includes(q) ||
-          (p.taxId || '').toLowerCase().includes(q) ||
-          (p.bpCode || '').toLowerCase().includes(q) ||
-          (p.representative || '').toLowerCase().includes(q)
-        );
-      })
-      .slice(0, 60);
-  }, [allPartners, editingPartner.id, editingPartner.partnerGroupId, linkSearchTerm]);
+    if (!q) return { items: [] as BusinessPartner[], total: 0 };
+    const pendingSet = new Set(pendingLinkPartnerIds);
+    const filtered = allPartners.filter(p => {
+      if (p.isDeleted || p.id === editingPartner.id) return false;
+      if (editingPartner.partnerGroupId && p.partnerGroupId === editingPartner.partnerGroupId) return false;
+      if (pendingSet.has(p.id)) return false;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        (p.taxId || '').toLowerCase().includes(q) ||
+        (p.bpCode || '').toLowerCase().includes(q) ||
+        (p.representative || '').toLowerCase().includes(q)
+      );
+    });
+    return { items: filtered.slice(0, 15), total: filtered.length };
+  }, [allPartners, editingPartner.id, editingPartner.partnerGroupId, linkSearchTerm, pendingLinkPartnerIds]);
 
   const activeAddresses = useMemo(
     () => (editingPartner.addresses || []).filter(a => !a.isHistorical && !a.isDeleted),
@@ -613,7 +639,7 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
               {isClientOnly ? '常見／預設收款方式' : '常見／預設付款方式'}
             </label>
             <select
-              value={editingPartner.preferredPaymentMethod || 'TRANSFER'}
+              value={editingPartner.preferredPaymentMethod || 'UNSPECIFIED'}
               onChange={e =>
                 setEditingPartner({
                   ...editingPartner,
@@ -622,6 +648,7 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
               }
               className="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-lg font-bold"
             >
+              <option value="UNSPECIFIED">未指定（匯款 / 支票 / 現金 / 混合皆可）</option>
               <option value="TRANSFER">🏦 銀行匯款轉帳</option>
               <option value="CHECK">💳 開立／收受支票</option>
               <option value="CASH">💵 現金交付</option>
@@ -633,7 +660,7 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
               <label className="block text-xs font-bold text-slate-700 mb-1">
                 手續費／匯費負擔方 (僅匯款適用)
               </label>
-              {(editingPartner.preferredPaymentMethod || 'TRANSFER') === 'TRANSFER' ? (
+              {editingPartner.preferredPaymentMethod === 'TRANSFER' ? (
                 <select
                   value={editingPartner.bankFeePayer || 'COMPANY'}
                   onChange={e =>
@@ -651,7 +678,9 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
                 <div className="w-full text-xs p-2.5 bg-slate-100 border border-slate-200 rounded-lg text-slate-500 font-medium">
                   {editingPartner.preferredPaymentMethod === 'CHECK'
                     ? '支票往來無跨行匯款手續費'
-                    : '現金交易無銀行匯款手續費'}
+                    : editingPartner.preferredPaymentMethod === 'CASH'
+                    ? '現金交易無銀行匯款手續費'
+                    : '尚未指定付款方式（選用匯款後可設定匯費）'}
                 </div>
               )}
             </div>
@@ -696,90 +725,6 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
           />
         </div>
       )}
-
-      {/* 營運狀態與封存／更名沿革引導（解散、廢止、家族交接承接設定） */}
-      <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
-              商業登記／營運狀態
-            </label>
-            <select
-              value={editingPartner.status || 'ACTIVE'}
-              onChange={e =>
-                setEditingPartner({
-                  ...editingPartner,
-                  status: e.target.value as BusinessPartner['status']
-                })
-              }
-              className="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-lg font-bold"
-            >
-              {partnerStatusMeta.map(opt => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
-              封存原因／登記註記（停業、解散、廢止或更名註記）
-            </label>
-            <input
-              type="text"
-              value={editingPartner.archiveReason || ''}
-              onChange={e => setEditingPartner({ ...editingPartner, archiveReason: e.target.value })}
-              placeholder="例：已解散、已廢止、已更名轉由新公司承接..."
-              className="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-lg"
-            />
-          </div>
-        </div>
-
-        {(editingPartner.status === 'SUSPENDED' || editingPartner.successorPartnerId || editingPartner.predecessorPartnerId) && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-            <div>
-              <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                引導改找新承接公司（後繼公司）：
-              </label>
-              <select
-                value={editingPartner.successorPartnerId || ''}
-                onChange={e =>
-                  setEditingPartner({ ...editingPartner, successorPartnerId: e.target.value })
-                }
-                className="w-full text-xs p-2 bg-white border border-slate-300 rounded-lg"
-              >
-                <option value="">（無設定引導新公司）</option>
-                {archiveTargets.map(cand => (
-                  <option key={cand.id} value={cand.id}>
-                    {cand.name} ({cand.taxId || cand.bpCode})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                承接自前身舊公司（前身歷史紀錄）：
-              </label>
-              <select
-                value={editingPartner.predecessorPartnerId || ''}
-                onChange={e =>
-                  setEditingPartner({ ...editingPartner, predecessorPartnerId: e.target.value })
-                }
-                className="w-full text-xs p-2 bg-white border border-slate-300 rounded-lg"
-              >
-                <option value="">（無前身關聯）</option>
-                {archiveTargets.map(cand => (
-                  <option key={cand.id} value={cand.id}>
-                    {cand.name} ({cand.taxId || cand.bpCode})
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        )}
-      </div>
 
       {/* 營運狀態與封存／更名沿革引導（解散、廢止、家族交接承接設定） */}
       <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
@@ -935,10 +880,102 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
           )}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="space-y-3">
+          {onLinkExistingPartner && (
+            <div className="space-y-2">
+              <label className="block text-[11px] font-bold text-slate-700">
+                ① 搜尋要關聯的既有公司 → ② 點右側「加入同體系」即可完成綁定
+              </label>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-purple-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={linkSearchTerm}
+                  onChange={e => setLinkSearchTerm(e.target.value)}
+                  placeholder="輸入公司名稱、統編、編號或負責人搜尋（例：新富濠 或 54989684）..."
+                  className="w-full text-xs pl-8 pr-8 py-2 bg-white border border-purple-300 focus:border-purple-500 focus:ring-2 focus:ring-purple-100 rounded-lg outline-none transition-all"
+                />
+                {linkSearchTerm && (
+                  <button
+                    type="button"
+                    onClick={() => setLinkSearchTerm('')}
+                    className="p-1 text-slate-400 hover:text-slate-600 absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+                    title="清除搜尋"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {linkSearchTerm.trim() ? (
+                <div className="bg-white border border-purple-200 rounded-lg overflow-hidden shadow-2xs">
+                  {linkSearchMatches.items.length === 0 ? (
+                    <div className="px-3 py-3 text-[11px] text-slate-500 text-center">
+                      找不到符合「{linkSearchTerm.trim()}」的可綁定公司（可能已在本體系內，或尚未建檔）。
+                    </div>
+                  ) : (
+                    <>
+                      <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
+                        {linkSearchMatches.items.map(cand => {
+                          const existingGroupSize = cand.partnerGroupId
+                            ? groupSizeById.get(cand.partnerGroupId) || 1
+                            : 0;
+                          return (
+                            <div
+                              key={cand.id}
+                              className="px-3 py-2 flex items-center justify-between gap-2 hover:bg-purple-50/60 transition-colors"
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-xs font-bold text-slate-900">{cand.name}</span>
+                                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                                    {cand.bpCode}
+                                  </span>
+                                  {cand.partnerGroupId && (
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 border border-purple-200 font-semibold">
+                                      已在「{cand.partnerGroupName || cand.partnerGroupId}」（{existingGroupSize} 家）
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-slate-500 font-mono truncate">
+                                  統編：{cand.taxId || '未填寫'}
+                                  {cand.representative ? ` · 負責人：${cand.representative}` : ''}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onLinkExistingPartner(cand.id, editingPartner.partnerGroupName);
+                                  setLinkSearchTerm('');
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-[11px] font-bold flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
+                              >
+                                <Plus className="w-3 h-3" />
+                                <span>加入同體系</span>
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      {linkSearchMatches.total > linkSearchMatches.items.length && (
+                        <div className="px-3 py-1.5 bg-slate-50 border-t border-slate-100 text-[10px] text-slate-500">
+                          共找到 {linkSearchMatches.total} 筆，僅顯示前 {linkSearchMatches.items.length} 筆，請輸入更精確名稱或統編縮小範圍。
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              ) : (
+                <div className="text-[11px] text-purple-700/80">
+                  提示：輸入關鍵字即會列出相符公司；若對方原本已有同體系群組，加入後會連同對方既有成員一併納入並保留原體系名稱。
+                </div>
+              )}
+            </div>
+          )}
+
           <div>
             <label className="block text-[11px] font-bold text-slate-700 mb-1">
-              同體系群組簡稱（選填，例：新頂／頂響體系）
+              同體系群組簡稱（選填，留空則自動沿用對方既有群組名稱）
             </label>
             <input
               type="text"
@@ -949,80 +986,87 @@ export const PartnerBasicInfoTab: React.FC<PartnerBasicInfoTabProps> = ({
                   partnerGroupName: e.target.value
                 })
               }
-              placeholder="例：新頂／頂響病媒防治體系"
+              placeholder="例：新頂／頂響病媒防治體系（綁定既有體系時可留空不覆蓋原名）"
               className="w-full text-xs p-2 bg-white border border-purple-200 rounded-lg"
             />
           </div>
-
-          {onLinkExistingPartner && (
-            <div>
-              <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                關聯既有公司進同一體系
-              </label>
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  value={linkSearchTerm}
-                  onChange={e => setLinkSearchTerm(e.target.value)}
-                  placeholder="篩選名稱/統編..."
-                  className="w-28 text-xs p-2 bg-white border border-purple-200 rounded-lg shrink-0"
-                />
-                <select
-                  value={selectedLinkId}
-                  onChange={e => setSelectedLinkId(e.target.value)}
-                  className="flex-1 min-w-0 text-xs p-2 bg-white border border-purple-200 rounded-lg"
-                >
-                  <option value="">選擇要關聯的夥伴...</option>
-                  {linkableCandidates.map(cand => (
-                    <option key={cand.id} value={cand.id}>
-                      {cand.name} ({cand.taxId || cand.bpCode})
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  disabled={!selectedLinkId}
-                  onClick={() => {
-                    if (!selectedLinkId) return;
-                    onLinkExistingPartner(selectedLinkId, editingPartner.partnerGroupName);
-                    setSelectedLinkId('');
-                    setLinkSearchTerm('');
-                  }}
-                  className="px-3 py-2 rounded-lg bg-purple-100 hover:bg-purple-200 disabled:opacity-40 text-purple-900 font-bold text-xs cursor-pointer shrink-0 transition-colors"
-                >
-                  綁定
-                </button>
-              </div>
-            </div>
-          )}
         </div>
 
-        {editingPartner.partnerGroupId && (
-          <div className="p-2.5 rounded-lg bg-white border border-purple-200 flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-[11px] font-bold text-purple-900">目前已關聯公司：</span>
-              <span className="text-[11px] px-2 py-0.5 rounded bg-purple-600 text-white font-bold">
-                {editingPartner.name || '目前編輯中夥伴'} ({editingPartner.taxId || '無統編'})
-              </span>
-              {sisterMembers.map(mem => (
-                <span
-                  key={mem.id}
-                  className="text-[11px] px-2 py-0.5 rounded bg-purple-100 text-purple-900 border border-purple-200 font-semibold"
-                >
-                  {mem.name} ({mem.taxId || mem.bpCode})
+        {(editingPartner.partnerGroupId || sisterMembers.length > 0 || pendingLinkPartners.length > 0) && (
+          <div className="p-3 rounded-lg bg-white border border-purple-200 space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-[11px] font-bold text-purple-900">
+                  {!isExistingInDb && pendingLinkPartners.length > 0
+                    ? '待儲存後綁定公司：'
+                    : '目前已關聯公司：'}
                 </span>
-              ))}
+                <span className="text-[11px] px-2 py-0.5 rounded bg-purple-600 text-white font-bold">
+                  {editingPartner.name || '目前編輯中夥伴'} ({editingPartner.taxId || '無統編'})
+                </span>
+                {sisterMembers.map(mem => {
+                  const isPendingDirect = pendingLinkPartnerIds.includes(mem.id);
+                  return (
+                    <span
+                      key={mem.id}
+                      className="text-[11px] px-2 py-0.5 rounded bg-purple-100 text-purple-900 border border-purple-200 font-semibold inline-flex items-center gap-1"
+                    >
+                      <span>
+                        {mem.name} ({mem.taxId || mem.bpCode})
+                      </span>
+                      {!isExistingInDb && isPendingDirect && onRemovePendingLinkPartner && (
+                        <button
+                          type="button"
+                          onClick={() => onRemovePendingLinkPartner(mem.id)}
+                          className="text-purple-600 hover:text-rose-600 cursor-pointer"
+                          title="取消預選綁定"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </span>
+                  );
+                })}
+                {pendingLinkPartners
+                  .filter(p => !sisterMembers.some(mem => mem.id === p.id))
+                  .map(pend => (
+                    <span
+                      key={pend.id}
+                      className="text-[11px] px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-300 font-semibold inline-flex items-center gap-1"
+                    >
+                      <span>
+                        {pend.name} ({pend.taxId || pend.bpCode}) · 待儲存
+                      </span>
+                      {onRemovePendingLinkPartner && (
+                        <button
+                          type="button"
+                          onClick={() => onRemovePendingLinkPartner(pend.id)}
+                          className="text-amber-700 hover:text-rose-600 cursor-pointer"
+                          title="取消預選綁定"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </span>
+                  ))}
+              </div>
+
+              {onUnlinkGroup && (
+                <button
+                  type="button"
+                  onClick={onUnlinkGroup}
+                  className="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 border border-slate-300 hover:border-rose-300 text-slate-600 hover:text-rose-700 text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  <Unlink className="w-3 h-3" />
+                  <span>退出此關聯群組</span>
+                </button>
+              )}
             </div>
 
-            {onUnlinkGroup && (
-              <button
-                type="button"
-                onClick={onUnlinkGroup}
-                className="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 border border-slate-300 hover:border-rose-300 text-slate-600 hover:text-rose-700 text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
-              >
-                <Unlink className="w-3 h-3" />
-                <span>退出此關聯群組</span>
-              </button>
+            {!isExistingInDb && pendingLinkPartners.length > 0 && (
+              <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5">
+                尚未儲存此新公司：請於填寫完成後點右下角「儲存此夥伴主檔」，系統即會正式將上方公司納入同一體系。
+              </div>
             )}
           </div>
         )}

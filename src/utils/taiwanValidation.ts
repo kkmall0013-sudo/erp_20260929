@@ -9,7 +9,9 @@ export interface ValidationResult {
 /**
  * 臺灣公司/商業營利事業統一編號 (8 碼) 加權檢核邏輯
  * 乘數邏輯：[1, 2, 1, 2, 1, 2, 4, 1]
- * 支援財政部最新修正準則 (第 7 碼為 7 時的雙重模數校驗)
+ * 依財政部 112 年（2023）4 月 1 日新版邏輯檢查：
+ * - 加權乘積之十位數與個位數相加後總和，可被 5 整除即為合法（相容所有舊制 10 整除統編）
+ * - 第 7 碼為 7 時，(總和 + 1) 可被 5 整除亦為合法
  */
 export function validateTaiwanTaxId(taxId?: string): ValidationResult {
   if (!taxId || !taxId.trim()) {
@@ -31,13 +33,13 @@ export function validateTaiwanTaxId(taxId?: string): ValidationResult {
     sum += Math.floor(prod / 10) + (prod % 10);
   }
 
-  // 狀況一：加總能被 10 整除
-  if (sum % 10 === 0) {
+  // 狀況一：加總能被 5 整除（財政部 112/4/1 新制，完全相容舊制除以 10 整除）
+  if (sum % 5 === 0) {
     return { isValid: true, message: '統一編號邏輯檢核正確' };
   }
 
-  // 狀況二：第 7 位數字為 7，且 (加總 + 1) 能被 10 整除 (舊制與新制雙重相容)
-  if (clean[6] === '7' && (sum + 1) % 10 === 0) {
+  // 狀況二：第 7 位數字為 7，且 (加總 + 1) 能被 5 整除（雙重相容）
+  if (clean[6] === '7' && (sum + 1) % 5 === 0) {
     return { isValid: true, message: '統一編號邏輯檢核正確' };
   }
 

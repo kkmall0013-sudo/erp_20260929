@@ -727,7 +727,7 @@ export function getDatabaseModuleStats(db?: Database): {
     { key: 'SUBCONTRACTS', name: '工程承攬合約主檔', tables: ['subcontracts'] },
     { key: 'VALUATIONS', name: '下包工程估驗計價', tables: ['valuations', 'valuation_items'] },
     { key: 'FINANCE', name: '財務會計與應收付票據', tables: ['accounts_payable', 'accounts_receivable', 'bank_checks'] },
-    { key: 'SYSTEM_CONFIGS', name: '全域參數、權限與字典', tables: ['system_configs', 'taiwan_postal_cities', 'taiwan_postal_codes', 'user_groups', 'group_module_permissions', 'users', 'document_sequences', 'regulatory_schedules'] },
+    { key: 'SYSTEM_CONFIGS', name: '全域參數、權限與字典', tables: ['app_configs', 'system_configs', 'taiwan_postal_cities', 'taiwan_postal_codes', 'user_groups', 'group_module_permissions', 'users', 'document_sequences', 'regulatory_schedules'] },
     { key: 'ARCHIVES', name: '年度唯讀封存快照紀錄', tables: ['annual_archive_snapshots'] },
     { key: 'FILES', name: '無紙化附件金庫索引', tables: ['system_files'] }
   ];

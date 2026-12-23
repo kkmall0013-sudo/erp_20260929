@@ -249,7 +249,7 @@ export function updateGroup(
 
 // 刪除自訂群組移至 rbacUserLifecycleRepository.ts（避免循環依賴）
 
-// 快速切換群組在單一模組之讀/寫/審/出權限 (供 12 大模組權限矩陣即時點擊切換並記錄中文差異日誌)
+// 快速切換群組在單一模組之讀/寫/審/出權限 (供 13 大模組權限矩陣即時點擊切換並記錄中文差異日誌)
 export function toggleGroupModulePermission(
   groupId: string,
   moduleKey: ModuleKey,

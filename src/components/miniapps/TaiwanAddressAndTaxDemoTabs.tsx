@@ -248,7 +248,7 @@ export const TaiwanTaxIdDemoTab: React.FC<Omit<DemoTabCopyProps, 'onNotify'>> = 
             </p>
             <ul className="list-disc pl-5 space-y-1 text-slate-500 text-[11px]">
               <li>統編加權數：[1, 2, 1, 2, 1, 2, 4, 1]。</li>
-              <li>支援財政部 2023 最新修正案（第七位數為 7 之雙重模數校驗）。</li>
+              <li>支援財政部 112/4/1 新版規則（加總可被 5 整除、相容舊制 10 整除，含第七位數為 7 雙重校驗）。</li>
               <li>身分證字母依縣市轉二位數乘 [1, 9]，接續九位數乘 [8, 7, 6, 5, 4, 3, 2, 1, 1]。</li>
             </ul>
           </div>

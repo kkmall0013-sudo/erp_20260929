@@ -313,7 +313,7 @@ export interface BusinessPartner {
   branchName?: string; // 分行名稱
   bankAccount: string;
   bankAccountName?: string;
-  preferredPaymentMethod?: 'TRANSFER' | 'CHECK' | 'CASH'; // 常見/預設收付款方式：匯款轉帳 / 支票 / 現金
+  preferredPaymentMethod?: 'UNSPECIFIED' | 'TRANSFER' | 'CHECK' | 'CASH'; // 常見/預設收付款方式：未指定 / 匯款轉帳 / 支票 / 現金
   bankFeePayer?: 'COMPANY' | 'PARTNER'; // 手續費/匯費負擔方：預設 COMPANY (公司自行吸收，請款100全額匯100不內扣)
   hasInvoice?: boolean; // 是否開立統一發票 (預設 true；勾選「免用統一發票」時為 false)
   paymentTermsDays: number; // 付款/收款條件天數 (-1 代表未指定, 0 即期, 30/45/60/90 天)

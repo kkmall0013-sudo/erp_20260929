@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link2, Layers, FolderGit2, ChevronRight } from 'lucide-react';
+import { Link2, Layers, FolderGit2, ChevronRight, Plus } from 'lucide-react';
 import { BusinessPartner, Project } from '../../../types/erp';
 import { formatTaiwanPhoneInput } from '../../../utils/phoneFormat';
 import { getProjectStatusMeta } from '../partnerWorkspaceUtils';
@@ -16,6 +16,7 @@ interface PartnerGroupAndProjectsPanelProps {
   shouldMergeGroup: boolean;
   onChangeMergeGroupData: (merge: boolean) => void;
   onSwitchPartner?: (partner: BusinessPartner) => void;
+  onManageGroup?: () => void;
   canViewFinanceTerms: boolean;
   hasCustomerMember: boolean;
   ongoingProjectsWithOwner: ProjectWithOwner[];
@@ -32,6 +33,7 @@ export const PartnerGroupAndProjectsPanel: React.FC<PartnerGroupAndProjectsPanel
   shouldMergeGroup,
   onChangeMergeGroupData,
   onSwitchPartner,
+  onManageGroup,
   canViewFinanceTerms,
   hasCustomerMember,
   ongoingProjectsWithOwner,
@@ -63,30 +65,42 @@ export const PartnerGroupAndProjectsPanel: React.FC<PartnerGroupAndProjectsPanel
               )}
             </div>
 
-            <div className="inline-flex items-center rounded-lg bg-white border border-purple-200 p-0.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => onChangeMergeGroupData(true)}
-                className={`px-2.5 py-1 rounded-md font-bold flex items-center gap-1 cursor-pointer transition-colors ${
-                  shouldMergeGroup
-                    ? 'bg-purple-600 text-white'
-                    : 'text-slate-600 hover:bg-purple-50'
-                }`}
-              >
-                <Layers className="w-3 h-3" />
-                <span>合併全部體系往來</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeMergeGroupData(false)}
-                className={`px-2.5 py-1 rounded-md font-bold cursor-pointer transition-colors ${
-                  !shouldMergeGroup
-                    ? 'bg-purple-600 text-white'
-                    : 'text-slate-600 hover:bg-purple-50'
-                }`}
-              >
-                僅看本家公司
-              </button>
+            <div className="flex items-center gap-2 flex-wrap">
+              {onManageGroup && (
+                <button
+                  type="button"
+                  onClick={onManageGroup}
+                  className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>管理／新增關聯</span>
+                </button>
+              )}
+              <div className="inline-flex items-center rounded-lg bg-white border border-purple-200 p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => onChangeMergeGroupData(true)}
+                  className={`px-2.5 py-1 rounded-md font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                    shouldMergeGroup
+                      ? 'bg-purple-600 text-white'
+                      : 'text-slate-600 hover:bg-purple-50'
+                  }`}
+                >
+                  <Layers className="w-3 h-3" />
+                  <span>合併全部體系往來</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeMergeGroupData(false)}
+                  className={`px-2.5 py-1 rounded-md font-bold cursor-pointer transition-colors ${
+                    !shouldMergeGroup
+                      ? 'bg-purple-600 text-white'
+                      : 'text-slate-600 hover:bg-purple-50'
+                  }`}
+                >
+                  僅看本家公司
+                </button>
+              </div>
             </div>
           </div>
 

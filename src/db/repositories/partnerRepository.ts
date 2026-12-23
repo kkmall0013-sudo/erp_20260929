@@ -144,7 +144,7 @@ export function getAllBusinessPartners(): BusinessPartner[] {
   try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN partnerGroupId TEXT;`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN partnerGroupName TEXT;`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN fax TEXT;`); } catch (_) {}
-  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN preferredPaymentMethod TEXT DEFAULT 'TRANSFER';`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN preferredPaymentMethod TEXT DEFAULT 'UNSPECIFIED';`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN branchCode TEXT;`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN branchName TEXT;`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN vendorKind TEXT DEFAULT 'COMPANY';`); } catch (_) {}
@@ -388,7 +388,7 @@ export function getAllBusinessPartners(): BusinessPartner[] {
       branchName: v[44] ? String(v[44]) : (banksMap.get(id)?.[0]?.branchName || ''),
       bankAccount: String(v[19] || ''),
       bankAccountName: v[20] ? String(v[20]) : undefined,
-      preferredPaymentMethod: ((v[42] ? String(v[42]) : 'TRANSFER') as BusinessPartner['preferredPaymentMethod']),
+      preferredPaymentMethod: ((v[42] ? String(v[42]) : 'UNSPECIFIED') as BusinessPartner['preferredPaymentMethod']),
       bankFeePayer: (v[21] as BusinessPartner['bankFeePayer']) || 'COMPANY',
       hasInvoice: v[22] !== null && v[22] !== undefined ? Boolean(Number(v[22])) : true,
       paymentTermsDays: v[23] !== null && v[23] !== undefined ? Number(v[23]) : 30,
@@ -538,7 +538,7 @@ export function saveBusinessPartner(
   try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN partnerGroupId TEXT;`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN partnerGroupName TEXT;`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN fax TEXT;`); } catch (_) {}
-  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN preferredPaymentMethod TEXT DEFAULT 'TRANSFER';`); } catch (_) {}
+  try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN preferredPaymentMethod TEXT DEFAULT 'UNSPECIFIED';`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN branchCode TEXT;`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN branchName TEXT;`); } catch (_) {}
   try { dbInstance.run(`ALTER TABLE business_partners ADD COLUMN vendorKind TEXT DEFAULT 'COMPANY';`); } catch (_) {}
@@ -599,7 +599,7 @@ export function saveBusinessPartner(
       ${branchName ? `'${branchName.replace(/'/g, "''")}'` : 'NULL'},
       '${bankAccount.replace(/'/g, "''")}',
       '${bankAccountName.replace(/'/g, "''")}',
-      '${partner.preferredPaymentMethod || 'TRANSFER'}',
+      '${partner.preferredPaymentMethod || 'UNSPECIFIED'}',
       '${partner.bankFeePayer || 'COMPANY'}',
       ${partner.hasInvoice !== false ? 1 : 0},
       ${partner.paymentTermsDays ?? 30},

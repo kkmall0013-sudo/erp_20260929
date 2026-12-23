@@ -50,12 +50,12 @@
 | **User (`users`)** | `name` vs `fullName` | **`fullName`** | 統一使用 `fullName` 儲存同仁真實中文全名，廢除 `name` 別名，避免與 `username`（登入帳號）混淆。 |
 | **User (`users`)** | `deleteStage` vs `isDeleted` vs `isGhost` | **`deleteStage`** + **`status`** | 以 `deleteStage`（`ACTIVE` 正常在職、`PENDING_DELETE` 7日待刪除回收站、`ARCHIVED` 深度封存區）完整涵蓋軟刪除與幽靈封存三態，進入非 `ACTIVE` 時自動同步 `status = 'DISABLED'`，**不另設冗餘之 `isDeleted` 或 `isGhost` 欄位**。 |
 | **User (`users`)** | `groupId` vs `groupIds` | **`groupIds`**（主）+ **`groupId`**（索引同步） | `groupIds` 為多重業務群組 JSON 陣列（PBAC 聯集計算來源）；`groupId` 固定自動同步為 `groupIds[0]` 作為主群組快速索引與向下相容欄位，不另建中介關聯表。 |
-| **權限角色模型** | `Role`、`UserCompanyAccess` vs `UserGroup`、`GroupModulePermission` | **`user_groups`** + **`group_module_permissions`** + **`users.allowedCompanies`** | 舊版 `Role` 與 `UserCompanyAccess` 已由「三層身分 (`users.role`) ＋ 跨法人授權陣列 (`users.allowedCompanies`) ＋ 業務群組 (`user_groups`) ＋ 12大模組權限矩陣 (`group_module_permissions`)」完全取代，**廢除舊表避免權限雙軌衝突**。 |
-| **群組匯出權限** | `user_groups.canExport` vs `group_module_permissions.canExport` | **兩者分層協同（非重複）** | `user_groups.canExport` 為「群組建立與快速套用之預設匯出總開關」；`group_module_permissions.canExport` 為「12 大模組個別細粒度匯出權限開關（PBAC 實質攔截依據）」。 |
+| **權限角色模型** | `Role`、`UserCompanyAccess` vs `UserGroup`、`GroupModulePermission` | **`user_groups`** + **`group_module_permissions`** + **`users.allowedCompanies`** | 舊版 `Role` 與 `UserCompanyAccess` 已由「三層身分 (`users.role`) ＋ 跨法人授權陣列 (`users.allowedCompanies`) ＋ 業務群組 (`user_groups`) ＋ 13大模組權限矩陣 (`group_module_permissions`)」完全取代，**廢除舊表避免權限雙軌衝突**。 |
+| **群組匯出權限** | `user_groups.canExport` vs `group_module_permissions.canExport` | **兩者分層協同（非重複）** | `user_groups.canExport` 為「群組建立與快速套用之預設匯出總開關」；`group_module_permissions.canExport` 為「13 大模組個別細粒度匯出權限開關（PBAC 實質攔截依據）」。 |
 | **AuditLog (`audit_logs`)** | `userId` vs `performedBy`；`targetTable` vs `tableName`；`targetId` vs `recordId`；`beforeJson`/`afterJson` vs `maskedPayload` | **`userId`、`userName`、`action`、`targetTable`、`targetId`、`beforeJson`、`afterJson`** | **全面重用既有 `audit_logs` 欄位**，廢除憲法草案重複定義之 `performedBy`、`tableName`、`recordId`、`maskedPayload`：`userId` 存操作者權限身分中文名稱、`userName` 存操作者姓名、`targetTable` 存模組中文名稱、`targetId` 存目標對象中文名稱、`beforeJson`/`afterJson` 僅記錄有實際修改之欄位純中文差異對照。 |
 | **SystemConfig (`system_configs`)** | `createdBy` vs `updatedBy` | **`updatedBy`** + **`description`** | 系統參數為預設種子初始化後由授權管理員動態調校，直接重用 `updatedBy` 記錄最近修改參數之管理員姓名，並增補 `description` 儲存參數中文用途說明，不另設冗餘之 `createdBy`。 |
 | **Project (`projects`)** | `name` vs `contractName` / `internalName`；`contractAmount` vs `managementContractAmount` | **`name`**、**`contractAmount`**、**`budgetAmount`** | 實體 SQLite 主表統一使用 `name`（專案工程全銜）與 `contractAmount`（合約總額）、`budgetAmount`（核定預算總額），不重複切分多欄造成統計分歧。 |
-| **軟體程式設定 vs 公司法規設定 vs 管理工具** | `app_configs` vs `system_configs`；`COMPANY`、`USERS`、`MINI_APPS`、`ROADMAP` 分散選單 | **`SystemHubWorkspace` (五合一系統管理中樞)**：<br>• `system_configs` / `companies` (Tab 1 營運基本資料)<br>• `users` / `user_groups` (Tab 2 帳號與權限)<br>• `app_configs` (Tab 3 軟體程式設定)<br>• 小程式庫 (Tab 4 常用小程式庫：含全國 414 家金融機構速查)<br>• 藍圖與規約 (Tab 5 藍圖總綱) | **【五合一系統中樞與 9+1 左側選單大整併】**<br>1. **左側選單減負至 9+1**：左側垂直選單由 16 項精簡為「9 大業務常用模組（營運儀表 ➔ 案場 ➔ 廠商 ➔ 報價 ➔ 進貨 ➔ 估驗 ➔ 財務 ➔ 保險箱 ➔ 戰情）」＋「1 個底層系統中樞 (`SETTINGS`)」，採視覺分隔線清晰隔離。<br>2. **五合一分頁授權**：將管理項全數整合至 `SystemHubWorkspace`，依角色 (Superadmin / Admin / User) 自動過濾 Tabs。<br>3. **業務流程去裝飾化回歸實戰**：全面卸除頂部「業務流程」按鈕與彈窗，儀表板僅保留俐落的 1~7 節點快速穿透卡片，教育訓練規劃為未來專屬獨立模組。 |
+| **軟體程式設定 vs 公司法規設定 vs 管理工具** | `app_configs` vs `system_configs`；`COMPANY`、`USERS`、`MINI_APPS`、`ROADMAP` 分散選單 | **`SystemHubWorkspace` (五合一系統管理中樞)**：<br>• `system_configs` / `companies` (Tab 1 營運基本資料)<br>• `users` / `user_groups` (Tab 2 帳號與權限)<br>• `app_configs` (Tab 3 軟體程式設定)<br>• 小程式庫 (Tab 4 常用小程式庫：含全國 414 家金融機構速查)<br>• 藍圖與規約 (Tab 5 藍圖總綱) | **【五合一系統中樞與 9+1 左側選單大整併】**<br>1. **左側選單減負至 9+1**：左側垂直選單由 16 項精簡為「9 大業務常用模組（營運儀表 ➔ 案場 ➔ 聯絡明細 ➔ 報價 ➔ 進貨 ➔ 估驗 ➔ 財務 ➔ 保險箱 ➔ 戰情）」＋「1 個底層系統中樞 (`SETTINGS`)」，採視覺分隔線清晰隔離。<br>2. **五合一分頁授權**：將管理項全數整合至 `SystemHubWorkspace`，依角色 (Superadmin / BOSS / Admin / User) 自動過濾 Tabs。<br>3. **業務流程去裝飾化回歸實戰**：全面卸除頂部「業務流程」按鈕與彈窗，儀表板僅保留俐落的 1~7 節點快速穿透卡片，教育訓練規劃為未來專屬獨立模組。 |
 
 ---
 
@@ -66,7 +66,7 @@
 | 欄位 | 用途 |
 |---|---|
 | `id` | 軟體設定識別碼（如 `APP-CFG-01`）。 |
-| `configKey` | 程式設定唯一鍵名：<br>• `APP_BRAND_NAME`：軟體品牌主名稱（如「田頭」，即時同步至頂欄與系統各處）。<br>• `APP_SUB_TITLE`：軟體副標題／產品代號（如「A1 商務應用雲」、「營造工程雲」）。<br>• `APP_VERSION`：系統版本號標記（如「v2.5.0-PRO」）。<br>• `APP_HTML_TITLE`：瀏覽器分頁標題（如「客製化營造工程 ERP 系統」）。<br>• `APP_WELCOME_BANNER`：儀表板首頁歡迎標語與公告文字。<br>• `APP_FOOTER_COPYRIGHT`：系統頁腳版權宣告字串。<br>• `APP_GLOBAL_ANNOUNCEMENT`：頂欄全域緊急公告／維護廣播跑馬燈字串。<br>• `APP_ANNOUNCEMENT_ENABLED`：全域緊急公告啟用開關（`BOOLEAN`）。<br>• `APP_ENABLED_MODULES`：全系統開放業務模組授權清單（`JSON` 陣列，控制哪些模組對全系統開放）。<br>• `APP_MAINTENANCE_MODE`：全系統維護模式／唯讀鎖定開關（`BOOLEAN`）。<br>• `APP_LOGO_MODE`：標誌顯示模式（`TEXT` 純文字 / `DEFAULT` 預設圖標 / `CUSTOM` 自訂圖示）。<br>• `APP_LOGO_URL`：自訂標誌圖片或圖示 URL（選填）。<br>• `APP_CUSTOMER_BILLING_MODE`：對外客戶請款／對帳明細表權限流程模式（`FINANCE_ONLY` 會計統一處理 / `PROJECT_FIRST_HANDOFF` 工務對客明細送審 ➔ 會計立帳決定開票 / `PROJECT_AND_FINANCE` 雙軌各自調用）。<br>• `APP_TEST_SANDBOX_PUBLIC`：開發中「測試區 (`TEST_SANDBOX`)」對全體帳號開放開關（`BOOLEAN`，預設 `'false'`；**僅限 `Superadmin` 可切換控制**。關閉時僅 `Superadmin` 本人可見；開啟時全體啟用帳號可進入唯讀測試區進行跨角色權限驗證）。<br>• `APP_FACTORY_CLEAN_MODE`：乾淨原廠狀態鎖（`BOOLEAN`，預設 `'false'`；執行 `resetToCleanFactoryState()` 一鍵清空全部業務與使用者測試資料時自動設為 `'true'`，完整保留程式設計師系統設定 `app_configs`／`system_configs`／`Superadmin` 帳密／標準群組與編碼規則，並攔截啟動自動補種子邏輯；執行 `resetToSeedData()` 時回復為 `'false'`）。<br>• `APP_TIANTAO_1112_ENTITIES_APPLIED`：測試用公司 11-12 月營運法人單次初始化旗標（`STRING`：`'true'` 已寫入 / `'SKIPPED'` 示範種子或潔淨原廠模式不自動補寫，避免覆寫使用者後續編修或原廠重置狀態）。<br>• `APP_TIANTAO_PARTNERS_APPLIED`：正式「廠商及客戶」連絡明細名冊單次初始化旗標（`STRING`：`'true'` 已寫入 / `'SKIPPED'` 示範種子或潔淨原廠模式不自動補寫，避免覆寫使用者編修或原廠重置狀態）。 |
+| `configKey` | 程式設定唯一鍵名：<br>• `APP_BRAND_NAME`：軟體品牌主名稱（如「田頭」，即時同步至頂欄與系統各處）。<br>• `APP_SUB_TITLE`：軟體副標題／產品代號（如「營造工程管理雲」）。<br>• `APP_VERSION`：系統版本號標記（如「v2.5.0-PRO」）。<br>• `APP_HTML_TITLE`：瀏覽器分頁標題（如「客製化營造工程 ERP 系統」）。<br>• `APP_WELCOME_BANNER`：儀表板首頁歡迎標語與公告文字。<br>• `APP_FOOTER_COPYRIGHT`：系統頁腳版權宣告字串。<br>• `APP_GLOBAL_ANNOUNCEMENT`：頂欄全域緊急公告／維護廣播跑馬燈字串。<br>• `APP_ANNOUNCEMENT_ENABLED`：全域緊急公告啟用開關（`BOOLEAN`）。<br>• `APP_ENABLED_MODULES`：全系統開放業務模組授權清單（`JSON` 陣列，控制哪些模組對全系統開放）。<br>• `APP_MAINTENANCE_MODE`：全系統維護模式／唯讀鎖定開關（`BOOLEAN`）。<br>• `APP_LOGO_MODE`：標誌顯示模式（`TEXT` 純文字 / `DEFAULT` 預設圖標 / `CUSTOM` 自訂圖示）。<br>• `APP_LOGO_URL`：自訂標誌圖片或圖示 URL（選填）。<br>• `APP_CUSTOMER_BILLING_MODE`：對外客戶請款／對帳明細表權限流程模式（`FINANCE_ONLY` 會計統一處理 / `PROJECT_FIRST_HANDOFF` 工務對客明細送審 ➔ 會計立帳決定開票 / `PROJECT_AND_FINANCE` 雙軌各自調用）。<br>• `APP_TEST_SANDBOX_PUBLIC`：開發中「測試區 (`TEST_SANDBOX`)」對全體帳號開放開關（`BOOLEAN`，預設 `'false'`；**僅限 `Superadmin` 可切換控制**。關閉時僅 `Superadmin` 本人可見；開啟時全體啟用帳號可進入唯讀測試區進行跨角色權限驗證）。<br>• `APP_FACTORY_CLEAN_MODE`：乾淨原廠狀態鎖（`BOOLEAN`，預設 `'false'`；執行 `resetToCleanFactoryState()` 一鍵清空全部業務與使用者測試資料時自動設為 `'true'`，完整保留程式設計師系統設定 `app_configs`／`system_configs`／`Superadmin` 帳密／標準群組與編碼規則，並攔截啟動自動補種子邏輯；執行 `resetToSeedData()` 時回復為 `'false'`）。<br>• `APP_TIANTAO_1112_ENTITIES_APPLIED`：測試用公司 11-12 月營運法人單次初始化旗標（`STRING`：`'true'` 已寫入 / `'SKIPPED'` 示範種子或潔淨原廠模式不自動補寫，避免覆寫使用者後續編修或原廠重置狀態）。<br>• `APP_TIANTAO_PARTNERS_APPLIED`：正式「廠商及客戶」連絡明細名冊單次初始化旗標（`STRING`：`'true'` 已寫入 / `'SKIPPED'` 示範種子或潔淨原廠模式不自動補寫，避免覆寫使用者編修或原廠重置狀態）。<br>• `APP_TIANTAO_PARTNERS_1217_V2`：1217 查核版專業分類（17×70）與 576 筆合作廠商清冊單次重建旗標（`STRING`：`'true'` / `'SKIPPED'`）。<br>• `APP_TIANTAO_PARTNERS_ADD_89291255`：補建金大祥鋼鐵（`89291255`）與鈺山鋼鐵（`22538700`）關聯企業單次旗標（`STRING`）。<br>• `APP_TIANTAO_CUSTOMERS_IMPORT_V1`：業主客戶名冊單次導入旗標（新建 428 筆純業主，其中疑問項目 230 筆嚴格採原始資料；14 筆重疊合作廠商原地升級 `BOTH` 雙重身分）。<br>• `APP_PARTNER_PAY_METHOD_UNSPECIFIED_V1`：單次安全修正旗標，將先前自動預設寫入 `TRANSFER` 且無銀行帳號、無付款備註、無人工新增／修改紀錄的夥伴改回 `UNSPECIFIED`（未指定），完整保留使用者已編輯或已填寫之付款設定。 |
 | `configValue` | 設定值，以純文字保存並依 `valueType` 解析。 |
 | `description` | 軟體設定項目中文用途說明。 |
 | `valueType` | 數值型別：`STRING`、`NUMBER`、`BOOLEAN`、`JSON`。 |
@@ -140,14 +140,14 @@
 |---|---|
 | `id` | 排程識別碼（如 `SCH-REG-20270101-01`）。 |
 | `configKey` | 目標參數唯一鍵名（如 `MINIMUM_WAGE`、`NHI_RATE`、`TAX_RATE`、`DEFAULT_RETENTION_RATE`）。 |
+| `configLabel` | 目標參數中文顯示名稱快照（與現行 SQLite 欄位一致）。 |
 | `scheduledValue` | 預約生效之新設定值（如 `29500`、`2.5%`）。 |
-| `currentValueSnapshot` | 排程建立當下的既有舊設定值快照。 |
-| `effectiveDate` | 預定實施生效時間戳記（精確至分秒，格式 `YYYY-MM-DD HH:mm:ss`，如 `2027-01-01 00:00:00`）。 |
-| `status` | 排程執行狀態：<br>• `SCHEDULED`：已預約，等待實施時間到達。<br>• `APPLIED`：已到達生效時間，系統已自動無痛切換過帳。<br>• `CANCELLED`：因政令取消或人工作廢。 |
-| `description` | 法規排程緣由說明（如「依勞動部公告 2027/01/01 起實施新最低基本工資調漲」）。 |
-| `appliedAt` | 系統自動套用生效之實際執行時間戳記（未生效為 `NULL`）。 |
+| `effectiveDate` | 預定實施生效日期／時間戳記（如 `2027-01-01` 或 `YYYY-MM-DD HH:mm:ss`）。 |
+| `status` | 排程執行狀態（預設 `SCHEDULED`）：<br>• `SCHEDULED`：已預約，等待實施時間到達。<br>• `APPLIED`：已到達生效時間，系統已自動無痛切換過帳。<br>• `CANCELLED`：因政令取消或人工作廢。 |
 | `createdBy` | 排程建立者 Admin 姓名快照。 |
-| `createdAt`、`updatedAt` | 排程建立與最近更新時間。 |
+| `createdAt` | 排程建立時間。 |
+| `appliedAt` | 系統自動套用生效之實際執行時間戳記（未生效為 `NULL`）。 |
+| `notes` | 法規排程緣由與備註說明（如「依勞動部公告 2027/01/01 起實施新最低基本工資調漲」）。 |
 
 ### AuditLog｜全域安全審計日誌 (`audit_logs`)
 
@@ -294,7 +294,7 @@
 | `shortName` | 顯示簡稱，供選單與報表抬頭使用，如「潤泰營造」、「林董」。 |
 | `entityType` | 主體類型：`GROUP`（集團母體）、`CORPORATION`（公司法人）、`PERSONAL`（個人實體／老闆私帳）。 |
 | `parentId` | 上層母體／所屬集團 ID；拉取集團資料時自動合併彙總其名下所有公司與個人實體。 |
-| `taxId` | 法人統一編號（8 碼加權邏輯檢核，公司法人必填；**個人實體免填**）。 |
+| `taxId` | 法人統一編號（8 碼加權邏輯檢核，採財政部 112/4/1 新版除以 5 整除規則，相容舊制 10 整除與第 7 碼為 7 雙重校驗，公司法人必填；**個人實體免填**）。 |
 | `nationalId` | 個人身分證字號（首字大寫英文字母＋9 碼數字加權模數檢核；**個人實體專用，公司法人免填**）。 |
 | `representative` | 負責人／法定代表人（重要人物，如董事長姓名；個人實體免填）。 |
 | `keyPersonnel` | 公司架構重要人物清單 JSON（如 `[{"title":"董事長","name":"林大巨","phone":"0910-123456"},{"title":"總經理","name":"陳建華","phone":"0920-654321"}]`）。 |
@@ -370,14 +370,14 @@
 >     - **純中文無代號與僅記錄修改差異原則**：審計日誌全面採用「純中文、不顯示英文或系統代號」之高可讀性格式；且在修改資料時，系統**僅記錄有實際發生變更的欄位（修改前 ➔ 修改後）**，未變動的欄位一概不冗餘寫入。
 > 12. **禁止停用自身帳號與停權身分防提權保護**：
 >     - **禁止自殺式停權**：無論 Superadmin 或具備帳號維護權限之專人 Admin，系統全面禁止將當前正在登入操作中之自身帳號設為停用（DISABLED）。介面點擊時觸發置頂防呆警示視窗，後端資料庫亦具備不可逾越之操作者身分阻擋檢核。
->     - **停權狀態不可竄升提權**：當同仁帳號遭其他管理員停權時，前端驗證核心嚴禁靜默降級或回退至唯一最高 Superadmin；該帳號將如實維持停權狀態並全面封鎖所有 12 大模組的操作與審批權限，杜絕藉由停權換取最高管理者特權之資安漏洞。
+>     - **停權狀態不可竄升提權**：當同仁帳號遭其他管理員停權時，前端驗證核心嚴禁靜默降級或回退至唯一最高 Superadmin；該帳號將如實維持停權狀態並全面封鎖所有 13 大模組的操作與審批權限，杜絕藉由停權換取最高管理者特權之資安漏洞。
 > 13. **跨法人業務授權矩陣 (Company-Business Authorization Matrix) 與環境隔絕**：
 >     - **權力歸屬**：依集團內控，最高負責人（老闆 / 董事長 / Superadmin）擁有新增與管理法人主檔之權限，同時擁有最高人事任命與矩陣配置權限。
 >     - **獨立分權非統包**：同仁帳號提供「全域群組模式（統包）」與「跨法人業務矩陣（獨立分權）」兩種維護路徑。在矩陣模式下，可精準指派同仁在公司甲管「財務會計組」、在公司乙管「採購發包組」。
 >     - **環境動態隔離**：在系統頂部切換法人時，權限檢查引擎 `can(moduleKey, action, companyId?)` 與審核額度 `approvalLimit` 即時切換為該法人對應群組之職能；左側導航選單動態隱藏無權限模組，絕不越權統包。
 > 14. **新模組權限預先埋設與全自動聯動擴充機制 (Automatic Module Cascade)**：
->     - **預先鋪設**：底層預先定義 12 大核心模組之 `ModuleKey` 與四大內建群組權限矩陣。
->     - **自動擴充**：當新增業務模組時，同仁帳號因與業務群組解耦，新模組自動呈現在「12 大模組權限矩陣」中供管理員微調，現有隸屬於該群組之同仁（包含跨法人指派之同仁）即刻自動連動獲得新模組對應權限，徹底免除逐一修改所有同仁帳號的維護負擔。
+>     - **預先鋪設**：底層預先定義 13 大核心模組之 `ModuleKey` 與系統內建群組權限矩陣。
+>     - **自動擴充**：當新增業務模組時，同仁帳號因與業務群組解耦，新模組自動呈現在「13 大模組權限矩陣」中供管理員微調，現有隸屬於該群組之同仁（包含跨法人指派之同仁）即刻自動連動獲得新模組對應權限，徹底免除逐一修改所有同仁帳號的維護負擔。
 
 ### UserGroup｜業務權限群組主檔 (`user_groups`)
 
@@ -440,7 +440,7 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 | `projectCode` | 專案正式代碼（依編碼規則自動配號，如 `PRJ-2026-001`，唯讀主鍵）。 |
 | `name` | 專案案場工程全銜（如「台北信義 A21 頂級商辦大樓新建工程」）。 |
 | `ownerName` | 合約發票甲方全銜／發票買受人全銜（開立發票抬頭 B）。 |
-| `ownerTaxId` | 業主統一編號（8 碼加權模數檢驗，調用共用小程式即時驗證）。 |
+| `ownerTaxId` | 業主統一編號（8 碼加權模數檢驗，採財政部 112/4/1 新版除以 5 整除規則，調用共用小程式即時驗證）。 |
 | `buildingType` | 建造建物類型（關聯兩階層分類字典 `BUILDING_CATEGORY_TREE`，強制選第二階小項，如「鐵皮倉庫」、「鋼構建築」、「風雨球場」等）。 |
 | `workScope` | 工作內容／承攬性質（如「統包新建工程」、「主體結構工程」、「精裝修工程」等）。 |
 | `contractAmount` | 合約承攬總額（含稅，新台幣元）。 |
@@ -475,6 +475,18 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 | `shopDrawingVendorId` | 專業拆圖協力廠商 ID（向下相容商業夥伴）。 |
 | `shopDrawingVendorName` | 拆圖協力廠商名稱快照（結構大樣圖、鋼筋拆圖）。 |
 | `landNumber` | 基地座落地號（如「南港段一小段 123-1 地號等 3 筆」）。 |
+
+---
+
+### ProjectWbs｜工程 WBS 預算節點 (`project_wbs`)
+
+| 欄位 | 用途 |
+|---|---|
+| `id` | 節點識別碼。 |
+| `projectId` | 所屬專案案場 ID。 |
+| `nodeCode`、`nodeName` | WBS 階層節點代碼與名稱。 |
+| `parentId` | 上層父節點 ID（頂層為 `NULL`）。 |
+| `budgetAmount`、`committedAmount`、`actualAmount` | 核定預算金額、已發包承諾金額與實際發生成本金額。 |
 
 ---
 
@@ -520,7 +532,8 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 
 > **模組重構定位**：原「廠商工班」模組全面正名為 **「聯絡明細 (Business Partners)」**。整合 CRM 業主客戶與 SRM 協力廠商名冊，提供業主名冊與合作廠商名冊雙頁籤切換檢視。
 > - **業主 vs 合作廠商版面與連續存檔流**：業主編輯器自動隱藏「多元工種服務」、「金融帳戶與存摺」，而「資金往來（唯讀）」對雙邊夥伴僅在登入者具備任一財務模組讀取權限 (`FINANCE_AP` / `FINANCE_AR` / `BANK_CHECKS`) 時才顯示。點擊「儲存此夥伴主檔」時保持編輯視窗開啟（搭配時間戳與「剛儲存」提示），支援邊編邊存習慣。
-> - **同集團／關聯體系企業串聯與詳情切換 (`partnerGroupId` / `PartnerDetailModal`)**：支援多統編子公司／兄弟公司綁定同一集團 ID，詳情檢視視窗支援切換「僅看本家公司」或「合併全部體系往來」並即時跳轉體系夥伴。
+> - **同集團／關聯體系企業串聯與詳情切換 (`partnerGroupId` / `PartnerDetailModal`)**：支援多統編子公司／兄弟公司即時搜尋並一鍵「加入同體系」；未儲存新公司先暫存待綁定清單（儲存後正式建立雙向關聯），綁定至既有體系時自動保留對方既有體系名稱不覆蓋。詳情檢視視窗提供「管理／新增關聯」快捷按鈕，並支援切換「僅看本家公司」或「合併全部體系往來」。
+> - **業主客戶名冊導入與雙軌地址留存 (`tiantaoCustomersPreset.ts`)**：自 Google 試算表查核匯入（含 `05_問題項目逐一審查` 分頁），428 筆新建純業主（疑問項目 230 筆嚴格採原始資料）、14 筆重疊合作廠商原地升級為 `BOTH` 雙重身分並保留原有廠商資料；聯絡通訊住址與公司登記住址（輔助）分開儲存並註記差異。
 > - **合作廠商雙軌排序與柔和粉彩區塊辨識**：清單支援「主要業務分類排序（大區塊柔和低飽和粉彩色背景維持高可讀對比）」與「編號／建立順序排序（全白底避免視覺疲勞）」。
 > - **個人業主身分驗證友善化與電話儲存正規化**：自然人自建業主免強制填統編/身分證；所有電話欄位透過 `phoneFormat.ts` 在 UI 自動排版呈現（如 `0953-513597`），寫入資料庫時正規化存純數字字串以利搜尋與撥號一致。
 > - **業主轉合作廠商 (`ClientUpgradeVendorModal`) ＆ 雙階專業工項 (`SUBCONTRACTOR_CATEGORY_TREE`) ＆ 批次 CSV 匯入/UTF-8 BOM 匯出**：維持 SSoT 不重複建檔。
@@ -532,25 +545,25 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 | `isCustomer`、`isVendor` | 是否具有客戶（業主）及／或供應商（廠商）身分。支援雙頁籤切換檢視。 |
 | `isIndividual` | **【個人業主專用標記】** 是否為自然人/個人自建自住戶（`1` 或 `0`）。當為個人時，統一編號/身分證字號改為選填，非強制必填。 |
 | `convertedFromVendorId` | 若此業主是由合作廠商「一鍵引薦轉換加入變業主」，記錄來源廠商 ID，維持 SSoT 不重複建檔。 |
-| `partnerGroupId`、`partnerGroupName` | 所屬關聯企業集團／多統編體系識別碼與集團名稱，供 `PartnerDetailModal` 合併彙總體系往來與快速切換姐妹公司。 |
+| `partnerGroupId`、`partnerGroupName` | 所屬關聯企業集團／多統編體系識別碼與集團名稱，供即時搜尋一鍵綁定、`PartnerDetailModal` 合併彙總體系往來與快速切換姐妹公司。 |
 | `categoryMain` | **【工程案場模組對齊欄位】** 第一階主要工料/專業大類（如「鋼材」、「混凝土」、「拆圖」、「泥作裝修」），供清單分類分群與案場發包關聯。 |
 | `categorySub` | **【工程案場模組對齊欄位】** 第二階細部工種/承攬項目名稱（專供料件／承作項目規格備註）。 |
 | `categoryTags` | 多工項分類標籤 JSON 陣列 (`[]`)，支援一廠商跨足多專業類別篩選。 |
 | `serviceCategoryMain`、`serviceCategorySub`、`serviceCategories` | 廠商服務主大類、次子類及多元工種服務 JSON 陣列（相容擴充）。 |
 | `internalCompanyId` | 集團內部夥伴對應的子公司法人 ID。 |
 | `name` | 夥伴名稱；規格要求唯一，廠區可用名稱後綴或 `partner_addresses` 分區管理。個人業主為自然人姓名。 |
-| `taxId` | 統一編號（公司 8 碼）或身分證字號（自然人 10 碼）；**個人業主免強制填寫，可留空**。 |
+| `taxId` | 統一編號（公司 8 碼，採財政部 112/4/1 新版除以 5 整除規則並相容舊制 10 整除及第 7 碼為 7）或身分證字號（自然人 10 碼）；**個人業主免強制填寫，可留空**。 |
 | `entityType` | 實體組織型態：`CORPORATION`（公司法人）或 `NATURAL_PERSON`（自然人）。 |
 | `representative` | 負責人姓名 / 業主聯絡代表姓名。 |
 | `ownerIdNumber` | 負責人身分證字號；防換殼／黑名單比對。 |
 | `contactPerson`、`fax`、`phone`、`email`、`address` | 主檔聯絡代表、傳真、聯絡電話（UI 格式化・DB 純數字正規化）、Email 與主要地址。 |
 | `bankCode`、`bankName`、`branchCode`、`branchName` | 主要結算銀行 3 碼總行代碼＋名稱、4 碼分行代碼＋名稱（支援 7 碼匯款雙向反查同步寫入）。 |
 | `bankAccount`、`bankAccountName` | 主要金融存摺帳號與戶名。 |
-| `preferredPaymentMethod`、`paymentMethodNotes` | 偏好付款方式（`TRANSFER`／`CHECK`／`CASH`）與預設付款備註說明。 |
-| `paymentTermsDays` | 付款/請款條件天數（票期），如 0 天即期、30 天月結、60 天票期等。 |
+| `preferredPaymentMethod`、`paymentMethodNotes` | 偏好收付款方式（`UNSPECIFIED` 未指定［**預設**，匯款／支票／現金／混合皆可］／`TRANSFER` 匯款轉帳／`CHECK` 支票／`CASH` 現金）與預設付款備註說明；僅在明確選用 `TRANSFER` 時啟用匯費設定。 |
+| `paymentTermsDays` | 付款/請款條件天數（票期），如 `-1` 未指定、`0` 天即期、`30`/`45`/`60`/`90` 天。 |
 | `hasInvoice` | 是否可開立發票。 |
 | `parentBpId` | 母公司／上層商業夥伴 ID。 |
-| `bankFeePayer` | 匯費與郵費負擔方：預設為 `COMPANY`（公司吸收，工程實務請款 100 全額給付 100 不內扣）；業主時表示付款方式。 |
+| `bankFeePayer` | 匯費與郵費負擔方（僅於 `preferredPaymentMethod = 'TRANSFER'` 時適用）：預設為 `COMPANY`（公司吸收，工程實務請款 100 全額給付 100 不內扣）。 |
 | `vendorKind` | 合作型態：`COMPANY`（公司行號）、`INDIVIDUAL_LABOR`（點工／零工）、`CREW_TEAM`（工班／班頭）。 |
 | `businessItems` | 主要營業項目／供應產品明細（搜尋與清單輔助辨識）。 |
 | `status` | 營運／往來狀態：`ACTIVE`、`WARNING`、`SUSPENDED`（解散／廢止／停業灰底封存）或 `PAYMENT_LOCKED`。 |
@@ -560,7 +573,7 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 | `cooperationTier` | 合作分級：`PREFERRED`（主力推薦）、`STANDARD`（一般往來）、`TRIAL`（觀察中）、`CAUTION`（謹慎使用）、`AVOID`（不建議合作）。 |
 | `fitTags` | 合作特性與注意事項標籤 JSON 陣列（如 `品質穩定`、`價格合理`、`文件／材證須複核`）。 |
 | `scoreBase` | 評分基礎分數（預設 `85` 分）。 |
-| `currentScore`、`predecessorId` | 廠商評鑑分數快照（由已核准事件重算，範圍 `0..100`）；換法人後承接的前一商業夥伴 ID。 |
+| `currentScore` | 廠商評鑑分數快照（由已核准事件重算，範圍 `0..100`）；前身舊公司承接欄位統一採用上列實作欄位 `predecessorPartnerId`。 |
 | `createdBy`、`updatedBy` | 建立者及最近更新者。 |
 | `isDeleted`、`version`、`createdAt`、`updatedAt` | 憲法標準軟刪除、樂觀鎖版本與時間戳欄位。 |
 
@@ -760,7 +773,7 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 | `createdBy`、`updatedBy` | 建立及最近更新者。 |
 | `createdAt`、`updatedAt` | 建立及最近更新時間。 |
 
-### QuotationItem｜報價明細
+### QuotationItem｜報價明細 (`quotation_items`)
 
 | 欄位 | 用途 |
 |---|---|
@@ -837,7 +850,7 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 | `title` | 條款標題快照。 |
 | `frozenContent` | 過帳時凍結的條款文字，避免範本修改影響舊報價。 |
 
-### QuotationBillingMilestone｜報價請款里程碑
+### QuotationBillingMilestone｜報價請款里程碑 (`quotation_billing_milestones`)
 
 | 欄位 | 用途 |
 |---|---|
@@ -849,6 +862,8 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 | `estimatedDate` | 預計里程碑日期。 |
 
 **欄位同步狀態：**模組與第四篇憲法已統一 `quotationNumber`、`versionNumber`、`lockVersion`、`parentQuotationId`、`quotedUnitPrice`、`estimatedUnitCost`、`isOptional` 及 `lineAmount`。`refundUnitPrice` 仍只有規則敘述，未見 Prisma 欄位。
+
+**現行 SQLite 補充表 `quotation_revisions`（報價版本快照）：**`id`, `quotationId`, `revisionCode`, `netAmount`, `taxAmount`, `totalAmount`, `isWinning`, `lostReason`, `createdAt`, `pricingMode`, `discountAmount`。
 
 ## 採購與發包
 
@@ -871,7 +886,7 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 | `version` | 樂觀鎖版本。 |
 | `createdAt`、`updatedAt` | 建立及最近更新時間。 |
 
-### PurchaseOrderItem｜採購明細
+### PurchaseOrderItem｜採購明細 (`purchase_order_items`)
 
 | 欄位 | 用途 |
 |---|---|
@@ -1426,7 +1441,9 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 | `billedQuantity` | 本期計價數量。 |
 | `lineAmount` | 本期計價金額。 |
 
-### OverpaymentPool｜業主溢付款池
+### OverpaymentPool｜業主溢付款池 (`fin_overpayment_pools`)
+
+> **現行 SQLite 實作對照備註**：實際建表名稱為 `fin_overpayment_pools`，欄位為 `id`, `companyId`, `partnerId`, `partnerName`, `amount`, `resolvedBy`, `isResolved`, `notes`, `createdAt`（下表保留 Phase 8 擴充草案供未來演進參考，未經遷移切勿強行改寫）。
 
 | 欄位 | 用途 |
 |---|---|
@@ -1441,7 +1458,7 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 
 ## 通用附件與無紙化歸檔
 
-### SystemFile｜Vault 實體檔案
+### SystemFile｜Vault 實體檔案 (`system_files`)
 
 > **檔案與資料庫分離鐵律**：
 > - 資料庫內嚴禁以 BLOB 二進位欄位儲存任何大檔案，確保資料庫本體永遠維持數十 MB 極速運行。
@@ -1455,7 +1472,7 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 | `originalName`、`savedName` | 原始檔名及實體儲存名；後者 UUID 化且唯一。 |
 | `fileHash` | SHA-256 指紋，用於防篡改校驗及實體去重（同雜湊檔案不重複佔用空間）。 |
 | `mimeType` | 實際 MIME 類型，用於檔案安全檢查。 |
-| `sizeBytes` | 檔案大小（位元組）。 |
+| `sizeBytes`（SQLite 實作：`fileSizeBytes`） | 檔案大小（位元組）。 |
 | `storagePath` | **實體相對路徑**（如 `storage/public_docs/2026/10/uuid.pdf` 或 `storage/secure_vault/2026/10/uuid.enc`）。 |
 | `isEncrypted` | **機敏文件加密標記**（`BOOLEAN`；`true` 表示敏感文件，採 AES-256-GCM 實體加密存放，讀取時串流解密；`false` 則依分類存放於公開/非敏感目錄）。 |
 | `parentFileId` | 前一版本檔案 ID，建立版本堆疊。 |
@@ -1465,7 +1482,7 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 | `version` | 樂觀鎖版本。 |
 | `createdAt`、`updatedAt` | 建立及最近更新時間（毫秒級 ISO-8601）。 |
 
-### ExternalFolderLink｜Workspace 外部資料夾
+### ExternalFolderLink｜Workspace 外部資料夾 (`external_folder_links`)
 
 | 欄位 | 用途 |
 |---|---|
@@ -1479,18 +1496,20 @@ API 回應封裝（非資料表）：`success`（請求是否成功）、`data`�
 | `version` | 樂觀鎖版本。 |
 | `createdAt`、`updatedAt` | 建立及最近更新時間。 |
 
-### FileLink｜多型附件關聯
+### FileLink｜多型附件關聯 (`file_links`)
 
 | 欄位 | 用途 |
 |---|---|
 | `id` | 附件關聯識別碼。 |
 | `fileId` | 關聯的 Vault 檔案 ID。 |
+| `companyId` | 法人隔離授權錨點（**現行 SQLite 已實作**）。 |
 | `projectId`、`partnerId`、`userId` | 專案、廠商及人資資料的授權穿透錨點。 |
 | `targetTable`、`targetId` | 附件所屬模型名稱及資料列 ID。 |
 | `isDeleted` | 軟刪除標記。 |
 | `version` | 樂觀鎖版本。 |
+| `createdAt`、`updatedAt` | 建立及最近更新時間。 |
 
-**規格提及、模型待補：**附件授權規則要求 `FileLink` 具備 `companyId` 法人錨點，但模型範本未列出；實作前應確認是否補入，以符合跨法人附件權限檢核。
+**已對齊狀態：**現行 SQLite `file_links` 已具備 `companyId`、`createdAt`、`updatedAt` 欄位，符合跨法人附件權限檢核。
 
 **路徑名稱差異：**PaaS 規格提及附件路徑欄位 `nasPath`；SystemFile 模型使用 `storagePath`，ExternalFolderLink 使用 `nasFolderPath`。應確認 Vault 實體檔與 Workspace 資料夾是否刻意分欄，或需要統一路徑欄位命名。
 

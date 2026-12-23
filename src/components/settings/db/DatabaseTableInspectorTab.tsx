@@ -39,7 +39,7 @@ export const DatabaseTableInspectorTab: React.FC<DatabaseTableInspectorTabProps>
             <optgroup label="帳號權限與平台基礎">
               <option value="users">users (使用者帳號與三階段生命週期主檔)</option>
               <option value="user_groups">user_groups (業務權限群組與核准上限主檔)</option>
-              <option value="group_module_permissions">group_module_permissions (12大模組 PBAC 權限矩陣)</option>
+              <option value="group_module_permissions">group_module_permissions (13大模組 PBAC 權限矩陣)</option>
               <option value="system_configs">system_configs (全域核心系統參數)</option>
               <option value="audit_logs">audit_logs (純中文差異比對審計日誌)</option>
               <option value="document_sequences">document_sequences (單據跳號流水號引擎)</option>

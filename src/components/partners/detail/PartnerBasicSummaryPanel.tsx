@@ -232,14 +232,24 @@ export const PartnerBasicSummaryPanel: React.FC<PartnerBasicSummaryPanelProps> =
             <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
               <div className="text-[10px] text-slate-400 font-bold mb-0.5">常用收付款方式 / 票期</div>
               <div className="font-bold text-slate-800 flex items-center gap-1.5 flex-wrap">
-                <span className="text-[10px] px-1.5 py-0.5 rounded font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                <span
+                  className={`text-[10px] px-1.5 py-0.5 rounded font-bold border ${
+                    partner.preferredPaymentMethod === 'TRANSFER' ||
+                    partner.preferredPaymentMethod === 'CHECK' ||
+                    partner.preferredPaymentMethod === 'CASH'
+                      ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                      : 'bg-slate-100 text-slate-600 border-slate-200'
+                  }`}
+                >
                   {partner.preferredPaymentMethod === 'CHECK'
                     ? '💳 支票'
                     : partner.preferredPaymentMethod === 'CASH'
                     ? '💵 現金'
-                    : '🏦 匯款轉帳'}
+                    : partner.preferredPaymentMethod === 'TRANSFER'
+                    ? '🏦 匯款轉帳'
+                    : '未指定'}
                 </span>
-                {(partner.preferredPaymentMethod || 'TRANSFER') === 'TRANSFER' && partner.isVendor && (
+                {partner.preferredPaymentMethod === 'TRANSFER' && partner.isVendor && (
                   <span
                     className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
                       partner.bankFeePayer === 'PARTNER'

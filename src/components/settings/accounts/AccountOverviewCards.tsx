@@ -179,7 +179,7 @@ export const AccountOverviewCards: React.FC<AccountOverviewCardsProps> = ({
             onClick={onOpenMatrixModal}
             className="text-emerald-700 font-semibold hover:underline flex items-center gap-0.5 cursor-pointer"
           >
-            <span>12大模組矩陣</span>
+            <span>13大模組矩陣</span>
             <FileSpreadsheet className="w-3 h-3" />
           </button>
         </div>

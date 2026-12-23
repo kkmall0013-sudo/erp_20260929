@@ -594,7 +594,7 @@ export function buildNewPartnerDraft(
     branchName: '',
     bankAccount: '',
     bankAccountName: '',
-    preferredPaymentMethod: 'TRANSFER',
+    preferredPaymentMethod: 'UNSPECIFIED',
     bankFeePayer: 'COMPANY',
     hasInvoice: true,
     paymentTermsDays: 30,
@@ -724,7 +724,7 @@ export function normalizePartnerForEditor(p: BusinessPartner): BusinessPartner {
     predecessorPartnerId: p.predecessorPartnerId || '',
     branchCode: p.branchCode || primaryBank?.branchCode || '',
     branchName: p.branchName || primaryBank?.branchName || '',
-    preferredPaymentMethod: p.preferredPaymentMethod || 'TRANSFER',
+    preferredPaymentMethod: p.preferredPaymentMethod || 'UNSPECIFIED',
     serviceCategories: normalizedServiceCategories,
     addresses:
       p.addresses && p.addresses.length > 0
@@ -885,7 +885,7 @@ export function exportPartnersToCsv(
       ? '進行中案場業主名冊'
       : activeTab === 'CLIENTS'
       ? '業主客戶名冊'
-      : '合作廠商工班名冊';
+      : '聯絡明細名冊';
   exportCsvFile({
     filename: `${tabName}_匯出_${new Date().toISOString().slice(0, 10)}.csv`,
     headers,

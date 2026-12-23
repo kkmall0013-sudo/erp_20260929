@@ -78,7 +78,7 @@ export const ModuleAccessDeniedView: React.FC<ModuleAccessDeniedViewProps> = ({
           </div>
         </div>
         <p className="text-xs text-slate-500 leading-relaxed">
-          💡 測試提示：您可以切換至「林董總 (Superadmin)」或具備帳號管理權限之帳號，進入【帳號與權限管理】➔ 點擊「12 大模組權限矩陣」，即可動態開啟或關閉此群組對本模組的「讀 / 寫 / 審 / 出」權限！
+          💡 測試提示：您可以切換至「林董總 (Superadmin)」或具備帳號管理權限之帳號，進入【帳號與權限管理】➔ 點擊「13 大模組權限矩陣」，即可動態開啟或關閉此群組對本模組的「讀 / 寫 / 審 / 出」權限！
         </p>
         <div className="flex items-center justify-center gap-3 pt-2">
           <button
