@@ -9,6 +9,25 @@
 
 ---
 
+## 🚀 本機開發啟動與常見問題排除（協作必讀）
+
+1. **首次下載與每次 `git pull` 後必做**：
+   - 只要 `package.json` 有新增或異動套件（`git pull` 看到 `package.json` 更新），請先在專案根目錄執行：
+     ```bash
+     npm install
+     ```
+   - 完成安裝後再啟動（或重啟）開發伺服器：
+     ```bash
+     npm run dev
+     ```
+2. **開啟「聯絡明細」出現 `Failed to resolve import "firebase/app"`**：
+   - **錯誤訊息**：`[plugin:vite:import-analysis] Failed to resolve import "firebase/app" from "src/services/googleSheetsAuth.ts"`
+   - **原因**：「聯絡明細」會經由 `CustomerStagingSheetModal.tsx` 引用 `src/services/googleSheetsAuth.ts`（匯入 `firebase/app` 與 `firebase/auth`）。`package.json` 已包含 `"firebase": "^13.5.1"`，此錯誤代表本機 `node_modules` 尚未同步安裝該套件。
+   - **解法**：在專案根目錄執行 `npm install`，完成後重新啟動 `npm run dev` 即可恢復正常。
+   - **設定檔備註**：`.gitignore` 僅排除 `node_modules`，`firebase-applet-config.json` 已隨 Git 版控置於專案根目錄；若本機缺失該檔，請確認已完整 `git pull`。
+
+---
+
 ## 📚 文件目錄清單與職責索引
 
 | 文件名稱 | 主要內容與職責說明 | 最新更新狀態 |
