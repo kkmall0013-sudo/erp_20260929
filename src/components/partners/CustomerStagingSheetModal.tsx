@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useEscapeToClose } from './useEscapeToClose';
 import {
   X,
   FileSpreadsheet,
@@ -44,6 +45,7 @@ export const CustomerStagingSheetModal: React.FC<CustomerStagingSheetModalProps>
   onClose,
   onNotify
 }) => {
+  useEscapeToClose(isOpen, onClose);
   const [previewTab, setPreviewTab] = useState<PreviewTab>('MASTERS');
   const [auditFilter, setAuditFilter] = useState<AuditFilter>('ALL');
   const [keyword, setKeyword] = useState('');

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useEscapeToClose } from './useEscapeToClose';
 import {
   X,
   Sparkles,
@@ -37,6 +38,7 @@ export const ClientUpgradeVendorModal: React.FC<ClientUpgradeVendorModalProps> =
   onSuccess,
   currentUser
 }) => {
+  useEscapeToClose(isOpen, onClose);
   const [categoryTree, setCategoryTree] = useState<SubcontractorCategoryGroup[]>(() => getSubcontractorCategoryTree());
 
   // 補填欄位狀態

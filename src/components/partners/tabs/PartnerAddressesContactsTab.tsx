@@ -214,11 +214,9 @@ export const PartnerAddressesTab: React.FC<PartnerAddressesContactsTabProps> = (
       isDeleted: false
     };
 
-    const hasAddress = Boolean(
-      cleanDraft.city || cleanDraft.district || cleanDraft.streetAddress?.trim() || cleanDraft.fullAddress?.trim()
-    );
-    if (!cleanDraft.label && !hasAddress) {
-      setModalError('請至少填寫「廠區／據點名稱」或「地址內容」再確認儲存。');
+    if (!cleanDraft.label) {
+      // 廠區／據點名稱標示必填，留空攔截（與畫面 * 標示一致，不再自動命名蒙混）
+      setModalError('請填寫「廠區／據點名稱」（必填）再確認儲存。');
       return;
     }
 
