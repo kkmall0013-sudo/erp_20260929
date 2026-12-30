@@ -104,7 +104,7 @@ export const PartnerFinanceActivityPanel: React.FC<PartnerFinanceActivityPanelPr
                 );
               })}
             </div>
-          ) : (
+          ) : partner.bankAccount ? (
             <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80 text-slate-600 flex flex-wrap items-center gap-2">
               <span className="font-bold text-slate-800">
                 {partner.bankCode}
@@ -117,7 +117,12 @@ export const PartnerFinanceActivityPanel: React.FC<PartnerFinanceActivityPanelPr
                   {partner.branchCode}
                 </span>
               )}
-              <span>· 帳號：{partner.bankAccount || '未填寫'}</span>
+              <span>· 帳號：{partner.bankAccount}</span>
+            </div>
+          ) : (
+            // 尚未設定收款帳戶時只顯示空狀態，不顯示預設銀行代碼／名稱，避免誤認已設定
+            <div className="p-2.5 rounded-lg bg-slate-50 border border-dashed border-slate-300 text-slate-500">
+              尚未設定收款帳戶
             </div>
           )}
         </section>

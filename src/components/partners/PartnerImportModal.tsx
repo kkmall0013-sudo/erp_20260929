@@ -14,7 +14,8 @@ import {
   HardHat
 } from 'lucide-react';
 import { BusinessPartner } from '../../types/erp';
-import { batchImportBusinessPartners, rebuildTiantaoPartnersFromPreset } from '../../db/sqlite';
+import { batchImportBusinessPartners, getAllBusinessPartners, rebuildTiantaoPartnersFromPreset } from '../../db/sqlite';
+import { useEscapeToClose } from './useEscapeToClose';
 import { exportCsvFile } from '../../utils/csvExport';
 import { readFileAsText } from '../../utils/fileIO';
 
@@ -45,6 +46,12 @@ interface ParsedPartnerRow {
   paymentTermsDays: number;
   isValid: boolean;
   error?: string;
+  /** CSV 檔案中的實際列號（含表頭為第 1 列） */
+  lineNo: number;
+  /** 預覽判定：將新增 / 將更新（統編或名稱已存在）/ 已略過（錯誤列或檔內重複） */
+  action: 'CREATE' | 'UPDATE' | 'SKIP';
+  existingName?: string;
+  skipReason?: string;
 }
 
 // 簡單安全 CSV 欄位剖析器 (支援引號內逗號)
@@ -85,6 +92,8 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
   const [importSummary, setImportSummary] = useState<{ imported: number; updated: number; errors: string[] } | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [confirmPresetRebuild, setConfirmPresetRebuild] = useState(false);
+
+  useEscapeToClose(isOpen, onClose);
 
   if (!isOpen) return null;
 
@@ -131,10 +140,10 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
 
     const sampleRows = [
       [
-        '富鼎置地開發建設股份有限公司',
+        '【範例】富鼎置地開發建設股份有限公司',
         '業主',
         '否',
-        '12345678',
+        '87654322', // 範例統編（通過檢核），匯入前請刪除範例列
         '02-2788-9900',
         '王經理',
         'contact@fuding.com.tw',
@@ -149,7 +158,7 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
         ''
       ],
       [
-        '林文華 (自建自住地主)',
+        '【範例】林文華 (自建自住地主)',
         '業主',
         '是',
         '', // 個人業主身分證免強制填寫
@@ -167,10 +176,10 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
         ''
       ],
       [
-        '正偉鋼鐵工業股份有限公司',
+        '【範例】正偉鋼鐵工業股份有限公司',
         '廠商',
         '否',
-        '54321678',
+        '11223345', // 範例統編（通過檢核），匯入前請刪除範例列
         '05-597-1122',
         '陳經理',
         'sales@zhengwei.com.tw',
@@ -185,7 +194,7 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
         'C型鋼、浪板、鋼板批發零售'
       ],
       [
-        '王師傅點工團隊',
+        '【範例】王師傅點工團隊',
         '工班',
         '是',
         '',
@@ -229,11 +238,22 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
       }
 
       // 跳過第一行表頭
+      // 預覽比對現有主檔：統編優先、名稱次之（與 batchImportBusinessPartners 寫入邏輯一致），
+      // 逐列標示將新增／將更新，避免使用者誤以為會建出重複主檔。
+      const existingAll = getAllBusinessPartners();
+      const existingByTaxId = new Map<string, BusinessPartner>();
+      const existingByName = new Map<string, BusinessPartner>();
+      for (const ep of existingAll) {
+        if (ep.taxId) existingByTaxId.set(ep.taxId.trim(), ep);
+        existingByName.set(ep.name.trim().toLowerCase(), ep);
+      }
+      const seenInFile = new Map<string, number>(); // 檔內重複偵測：key -> 首次出現列號
+
       const rows: ParsedPartnerRow[] = [];
       for (let i = 1; i < lines.length; i++) {
+        const lineNo = i + 1; // 含表頭的實際列號
         const cols = parseCsvLine(lines[i]);
-        const name = cols[0] || '';
-        if (!name.trim()) continue;
+        const name = (cols[0] || '').trim();
 
         const typeStr = (cols[1] || '廠商').trim();
         let type: 'CUSTOMER' | 'VENDOR' | 'SUBCONTRACTOR' | 'BOTH' = 'VENDOR';
@@ -274,12 +294,36 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
             ? Number(rawTerms)
             : 30;
 
-        // 驗證檢查
-        const isValid = true;
+        // 驗證檢查與預覽判定（將新增／將更新／已略過）
         let error = '';
+        let action: ParsedPartnerRow['action'] = 'CREATE';
+        let existingName: string | undefined;
+        let skipReason: string | undefined;
+
+        if (!name) {
+          // 錯誤列不得靜默丟棄：保留在預覽中標示列號與原因，確認匯入時不寫入
+          action = 'SKIP';
+          skipReason = `第 ${lineNo} 列：名稱空白，已略過`;
+        } else {
+          const dupKey = taxId ? `tax:${taxId}` : `name:${name.toLowerCase()}`;
+          const firstSeenLine = seenInFile.get(dupKey);
+          if (firstSeenLine !== undefined) {
+            action = 'SKIP';
+            skipReason = `第 ${lineNo} 列：與第 ${firstSeenLine} 列${taxId ? '統編' : '名稱'}重複，已略過`;
+          } else {
+            seenInFile.set(dupKey, lineNo);
+            const existing =
+              (taxId ? existingByTaxId.get(taxId) : undefined) ||
+              existingByName.get(name.toLowerCase());
+            if (existing) {
+              action = 'UPDATE';
+              existingName = existing.name;
+            }
+          }
+        }
 
         // 合作廠商需有分類提示
-        if (type !== 'CUSTOMER' && !categoryMain) {
+        if (action !== 'SKIP' && type !== 'CUSTOMER' && !categoryMain) {
           error = '建議填寫第一階專業大類';
         }
 
@@ -301,8 +345,12 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
           bankAccount,
           bankAccountName,
           paymentTermsDays,
-          isValid,
-          error
+          isValid: action !== 'SKIP',
+          error,
+          lineNo,
+          action,
+          existingName,
+          skipReason
         });
       }
 
@@ -313,13 +361,18 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
   };
 
   // 執行批次匯入
+  const importableRows = parsedRows.filter(r => r.action !== 'SKIP');
+  const createCount = parsedRows.filter(r => r.action === 'CREATE').length;
+  const updateCount = parsedRows.filter(r => r.action === 'UPDATE').length;
+  const skipCount = parsedRows.filter(r => r.action === 'SKIP').length;
+
   const handleExecuteImport = () => {
-    if (parsedRows.length === 0) return;
+    if (importableRows.length === 0) return;
     setIsProcessing(true);
 
     try {
       const operator = currentUser?.fullName || '系統管理員';
-      const partnersToImport: Partial<BusinessPartner>[] = parsedRows.map((r, idx) => {
+      const partnersToImport: Partial<BusinessPartner>[] = importableRows.map((r, idx) => {
         const isCust = r.type === 'CUSTOMER' || r.type === 'BOTH';
         const isVend = r.type === 'VENDOR' || r.type === 'SUBCONTRACTOR' || r.type === 'BOTH';
         const mainCat = r.categoryMain || (isVend ? '生活服務/其他' : undefined);
@@ -456,7 +509,7 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
                   <span>步驟 1：下載標準 CSV 匯入範本</span>
                 </div>
                 <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
-                  包含業主與合作廠商示範資料，個人自然人業主免強制填寫身分證，廠商則示範第一階工料分類與銀行帳號欄位。
+                  包含業主與合作廠商示範資料（名稱以【範例】開頭，統編為通過檢核的範例碼），匯入前請先刪除範例列。個人自然人業主免強制填寫身分證，廠商則示範第一階工料分類與銀行帳號欄位。
                 </p>
               </div>
               <button
@@ -522,7 +575,7 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
             <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 space-y-1">
               <div className="font-bold flex items-center gap-1.5 text-xs">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                <span>✓ 批次匯入完成！成功匯入 {importSummary.imported} 筆資料</span>
+                <span>✓ 批次匯入完成！新增 {importSummary.imported} 筆、更新 {importSummary.updated} 筆資料</span>
               </div>
               {importSummary.errors.length > 0 && (
                 <div className="text-[11px] text-amber-700 pt-1">
@@ -539,8 +592,12 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
                 <div className="font-bold text-slate-800 flex items-center gap-1.5 text-xs">
                   <span>檔案預覽確認：共解析出 <strong className="text-indigo-600">{parsedRows.length}</strong> 筆聯絡名冊</span>
                 </div>
-                <span className="text-[10px] text-slate-400">
-                  請核對資料無誤後點擊右下角「確認批次匯入」
+                <span className="text-[11px] font-bold text-slate-600">
+                  將新增 <strong className="text-emerald-600">{createCount}</strong> 筆、
+                  將更新 <strong className="text-amber-600">{updateCount}</strong> 筆
+                  {skipCount > 0 && (
+                    <>、已略過 <strong className="text-rose-600">{skipCount}</strong> 筆</>
+                  )}
                 </span>
               </div>
 
@@ -560,10 +617,10 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-mono">
                     {parsedRows.map((row, idx) => (
-                      <tr key={idx} className="hover:bg-slate-50">
-                        <td className="py-1.5 px-3 text-slate-400">{idx + 1}</td>
+                      <tr key={idx} className={row.action === 'SKIP' ? 'bg-rose-50/60' : row.action === 'UPDATE' ? 'bg-amber-50/60' : 'hover:bg-slate-50'}>
+                        <td className="py-1.5 px-3 text-slate-400">{row.lineNo}</td>
                         <td className="py-1.5 px-3 font-sans font-bold text-slate-800">
-                          {row.name}
+                          {row.name || <span className="text-rose-500">（名稱空白）</span>}
                         </td>
                         <td className="py-1.5 px-3 font-sans">
                           <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
@@ -589,14 +646,26 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
                           {row.bankAccount ? `${row.bankName || ''} (${row.bankAccount})` : '-'}
                         </td>
                         <td className="py-1.5 px-3 text-center font-sans">
-                          {row.error ? (
-                            <span className="text-[10px] text-amber-600 bg-amber-50 px-1 rounded" title={row.error}>
-                              ⚠️ 提醒
+                          {row.action === 'SKIP' ? (
+                            <span className="text-[10px] text-rose-700 bg-rose-100 px-1.5 py-0.5 rounded font-bold" title={row.skipReason}>
+                              ✕ 已略過
+                            </span>
+                          ) : row.action === 'UPDATE' ? (
+                            <span className="text-[10px] text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded font-bold" title={`已存在：${row.existingName}，匯入將更新既有主檔，不會新增重複筆數`}>
+                              將更新（已存在：{row.existingName}）
                             </span>
                           ) : (
-                            <span className="text-[10px] text-emerald-600 bg-emerald-50 px-1 rounded font-bold">
-                              ✓ 良好
+                            <span className="text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded font-bold">
+                              將新增
                             </span>
+                          )}
+                          {row.error && (
+                            <span className="ml-1 text-[10px] text-amber-600 bg-amber-50 px-1 rounded" title={row.error}>
+                              ⚠️ 提醒
+                            </span>
+                          )}
+                          {row.skipReason && (
+                            <div className="text-[10px] text-rose-600 mt-0.5">{row.skipReason}</div>
                           )}
                         </td>
                       </tr>
@@ -611,7 +680,9 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
         {/* Footer */}
         <div className="px-6 py-3.5 border-t border-slate-200 flex items-center justify-between bg-slate-50">
           <span className="text-[11px] text-slate-400">
-            匯入後將自動寫入資料庫並於全模組與案場工程立即可選
+            {parsedRows.length > 0
+              ? `新增 ${createCount} 筆、更新 ${updateCount} 筆${skipCount > 0 ? `、已略過 ${skipCount} 筆` : ''}；更新列將覆寫既有主檔，不產生重複筆數`
+              : '匯入後將自動寫入資料庫並於全模組與案場工程立即可選'}
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -623,12 +694,12 @@ export const PartnerImportModal: React.FC<PartnerImportModalProps> = ({
             </button>
             <button
               type="button"
-              disabled={parsedRows.length === 0 || isProcessing}
+              disabled={importableRows.length === 0 || isProcessing}
               onClick={handleExecuteImport}
               className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 transition-colors shadow-xs cursor-pointer"
             >
               {isProcessing ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-              <span>{isProcessing ? '正在匯入中...' : `確認匯入 ${parsedRows.length} 筆資料`}</span>
+              <span>{isProcessing ? '正在匯入中...' : `確認匯入 ${importableRows.length} 筆資料`}</span>
             </button>
           </div>
         </div>

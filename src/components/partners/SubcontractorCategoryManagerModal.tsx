@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useEscapeToClose } from './useEscapeToClose';
 import {
   X,
   Layers,
@@ -44,6 +45,7 @@ export const SubcontractorCategoryManagerModal: React.FC<SubcontractorCategoryMa
   onSaved,
   currentUser
 }) => {
+  useEscapeToClose(isOpen, onClose);
   const [tree, setTree] = useState<SubcontractorCategoryGroup[]>([]);
   const [selectedCatId, setSelectedCatId] = useState<string>('');
   const [allVendors, setAllVendors] = useState<BusinessPartner[]>([]);

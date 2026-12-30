@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useEscapeToClose } from './useEscapeToClose';
 import { createPortal } from 'react-dom';
 import {
   X,
@@ -43,6 +44,7 @@ export const PartnerPendingReviewModal: React.FC<PartnerPendingReviewModalProps>
   onOpenLightbox,
   onNotify
 }) => {
+  useEscapeToClose(isOpen, onClose);
   const { currentUser, isSuperadmin, isBoss, isAdmin } = useAuth();
   const canApprove = canApprovePartnerEvaluations({
     isSuperadmin,

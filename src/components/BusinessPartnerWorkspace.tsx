@@ -132,7 +132,8 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
   const [arCollections, setArCollections] = useState<ArCollectionRecord[]>([]);
   const [projectAdvances, setProjectAdvances] = useState<ProjectAdvanceReceipt[]>([]);
   const [bankChecks, setBankChecks] = useState<BankCheck[]>([]);
-  const [activeTab, setActiveTab] = useState<PartnerTabKey>('ACTIVE_CLIENTS');
+  // 預設停在有資料的「業主名冊」，避免進入時停在 0 筆的「進行中業主」誤以為名冊是空的
+  const [activeTab, setActiveTab] = useState<PartnerTabKey>('CLIENTS');
   const hasAutoSelectedTabRef = useRef(false);
   const [viewMode, setViewMode] = useState<'TABLE' | 'CARDS'>('TABLE');
   const [pageSize, setPageSize] = useState<number>(25);
@@ -168,6 +169,14 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
   const [upgradeClientTarget, setUpgradeClientTarget] = useState<BusinessPartner | null>(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isStagingSheetOpen, setIsStagingSheetOpen] = useState(false);
+
+  // 主要彈窗互斥：開啟任一主要彈窗前先關閉其他主要彈窗，避免疊開
+  const openExclusiveModal = (which: 'CATEGORY' | 'IMPORT' | 'STAGING' | 'PENDING') => {
+    setIsCategoryManagerOpen(which === 'CATEGORY');
+    setIsImportModalOpen(which === 'IMPORT');
+    setIsStagingSheetOpen(which === 'STAGING');
+    setIsPendingReviewOpen(which === 'PENDING');
+  };
   const [categoryTree, setCategoryTree] = useState(ENGINEERING_CATEGORIES);
 
   const loadFinanceReadOnlySnapshots = (allowViewFunds: boolean) => {
@@ -680,7 +689,7 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
             {canManageCategories && (
               <button
                 type="button"
-                onClick={() => setIsCategoryManagerOpen(true)}
+                onClick={() => openExclusiveModal('CATEGORY')}
                 className="px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
                 title="維護廠商第一階工料大類與第二階專業細項字典 (管理員專屬)"
               >
@@ -691,7 +700,7 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
             {canWrite && (
               <button
                 type="button"
-                onClick={() => setIsImportModalOpen(true)}
+                onClick={() => openExclusiveModal('IMPORT')}
                 className="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
                 title="批次自 CSV 試算表匯入業主或廠商通訊名冊"
               >
@@ -701,7 +710,7 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
             )}
             <button
               type="button"
-              onClick={() => setIsStagingSheetOpen(true)}
+              onClick={() => openExclusiveModal('STAGING')}
               className="px-3 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
               title="檢視清洗後的客戶資料與問題審查表並建立 Google 試算表（已導入業主名冊）"
             >
@@ -944,7 +953,7 @@ export const BusinessPartnerWorkspace: React.FC<BusinessPartnerWorkspaceProps> =
 
                   <button
                     type="button"
-                    onClick={() => setIsPendingReviewOpen(true)}
+                    onClick={() => openExclusiveModal('PENDING')}
                     className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
                       totalPendingEventsCount > 0
                         ? 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'

@@ -194,6 +194,9 @@ export function batchImportBusinessPartners(
       };
 
       saveBusinessPartner(partnerToSave, operatorName);
+      // 檔內重複防護：寫入後即登記，同一份匯入檔後續同統編／同名稱列改為更新同一筆，不建重複主檔
+      if (partnerToSave.taxId) existingMap.set(partnerToSave.taxId, partnerToSave);
+      existingMap.set(cleanName.toLowerCase(), partnerToSave);
       if (existing) {
         updated++;
       } else {
